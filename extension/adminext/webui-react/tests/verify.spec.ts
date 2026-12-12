@@ -775,3 +775,67 @@ test('时间范围归一：Traces 切换写回 range 且自定义范围刷新保
   await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
   await expect(page).toHaveURL(/range=custom_/);
 });
+
+/** Logs 时间范围归一：与 Traces 同一控件/事实源，自定义范围刷新不退化。 */
+test('时间范围归一：Logs 切换写回 range 且自定义范围刷新保持', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    searches.push(u.search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/logs?service=svc-a&query=boom');
+  const control = page.locator('[data-slot="time-range-control"]');
+  await expect(control).toContainText('近 1 小时');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const first = new URLSearchParams(searches.at(-1));
+  expect(Number(first.get('end')) - Number(first.get('start'))).toBe(3600 * 1000);
+
+  const before = searches.length;
+  await control.click();
+  await page.getByRole('button', { name: '近 24 小时' }).click();
+  await expect(page).toHaveURL(/range=24h/);
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(Number(new URLSearchParams(searches.at(-1)).get('end')) - Number(new URLSearchParams(searches.at(-1)).get('start')))
+    .toBe(24 * 3600 * 1000);
+  await page.reload();
+  await expect(control).toContainText('近 24 小时');
+
+  await control.click();
+  await page.getByLabel('起始时间').fill('2026-12-01T10:00');
+  await page.getByLabel('结束时间').fill('2026-12-01T11:00');
+  await page.getByRole('button', { name: '确定' }).click();
+  await expect(page).toHaveURL(/range=custom_\d+_\d+/);
+  const encoded = new URL(page.url()).searchParams.get('range')!;
+  const [, customStart, customEnd] = encoded.split('_');
+  const custom = new URLSearchParams(searches.at(-1));
+  expect(custom.get('start')).toBe(customStart);
+  expect(custom.get('end')).toBe(customEnd);
+  await page.reload();
+  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+});
+
+/** 搜索写回 URL 只改筛选键，不能把下钻带来的 referer 清掉。 */
+test('Logs 搜索后仍保留 referer 返回上下文', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/logs**', route =>
+    new URL(route.request().url()).pathname.includes('/logs/stats')
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' }));
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto(`/ui/logs?service=svc-a&query=boom&referer=${encodeURIComponent('/dashboard')}`);
+  await page.locator('[data-slot="filter-tag"]').first().waitFor();
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(/referer=/);
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/dashboard');
+  await expect(page).toHaveURL(/range=1h/);
+});

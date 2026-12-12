@@ -14,8 +14,11 @@ import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
+import TimeRangeControl from '@/components/TimeRangeControl';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
-import { toTraceDetail, currentReferer } from '@/lib/drilldown';
+import { toTraceDetail, currentReferer, DRILLDOWN } from '@/lib/drilldown';
+import { useUrlState } from '@/hooks/useUrlState';
+import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import type {
   LogRecord,
   LogSearchResult,
@@ -24,19 +27,12 @@ import type {
 } from '@/types/log';
 import { SEVERITY_COLORS } from '@/types/log';
 import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
-import { TIME_RANGE_PRESETS as ALL_PRESETS } from '@/utils/metric';
 
 // ============================================================================
 // 常量
 // ============================================================================
 
 const SEVERITY_OPTIONS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
-
-/** 日志页只展示Metrics预设的一个子集，值仍取自全站单一事实源。 */
-const TIME_RANGE_PRESETS = ['15m', '1h', '6h', '24h', '7d'].map(value => {
-  const preset = ALL_PRESETS.find(p => p.value === value)!;
-  return { label: `最近 ${preset.zhLabel?.replace('近 ', '') ?? preset.label}`, value, ms: preset.seconds * 1000 };
-});
 
 const PAGE_SIZE = 50;
 
@@ -45,7 +41,8 @@ const PAGE_SIZE = 50;
 // ============================================================================
 
 export default function LogsPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const { patch } = useUrlState();
 
   // ========================================================================
   // State
@@ -58,7 +55,10 @@ export default function LogsPage() {
     searchParams.get('severity')?.split(',').filter(Boolean) || [],
   );
   const [traceIdInput, setTraceIdInput] = useState(searchParams.get('traceId') || '');
-  const [timeRange, setTimeRange] = useState(searchParams.get('range') || '1h');
+  // 时间范围与 Traces/Metrics 共用单一事实源（预设 + custom_ 绝对范围编码）
+  const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
+    searchParams.get(DRILLDOWN.range) || '1h',
+  );
 
   // Results
   const [result, setResult] = useState<LogSearchResult | null>(null);
@@ -114,9 +114,8 @@ export default function LogsPage() {
     setLoading(true);
     setError('');
 
-    const preset = TIME_RANGE_PRESETS.find(p => p.value === timeRange);
-    const now = Date.now();
-    const start = preset ? now - preset.ms : now - 3600000;
+    const start = timeParams.start;
+    const end = timeParams.end;
 
     const params: LogSearchParams = {
       query: queryInput || undefined,
@@ -124,7 +123,7 @@ export default function LogsPage() {
       severity: selectedSeverities.length > 0 ? selectedSeverities.join(',') : undefined,
       traceId: traceIdInput || undefined,
       start,
-      end: now,
+      end,
       limit: PAGE_SIZE,
       offset: page * PAGE_SIZE,
     };
@@ -135,7 +134,7 @@ export default function LogsPage() {
         apiClient.getLogStats({
           service: selectedService || undefined,
           start,
-          end: now,
+          end,
           groupBy: 'severity',
         }),
       ]);
@@ -144,14 +143,14 @@ export default function LogsPage() {
       setCurrentPage(page);
       setLogsAvailable(true);
 
-      // Update URL params
-      const newParams = new URLSearchParams();
-      if (queryInput) newParams.set('query', queryInput);
-      if (selectedService) newParams.set('service', selectedService);
-      if (selectedSeverities.length) newParams.set('severity', selectedSeverities.join(','));
-      if (traceIdInput) newParams.set('traceId', traceIdInput);
-      newParams.set('range', timeRange);
-      setSearchParams(newParams, { replace: true });
+      // 只改筛选条件相关的键，保留 referer 等下钻上下文（原实现用整体覆盖会清掉它们）
+      patch({
+        query: queryInput || null,
+        service: selectedService || null,
+        severity: selectedSeverities.length ? selectedSeverities.join(',') : null,
+        traceId: traceIdInput || null,
+        [DRILLDOWN.range]: timeRange,
+      });
     } catch (err: unknown) {
       const e = err as { status?: number; message?: string };
       if (e.status === 503) {
@@ -162,7 +161,7 @@ export default function LogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange, setSearchParams]);
+  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange, timeParams.start, timeParams.end, patch]);
 
   // Auto-search on initial load if URL has params
   useEffect(() => {
@@ -195,6 +194,12 @@ export default function LogsPage() {
     if (traceIdInput) items.push({ key: 'traceId', label: 'Trace ID', value: traceIdInput });
     return items;
   }, [queryInput, selectedService, selectedSeverities, traceIdInput]);
+
+  /** 时间范围变化后按最新 timeParams 真实重查一次（与单删 Tag 复用同一机制）。 */
+  const handleTimeRangeChange = useCallback((value: string) => {
+    setTimeRange(value);
+    setPendingTagSearch(true);
+  }, []);
 
   const removeLogFilter = useCallback((key: string) => {
     switch (key) {
@@ -339,16 +344,7 @@ export default function LogsPage() {
             <label className="block text-xs font-medium text-ink-soft mb-1">
               时间范围
             </label>
-            <select
-              value={timeRange}
-              onChange={e => setTimeRange(e.target.value)}
-              className="w-full px-3 py-2 border border-line rounded-md
-                bg-surface text-sm"
-            >
-              {TIME_RANGE_PRESETS.map(p => (
-                <option key={p.value} value={p.value}>{p.label}</option>
-              ))}
-            </select>
+            <TimeRangeControl value={timeRange} onChange={handleTimeRangeChange} />
           </div>
         </div>
 

@@ -1550,3 +1550,66 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
   `/etc/hosts` 的本地验证条目、容器等验证环境副作用仍在，未清理。
 - 真实数据下的验证是**交互链路与请求参数契约**层面的（含真实结果与真实 span/log 渲染），
   未对查询结果做业务语义正确性断言（例如某条 trace 是否应属于某 service）。
+
+## 第二十二批：改用 Ingress 验证、Logs 时间范围归一与两个真实缺陷修复
+
+### 起因（用户要求）
+
+用户指出 collector 有 Ingress，不需要 port-forward。改用 `collector.local` 经 nginx ingress
+访问真实部署，并把时间范围归一推广到 Logs。
+
+### Ingress 验证通路
+
+- 停掉 `kubectl port-forward`；`/etc/hosts` 增加 `192.168.58.2 collector.local`
+  （不改集群资源，仅本地解析），直接 `http://collector.local/ui/` → 200，
+  `VERIFY_BASE_URL=http://collector.local` 跑 Playwright。
+- 每次镜像重建 + pod 重建后，diff `dist/index.html` 引用的 assets 与 Ingress 返回的
+  `/ui/` 引用的 assets，确认服务的是本批前端。
+
+### Ingress 路径暴露的真实缺陷：request id 退化
+
+切到 `http://collector.local` 后 42 例中有 2 例失败（「错误契约」与「X-Request-Id」）：
+`X-Request-Id` 变成 `web-1797079874287-…` 而非 UUID。根因是 `crypto.randomUUID()` 只在
+安全上下文（HTTPS / localhost）可用，经 Ingress 以普通 HTTP 域名访问时不可用，
+`api/client.ts` 回退到时间戳格式；服务端仍会原样复用回显，但格式随访问方式变化。
+修复：`newRequestId` 在非安全上下文改用 `crypto.getRandomValues`（无需安全上下文）
+按 RFC 4122 v4 手工构造 UUID；最后才保留时间戳回退。
+
+实测（Ingress，不 mock）：19 个请求的 `X-Request-Id` 全部为 UUID v4，请求头与响应头一致；
+`console errors []`、`5xx []`。
+
+### Logs 时间范围归一与 referer 修复
+
+- `LogsPage.tsx`：删掉 5 档内联预设映射，改用 `useTimeRange(searchParams.get(range) || '1h')`
+  与共享 `TimeRangeControl`；`doSearch` / `getLogStats` 统一用 `timeParams.start/end`；
+  新增 `handleTimeRangeChange` 复用第二十批的 `pendingTagSearch` 机制真实重查。
+- **顺带修一个真实缺陷**：`doSearch` 原来用 `setSearchParams(newParams, {replace:true})`
+  整体覆盖 URL，会把下钻带来的 `referer` 清掉，返回按钮消失。改为 `useUrlState.patch`
+  只写筛选相关的键（含 `range`），保留 `referer` 等未管理参数。
+- `tests/verify.spec.ts`：新增 3 个用例（Logs 时间范围切预设/自定义/刷新保持、
+  Logs 搜索后仍保留 referer），共 44 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致（多次部署均 diff） |
+| Playwright（Ingress，minikube 部署版本） | **44/44 通过** |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| Ingress 真实数据专项（不 mock） | Logs 深链 `referer=/dashboard` → 控件「近 1 小时」、`共 650 条日志`、请求窗口 3600000ms、返回按钮 `/ui/dashboard`；切 24h → `range=24h`、请求窗口 86400000ms、第 2 次真实请求、referer 仍在；自定义 `10:00~12:00` → `range=custom_1797069600000_1797076800000`，请求 start/end 与编码一致，刷新保持；`console errors []`、`5xx []` |
+| 探测脚本的一处误报（如实记录） | 首次专项脚本用 `/共 \d+ 条日志/` 匹配，切 24h 后真实值带千分位 `共 2,976 条日志` 导致 `stats: null`；复核 `getLogStats` 200 且 `totalCount:2976`、Severity info 2932/warn 44、日志行正常，是脚本正则疏漏而非产品问题 |
+| 负向验证 | 临时把 `doSearch` 回退为真实的旧实现（`setSearchParams(newParams)` 整体覆盖），严格重建前端 + 镜像 + pod 后，`-g 'Logs 搜索后仍保留 referer'` 精确失败（URL 变为 `?query=boom&service=svc-a&range=1h`，referer 被清）；恢复后 44/44 再次通过。注：首次扰动仍走 `patch`（它本就保留 referer）所以用例没失败，改为真实旧实现后才有意义 |
+
+### 本批边界（如实记录）
+
+- 时间范围已归一 Traces + Logs；`MetricsPage` 的 `TimeRangeSelector`（按钮组 + 自动刷新）
+  与 `StorageAdminPage` 的 `DAILY_RANGES`（按天用量业务语义）仍未替换，留待后续批次。
+- `/etc/hosts` 新增了 `192.168.58.2 collector.local`（本地解析，未改集群 Ingress 配置）；
+  第二十一批文档里「不改系统 hosts 文件」是当时 Ingress 部署的约定，本批为走 Ingress 验证
+  主动加了这一行，如实更正。
+- `newRequestId` 的 `getRandomValues` 分支只在非安全上下文生效；安全上下文仍走
+  `randomUUID()`，两条分支都是 UUID v4，未对 `getRandomValues` 抛异常的极端环境做验证。
+- `pendingTagSearch` 机制依赖 `doSearch` 的引用随 `timeParams` 重建；若未来把 `doSearch`
+  改成稳定引用，需要同步调整该 effect 的依赖，否则切范围不会触发重查。
+- 验证环境副作用仍在：本地 18088 collector、redis/OpenSearch 容器、`/etc/hosts` 的
+  `redis elasticsearch` 与 `collector.local` 两行；port-forward 进程已停止。
