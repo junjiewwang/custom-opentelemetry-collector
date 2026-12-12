@@ -12,6 +12,7 @@ import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
+import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
@@ -21,9 +22,10 @@ import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import TimeRangeControl from '@/components/TimeRangeControl';
+import PageTimeControls from '@/components/PageTimeControls';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
+import { PanelCard } from '@/components/ui/panel-card';
 
 // ============================================================================
 // 排序选项
@@ -306,6 +308,16 @@ export default function TracesPage() {
     setPendingAutoSearch(true);
   }, [patch]);
 
+  /** 手动刷新与自动刷新共用一个 trigger（借鉴 tapm-web 的 refresh 计数链）。 */
+  const refreshNow = useCallback(() => {
+    loadServices();
+    if (selectedService) {
+      loadOperations(selectedService);
+      void searchTraces();
+    }
+  }, [selectedService, searchTraces]);
+  const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshNow, 'off');
+
   // ========================================================================
   // 筛选条件回显（参考 tapm-web SpanAdvancedSearchNew 的可单删 Tag）
   // ========================================================================
@@ -475,18 +487,13 @@ export default function TracesPage() {
         description="Search and explore distributed tracing data"
         leading={<RefererBackLink />}
         actions={
-          <>
-            <div className="w-56">
-              <TimeRangeControl value={timeRange} onChange={changeTimeRange} />
-            </div>
-            <button
-              onClick={() => { loadServices(); if (selectedService) loadOperations(selectedService); }}
-              className="px-3 py-2 text-sm border border-line rounded-lg hover:bg-canvas transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <i className="fas fa-sync-alt text-ink-muted text-xs" />
-              刷新
-            </button>
-          </>
+          <PageTimeControls
+            value={timeRange}
+            onChange={changeTimeRange}
+            onRefresh={refreshNow}
+            refreshInterval={refreshInterval}
+            onRefreshIntervalChange={setRefreshInterval}
+          />
         }
       />
 
@@ -615,14 +622,14 @@ export default function TracesPage() {
 
       {/* Scatter Plot（搜索到结果后显示） */}
       {scatterOption && traces.length > 0 && (
-        <div className="bg-surface rounded-xl shadow-sm border border-line p-4 mb-6">
+        <PanelCard title="Duration 分布" description="点击散点可查看对应 Trace 详情">
           <ReactECharts
             option={scatterOption}
             style={{ height: 200 }}
             onEvents={{ click: onScatterClick }}
             opts={{ renderer: 'canvas' }}
           />
-        </div>
+        </PanelCard>
       )}
 
       {/* Sort Toolbar */}

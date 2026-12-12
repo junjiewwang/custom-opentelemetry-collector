@@ -202,8 +202,8 @@ test('工作台三页的刷新控件与 Metrics 时间范围收进操作区', as
   await page.goto('/ui/metrics');
   await page.waitForLoadState('networkidle');
   const slot = page.locator('[data-slot="actions"]');
-  await expect(slot).toContainText('Range:');
-  await expect(slot.locator('select')).toHaveCount(1);
+  await expect(slot.locator('[data-slot="page-time-controls"]')).toHaveCount(1);
+  await expect(slot.locator('select[aria-label="自动刷新间隔"]')).toHaveCount(1);
 });
 
 test('X-Request-Id 由前端生成并被服务端原样回显', async ({ page }) => {
@@ -625,8 +625,8 @@ test('筛选 Tag：Traces 单删条件会更新 URL 并重新查询', async ({ p
   await expect(page.locator('[data-filter-key="tags"]')).toContainText('"k":"v"');
   await expect(page.locator('[data-filter-key="minDuration"]')).toContainText('100ms');
   // 回显与表单必须一致：深链的 service/operation 也要出现在下拉可选项里
-  await expect(page.locator('select').nth(0)).toHaveValue('svc-a');
-  await expect(page.locator('select').nth(1)).toHaveValue('GET/x');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(0)).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(1)).toHaveValue('GET/x');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -666,7 +666,7 @@ test('筛选 Tag：Logs 单删条件会重新搜索并写回 URL', async ({ page
   await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
   const tags = page.locator('[data-slot="filter-tag"]');
   await expect(tags).toHaveCount(4);
-  await expect(page.locator('select').first()).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').first()).toHaveValue('svc-a');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -844,45 +844,61 @@ test('Logs 搜索后仍保留 referer 返回上下文', async ({ page }) => {
   await expect(page).toHaveURL(/range=1h/);
 });
 
-/** Metrics 工具栏与 Traces/Logs 共用时间范围语义，切预设/自定义都写回 URL。 */
-test('时间范围归一：Metrics 工具栏切预设写回 range 且刷新保持', async ({ page }) => {
+/** 借鉴 tapm-web 的 operation 槽：三页右上角同一组件、同一顺序，且切范围写回 URL。 */
+test('统一右上角时间控件：三页同形态且 Metrics 切范围写回 range', async ({ page }) => {
   await signIn(page);
-  // 与真实页面视觉检查一致：1280 默认宽度下按钮组会换行，掩盖弹窗右侧裁切。
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route('**/api/v2/observability/metrics/labels**', route =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.route('**/api/v2/observability/metrics/names**', route =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
 
+  for (const path of ['/ui/traces', '/ui/logs', '/ui/metrics']) {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    const group = page.locator('[data-slot="page-time-controls"]');
+    await expect(group, `${path} 统一时间控件`).toBeVisible();
+    await expect(group.locator('[data-slot="time-range-control"]'), `${path} 时间选择器`).toHaveCount(1);
+    await expect(group.locator('select[aria-label="自动刷新间隔"]'), `${path} 自动刷新`).toHaveCount(1);
+    await expect(group.getByRole('button', { name: 'Refresh' }), `${path} 刷新`).toHaveCount(1);
+    // 顺序固定：时间选择器 → 自动刷新 → 刷新按钮
+    const order = await group.evaluate(el => [...el.children].map(c => {
+      if (c.querySelector('[data-slot="time-range-control"]')) return 'time';
+      if (c.querySelector('select[aria-label="自动刷新间隔"]')) return 'auto';
+      if (c.getAttribute('title') === 'Refresh' || c.querySelector('[title="Refresh"]')) return 'refresh';
+      return 'other';
+    }));
+    // 允许 leading 辅助项（如 Logs 的结果计数）在前，末尾顺序必须固定
+    expect(order.length, `${path} 控件数量`).toBeLessThanOrEqual(4);
+    expect(order.slice(-3), `${path} 控件顺序`).toEqual(['time', 'auto', 'refresh']);
+    await expect(group.locator('[data-slot="time-range-control"]')).toBeVisible();
+    const box = await group.boundingBox();
+    expect(box!.x).toBeGreaterThan(200); // 位于右上操作区，不在表单网格里
+    expect(await group.evaluate(el => !!el.closest('[data-slot="actions"]')), `${path} 时间控件在页头操作区`)
+      .toBe(true);
+  }
+
   await page.goto('/ui/metrics');
-  const toolbar = page.locator('[data-slot="time-range-toolbar"]');
-  await expect(toolbar).toBeVisible();
-  await expect(toolbar).toContainText('Range:');
-  await expect(toolbar.locator('select')).toHaveCount(1); // 自动刷新控件仍在
-  await expect(toolbar.locator('button')).toHaveCount(13); // 12 预设 + Custom
-
-  await toolbar.getByRole('button', { name: '15m' }).click();
+  const control = page.locator('[data-slot="time-range-control"]');
+  await control.click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
   await expect(page).toHaveURL(/range=15m/);
-  await expect(toolbar.getByRole('button', { name: '15m' })).toHaveClass(/bg-primary-600/);
   await page.reload();
-  await expect(page).toHaveURL(/range=15m/);
-  await expect(toolbar.getByRole('button', { name: '15m' })).toHaveClass(/bg-primary-600/);
+  await expect(control).toContainText('近 15 分钟');
 
-  await toolbar.getByRole('button', { name: /Custom/ }).click();
-  const popover = toolbar.locator('.absolute.w-72');
+  await control.click();
+  const popover = page.locator('[data-slot="time-range-control"] ~ div.absolute');
   await expect(popover).toBeVisible();
-  // 弹窗必须完整落在视口内：按钮组靠右，向左展开才不会被裁切
   const box = await popover.boundingBox();
   const viewport = page.viewportSize()!;
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
-  await toolbar.getByLabel('起始时间').fill('2026-12-01T10:00');
-  await toolbar.getByLabel('结束时间').fill('2026-12-01T11:00');
-  await toolbar.getByRole('button', { name: 'Apply' }).click();
+  await page.getByLabel('起始时间').fill('2026-12-01T10:00');
+  await page.getByLabel('结束时间').fill('2026-12-01T11:00');
+  await page.getByRole('button', { name: '确定' }).click();
   await expect(page).toHaveURL(/range=custom_\d+_\d+/);
-  await expect(toolbar.getByRole('button', { name: /Custom/ })).toHaveClass(/bg-primary-600/);
   await page.reload();
-  await expect(page).toHaveURL(/range=custom_/);
+  await expect(control).toContainText('2026-12-01 10:00 → 11:00');
   await expect(page.locator('[role="tablist"][aria-label="Metrics views"]')).toBeVisible();
 });

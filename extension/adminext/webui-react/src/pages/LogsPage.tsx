@@ -14,11 +14,13 @@ import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import TimeRangeControl from '@/components/TimeRangeControl';
+import PageTimeControls from '@/components/PageTimeControls';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
+import { PanelCard } from '@/components/ui/panel-card';
 import { toTraceDetail, currentReferer, DRILLDOWN } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
+import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import type {
   LogRecord,
   LogSearchResult,
@@ -201,6 +203,10 @@ export default function LogsPage() {
     setPendingTagSearch(true);
   }, []);
 
+  /** 手动刷新与自动刷新共用同一条重查链。 */
+  const refreshCallback = useCallback(() => { void doSearch(0); }, [doSearch]);
+  const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshCallback, 'off');
+
   const removeLogFilter = useCallback((key: string) => {
     switch (key) {
       case 'query': setQueryInput(''); break;
@@ -261,11 +267,20 @@ export default function LogsPage() {
         icon="fas fa-file-alt"
         spacing="none"
         leading={<RefererBackLink />}
-        actions={stats && (
-          <div className="text-sm text-ink-muted">
-            共 {stats.totalCount.toLocaleString()} 条日志
-          </div>
-        )}
+        actions={
+          <PageTimeControls
+            value={timeRange}
+            onChange={handleTimeRangeChange}
+            onRefresh={refreshCallback}
+            refreshInterval={refreshInterval}
+            onRefreshIntervalChange={setRefreshInterval}
+            leading={stats && (
+              <span className="text-sm text-ink-muted whitespace-nowrap">
+                共 {stats.totalCount.toLocaleString()} 条日志
+              </span>
+            )}
+          />
+        }
       />
 
       {/* Search Panel */}
@@ -304,8 +319,8 @@ export default function LogsPage() {
           </div>
         </div>
 
-        {/* Row 2: Severity + TraceID + TimeRange */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* Row 2: Severity + TraceID（时间范围统一在页头右上角） */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-medium text-ink-soft mb-1">
               Severity
@@ -339,12 +354,6 @@ export default function LogsPage() {
               className="w-full px-3 py-2 border border-line rounded-md
                 bg-surface text-sm"
             />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-ink-soft mb-1">
-              时间范围
-            </label>
-            <TimeRangeControl value={timeRange} onChange={handleTimeRangeChange} />
           </div>
         </div>
 
@@ -401,7 +410,7 @@ export default function LogsPage() {
 
       {/* Results */}
       {result && result.logs.length > 0 ? (
-        <div className="bg-surface rounded-lg shadow-sm border border-line overflow-hidden">
+        <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush>
           {/* Log list */}
           <div className="divide-y divide-gray-100">
             {result.logs.map(log => (
@@ -441,7 +450,7 @@ export default function LogsPage() {
               </div>
             </div>
           )}
-        </div>
+        </PanelCard>
       ) : result && result.logs.length === 0 ? (
         <EmptyState
           icon="📋"

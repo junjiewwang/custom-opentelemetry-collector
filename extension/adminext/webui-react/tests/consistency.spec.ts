@@ -66,8 +66,8 @@ test('筛选回显：Traces 的 service/operation chip 与下拉框值一致', a
   await page.goto('/ui/traces?service=svc-a&operation=GET%2Fx');
   await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
   await expect(page.locator('[data-filter-key="operation"]')).toContainText('GET/x');
-  await expect(page.locator('select').nth(0)).toHaveValue('svc-a');
-  await expect(page.locator('select').nth(1)).toHaveValue('GET/x');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(0)).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(1)).toHaveValue('GET/x');
 });
 
 test('筛选回显：Logs 的 service chip 与下拉框值一致', async ({ page }) => {
@@ -80,7 +80,7 @@ test('筛选回显：Logs 的 service chip 与下拉框值一致', async ({ page
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.goto('/ui/logs?service=svc-a&query=boom');
   await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
-  await expect(page.locator('select').first()).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').first()).toHaveValue('svc-a');
 });
 
 /** RED 图表点下钻的 ±5min 绝对窗口必须在 Traces 真正生效，不能退回默认 1h。 */

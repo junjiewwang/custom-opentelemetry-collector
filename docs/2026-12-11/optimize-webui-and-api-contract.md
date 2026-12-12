@@ -1725,3 +1725,90 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 一致性护栏的亮暗巡检固定 1440×900 与 5 个页面；更窄视口、其余页面未纳入。
 - `customRangeFromParams` 只接受合法且 `end > start` 的毫秒值，非法值静默回落到
   `lookback`/默认 1h，未做 UI 提示。
+
+## 第二十五批：按 tapm-web 页面设计重构（统一右上时间控件与卡壳）
+
+用户指出前几批偏契约/护栏，要求回到最初诉求：分析借鉴 tapm-web 好的页面设计、
+重构我们不好的页面设计（以「统一的右上角时间选择器」为例，但不限于此）。
+本批按「分析 → 思考 → 执行 → 真实页面验证」推进。
+
+### 分析结论（tapm-web 侧）
+
+- **设计意图**：`c/Layout.tsx:21-53` 的 `Content.Header(title, subtitle, showBackButton, operation)`
+  把标题/返回/右上 operation 收进布局；`c/header/index.tsx:44-116` 是**废弃的统一 Header 尝试**
+  （全篇注释），现状约 12 个页面各复制一次 `<DatePickerDropdown/><AutoRefreshComp/>`
+  （`c/system/Index.tsx:125-174`、`c/application/Index.tsx:92-153`、`c/tracing/Span.tsx:70-105`）。
+  顺序恒为「辅助项 → 时间选择器 → 自动刷新 → 操作按钮」，地域/业务系统选择放标题行第二行。
+- **时间与刷新成对**：`c/date/DatePickerDropdown.tsx:181-333` 的 12 预设 + 绝对日历 +
+  最近使用 + 30 天校验；`c/constants/autoRefresh.ts` 的 6 档、默认关闭；
+  `c/refresh/RefreshHooks.ts` 用递增 `refresh` 计数驱动全页重取。
+- **统一卡壳**：`c/graph/GraphCard.tsx:250-306` 的 `Card > Justify(左 H5 + 灰副标题 /
+  右 全屏 + 配置告警)`，`c/application/performance-tab/PerformanceMetricCharts.tsx:131-225`
+  的 2 列图表 + 3 列 Top5 栅格；`c/system/SystemList.tsx:468-615` 的
+  `Table.ActionPanel` 两行（操作/统计 + 筛选/导出）。
+- **不抄**：Tea 组件与 `Table.addons`、控制台 `menus-sdk`、`--tea-*` 覆盖、
+  `window.innerHeight-360` 硬编码、`setTimeout` 切 tab 的时序 hack。
+
+### 我们页面的差距（实测截图 + 代码勘察）
+
+| 差距 | 证据 |
+|---|---|
+| 时间控件 4 种位置/形态 | Metrics `PageHeader.actions` 的 12 预设按钮组；Traces `actions` 的 dropdown；**Logs 在表单网格**；StorageAdmin 在图表卡头的 3 个 DAILY_RANGES |
+| 自动刷新只有 Metrics 有；Dashboard 隐式 30s 无 UI | `DashboardPage.tsx:105`、`PageTimeControls` 缺失前 |
+| 刷新按钮 4 种形态 | 图标（工作台三页）/ 文字（Traces）/ Button（Storage）/ 面板内（RedDashboard） |
+| 图表与结果区无统一卡壳 | Traces 散点图裸 ECharts、Metrics Query Result 手写 div+h3、Logs 结果裸 div，`ui/card.tsx` 只用在 Storage/Ops |
+| 无 Top5/趋势/同比 | 全仓库 0 实现 |
+
+### 改动（借鉴设计意图，但不复制它的分裂实现）
+
+- 新增 `components/PageTimeControls.tsx`：把 tapm-web 想做没做成的「单一右上 operation 槽」
+  收敛成一个组件，顺序固定「辅助项(leading) → 时间选择器 → 自动刷新 → 刷新按钮」，
+  控件形态统一为 `TimeRangeControl` dropdown。Traces / Logs / Metrics 三页的
+  `PageHeader.actions` 全部接入：
+  - **Logs 时间控件从表单网格上提到右上角**，表单精简为 4 个筛选字段（2 列网格）；
+    结果计数作为 `leading` 辅助项，符合 tapm-web 的辅助项在前。
+  - **Metrics 删除 12 预设按钮组**（`TimeRangeToolbar` 整块删除），改为与另两页相同的
+    dropdown + 自动刷新。
+  - Traces 补自动刷新，手动刷新与自动刷新共用 `refreshNow` trigger
+    （借鉴 `RefreshHooks` 的单一依赖链）。
+- 新增 `components/ui/panel-card.tsx`：借鉴 `GraphCard` 的标题/副标题/右侧操作壳，
+  统一 `rounded-xl` + `section[data-slot=panel-card]`（刻意用 section 而非 div，
+  避免与 `tests/baseline.ts` 采集「第一张 bg-surface div」的基线选择器冲突）。
+  应用到 Traces 散点图（"Duration 分布"）、Metrics "Query Result"、Logs "日志结果"。
+- `tests/verify.spec.ts`：把原「Metrics 工具栏」用例重写为
+  「统一右上角时间控件：三页同形态且 Metrics 切范围写回 range」——
+  断言三页都有 `[data-slot="page-time-controls"]`、控件在 `[data-slot="actions"]` 内、
+  末尾顺序固定 `['time','auto','refresh']`（允许一个 leading 辅助项）、
+  弹层完整在视口内、切预设/自定义写回 range 且刷新保持。
+  另把 6 处 `select.first()/nth()` 断言改为排除自动刷新 select 的精确选择器；
+  「工作台三页」用例里 Metrics 的 `Range:` 断言改为统一控件断言。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **51/51 通过** |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面（1440×900，Ingress，不 mock）** | 三页控件宽度均 338px、时间选择器 224px / 38px / 8px 圆角、无溢出；Traces 与 Metrics 同在 `x=1082,y=24`，Logs 因 `spacing="none"` + `p-6` 容器在 `x=1058,y=48`（相对位置同为右上）；控件顺序 `time→auto→refresh`，Logs 带 `共 1,298 条日志` 辅助项在前；暗色主题时间控件 `rgb(30,41,59)` 语义色正常 |
+| **真实数据态截图人工查看** | `/tmp/b25-traces-data.png`（"Duration 分布" 卡壳 + 真实散点 + 右上角统一控件）、`/tmp/b25-logs-data.png`（"日志结果 共 10 条" 卡壳 + 真实日志行 + 右上角统计/时间/刷新）、`/tmp/b25-metrics-data.png`，以及初始态三页头部与暗色截图：三页卡壳统一 12px、标题+副标题、无溢出/裁切 |
+| 运行时 | 真实 `共 1,298 条日志`、`info 1,248 / warn 50`、`Found 20 traces`；`console errors []`、`5xx []` |
+| 负向验证 | 临时把 Logs 的 `PageTimeControls` 从 actions 移回表单，严格重建前端 + 镜像 + pod 后 `-g '统一右上角时间控件'` 精确失败（`/ui/logs 时间控件在页头操作区` 收到 false）；恢复后 51/51 再次通过 |
+
+**护栏自身的一处修正（如实记录）**：最终真实页面复验发现，Logs 带统计辅助项时控件顺序是
+`other,time,auto,refresh`，而用例原先严格断言三项、只在无 stats 的初始态成立。
+改为「末尾三项固定 + 总数 ≤4」，既反映设计也防止时间控件跑回表单，不是放宽断言。
+
+### 本批边界（如实记录）
+
+- 统一时间控件覆盖 Traces / Logs / Metrics 三个观察类页面；`StorageAdminPage` 的
+  `DAILY_RANGES`（按天用量 7/14/30 天业务语义）与 Dashboard 的隐式 30s 自动刷新
+  仍未接入，属于后续批次。
+- `PanelCard` 只用在 3 处图表/结果区；`MetricQueryPanel`、6 个 RED 面板、
+  Logs 统计条、Apps/Tenants 的表格仍用各自手写容器。
+- tapm-web 的 Top5 榜单、日/周同比、全屏图表、配置告警、能力门控 Tabs 均未实现，
+  本批只落地了「统一右上槽 + 统一卡壳」两条骨架级设计。
+- `PageTimeControls` 的自动刷新默认 `off`；选择非 off 档后按 `useAutoRefresh` 定时触发
+  各页的 `refreshNow`（Traces）或 `refreshCallback`（Logs / Metrics），
+  未做后端节流或请求级并发上限。
+- 真实数据验证覆盖交互与视觉一致性，未断言查询结果的业务语义正确性。

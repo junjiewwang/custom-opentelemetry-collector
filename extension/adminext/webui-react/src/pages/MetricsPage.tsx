@@ -21,10 +21,11 @@ import TimeSeriesChart from '@/components/TimeSeriesChart';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
-import { TimeRangeToolbar } from '@/components/TimeRangeControl';
+import { PageTimeControls } from '@/components/PageTimeControls';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
+import { PanelCard } from '@/components/ui/panel-card';
 
 type TabType = 'query' | 'red';
 
@@ -100,11 +101,12 @@ export default function MetricsPage() {
         description="查询和可视化 OTel 指标数据"
         leading={<RefererBackLink />}
         actions={available === true && (
-          <TimeRangeToolbar
+          <PageTimeControls
             value={timeRange}
             onChange={changeTimeRange}
+            onRefresh={refreshCallback}
             refreshInterval={refreshInterval}
-            onRefreshChange={setRefreshInterval}
+            onRefreshIntervalChange={setRefreshInterval}
           />
         )}
       />
@@ -166,20 +168,21 @@ export default function MetricsPage() {
               <div className="mb-6">
                 <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} />
               </div>
-              <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-semibold text-ink-soft">Query Result</h3>
-                  {metricQuery.chartSeries.length > 0 && (
-                    <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
-                  )}
-                </div>
+              <PanelCard
+                title="Query Result"
+                description="所选时间范围内的指标序列"
+                actions={metricQuery.chartSeries.length > 0 && (
+                  <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
+                )}
+                className="mb-0"
+              >
                 <TimeSeriesChart
                   series={metricQuery.chartSeries}
                   chartType="line"
                   loading={metricQuery.loading}
                   height={360}
                 />
-              </div>
+              </PanelCard>
             </div>
           )}
 
