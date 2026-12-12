@@ -839,3 +839,46 @@ test('Logs 搜索后仍保留 referer 返回上下文', async ({ page }) => {
   await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/dashboard');
   await expect(page).toHaveURL(/range=1h/);
 });
+
+/** Metrics 工具栏与 Traces/Logs 共用时间范围语义，切预设/自定义都写回 URL。 */
+test('时间范围归一：Metrics 工具栏切预设写回 range 且刷新保持', async ({ page }) => {
+  await signIn(page);
+  // 与真实页面视觉检查一致：1280 默认宽度下按钮组会换行，掩盖弹窗右侧裁切。
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/metrics');
+  const toolbar = page.locator('[data-slot="time-range-toolbar"]');
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toContainText('Range:');
+  await expect(toolbar.locator('select')).toHaveCount(1); // 自动刷新控件仍在
+  await expect(toolbar.locator('button')).toHaveCount(13); // 12 预设 + Custom
+
+  await toolbar.getByRole('button', { name: '15m' }).click();
+  await expect(page).toHaveURL(/range=15m/);
+  await expect(toolbar.getByRole('button', { name: '15m' })).toHaveClass(/bg-primary-600/);
+  await page.reload();
+  await expect(page).toHaveURL(/range=15m/);
+  await expect(toolbar.getByRole('button', { name: '15m' })).toHaveClass(/bg-primary-600/);
+
+  await toolbar.getByRole('button', { name: /Custom/ }).click();
+  const popover = toolbar.locator('.absolute.w-72');
+  await expect(popover).toBeVisible();
+  // 弹窗必须完整落在视口内：按钮组靠右，向左展开才不会被裁切
+  const box = await popover.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+  await toolbar.getByLabel('起始时间').fill('2026-12-01T10:00');
+  await toolbar.getByLabel('结束时间').fill('2026-12-01T11:00');
+  await toolbar.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/range=custom_\d+_\d+/);
+  await expect(toolbar.getByRole('button', { name: /Custom/ })).toHaveClass(/bg-primary-600/);
+  await page.reload();
+  await expect(page).toHaveURL(/range=custom_/);
+  await expect(page.locator('[role="tablist"][aria-label="Metrics views"]')).toBeVisible();
+});

@@ -20,9 +20,9 @@ import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import { buildDrilldown, toTraces, currentReferer } from '@/lib/drilldown';
+import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
-import TimeRangeSelector from '@/features/metrics/components/TimeRangeSelector';
+import { TimeRangeToolbar } from '@/components/TimeRangeControl';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
@@ -38,7 +38,14 @@ export default function MetricsPage() {
 
   // -- Tab & Time Range --------------------------------------------------
   const [activeTab, setActiveTab] = useState<TabType>(urlTab === 'red' ? 'red' : 'query');
-  const { timeRange, setTimeRange, getParams } = useTimeRange('1h');
+  const { timeRange, setTimeRange, getParams } = useTimeRange(
+    searchParams.get(DRILLDOWN.range) || '1h',
+  );
+  /** 与 Traces/Logs 一致：时间范围写回 URL，刷新后不退化。 */
+  const changeTimeRange = useCallback((value: string) => {
+    setTimeRange(value);
+    patch({ [DRILLDOWN.range]: value });
+  }, [patch]);
 
   // -- Backend Availability ----------------------------------------------
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
@@ -92,9 +99,9 @@ export default function MetricsPage() {
         description="查询和可视化 OTel 指标数据"
         leading={<RefererBackLink />}
         actions={available === true && (
-          <TimeRangeSelector
+          <TimeRangeToolbar
             value={timeRange}
-            onChange={setTimeRange}
+            onChange={changeTimeRange}
             refreshInterval={refreshInterval}
             onRefreshChange={setRefreshInterval}
           />

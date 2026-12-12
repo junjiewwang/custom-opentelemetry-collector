@@ -1613,3 +1613,58 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
   改成稳定引用，需要同步调整该 effect 的依赖，否则切范围不会触发重查。
 - 验证环境副作用仍在：本地 18088 collector、redis/OpenSearch 容器、`/etc/hosts` 的
   `redis elasticsearch` 与 `collector.local` 两行；port-forward 进程已停止。
+
+## 第二十三批：Metrics 时间范围归一与真实页面视觉验证
+
+用户强调「一定要真实的页面验证确保符合预期」，本批把验证重心放在真实浏览器操作、
+截图人工查看与计算样式/溢出检查上，而不只依赖断言通过。
+
+### 改动
+
+- `TimeRangeControl.tsx` 新增具名导出 `TimeRangeToolbar`（`Range:` 标签 + 12 预设按钮 +
+  Custom 弹窗 + 自动刷新 select）与 `formatTimeRangeLabel`；与 dropdown 形态共用同一
+  预设表、`custom_` 编码、值语义与工具函数。`MetricsPage` 改用它，
+  删除 `features/metrics/components/TimeRangeSelector.tsx`。
+- `MetricsPage` 的 `useTimeRange` 初值取 `range` URL 参数，切范围经 `changeTimeRange`
+  写回 `range`，与 Traces/Logs 一致；自动刷新仍由 `useAutoRefresh` 管理。
+- `tests/verify.spec.ts` 新增「Metrics 工具栏切预设写回 range 且刷新保持」用例
+  （含弹窗完整落在视口内的断言），共 45 例。
+- 至此 Traces / Logs / Metrics 三页共用一套时间范围事实源、URL 契约与共享控件
+  （两种 UI 形态）；`StorageAdminPage` 的 `DAILY_RANGES` 是「按天用量」业务语义，
+  按计划保持独立。
+
+### 真实页面验证发现并修的视觉缺陷
+
+**实际查看截图**（Chrome 1440×900，`http://collector.local/ui/metrics`，真实数据、不 mock）
+发现 Custom 弹窗被视口右侧裁掉一半：按钮组靠右，弹窗用了 `absolute left-0` 从 Custom
+按钮向右展开 288px，右边界 1551px > 1440px，From/To 输入框与 Cancel 不可见。
+改为 `right-0`（向左展开）后实测 `x=1060, width=288, 右边界=1348`，Apply/Cancel 全部可见。
+
+**护栏自身的假通过也如实记录**：新增的弹窗 boundingBox 断言第一次负向验证没有失败，
+因为 Playwright 默认 1280 宽时按钮组会 `flex-wrap` 换行，Custom 掉到靠左位置，弹窗不溢出，
+掩盖了真实宽度下的问题。把该用例固定为 `page.setViewportSize({width:1440,height:900})`
+后，回退 `left-0` 的负向验证精确失败（`Expected <= 1440 / Received 1551.5`）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致；MetricsPage chunk 20.24 kB → 17.22 kB |
+| Playwright（Ingress，minikube 部署版本） | **45/45 通过** |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面操作 + 计算样式** | toolbar `toolbarOverflow=false`、`actionsOverflow=false`；13 个按钮 + 1 个 select；选中态 `rgb(37,99,235)` / 白字 / 6px / 12px；真实点击 15m → `?range=15m` 且选中类正确；Custom 弹窗 288px 完整在视口；RED tab → `?range=15m&tab=red`、Service 下拉与空态说明正常；暗色主题选中态仍 primary-600、无溢出 |
+| **截图人工查看** | `/tmp/b23-metrics-light.png`、`b23-metrics-custom.png`（裁切证据）、`b23-custom-fixed.png`、`b23-metrics-dark.png`、`b23-final-page.png`：修复后 From/To/Apply/Cancel 完整可见，亮暗两套工具栏排列一致 |
+| 运行时 | 真实 metric 接口调用（labels / names / labels values）；`console errors []`、`5xx []` |
+| 负向验证 | 临时把弹窗改回 `left-0`，严格重建前端 + 镜像 + pod 后 `-g 'Metrics 工具栏切预设'` 精确失败（右边界 1551.5 > 1440）；恢复后 45/45 再次通过，并复验最终页面 `popoverRight=1348`、无溢出、Apply/Cancel 可见 |
+
+### 本批边界（如实记录）
+
+- 弹窗定位修复只针对 `TimeRangeToolbar`；`TimeRangeControl` 的 dropdown 弹层本来就是
+  `right-0`，未改动。
+- 视觉护栏固定 1440×900，与人工检查一致；更窄视口下按钮组换行后的弹窗位置
+  未单独做运行时断言。
+- `MetricsPage` 只把时间范围与 tab 写回 URL；metric 名称、groupBy、fill 等查询条件
+  仍未入 URL，刷新后不保留。
+- 面板/弹层的 `transition` duration 与暗色语义令牌沿用既有实现，本批未新增视觉基线用例。
+- 时间范围归一到此覆盖 Traces / Logs / Metrics；`StorageAdminPage` 的 DAILY_RANGES
+  按业务语义保留，不视为技术债。
