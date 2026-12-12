@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"go.uber.org/zap"
 )
@@ -15,10 +18,47 @@ import (
 // API Error Types
 // ============================================================================
 
+// Stable error codes for the self-owned /api/v2 API. The compatibility layers
+// (Prometheus / Tempo / Loki) keep their ecosystem-specific error envelopes.
+const (
+	CodeInvalidParameter   = "InvalidParameter"
+	CodeNotFound           = "ResourceNotFound"
+	CodeConflict           = "ResourceInUse"
+	CodeUnauthorized       = "AuthFailure.Unauthorized"
+	CodeForbidden          = "AuthFailure.Forbidden"
+	CodeInternalError      = "InternalError"
+	CodeNotImplemented     = "UnsupportedOperation"
+	CodeServiceUnavailable = "ResourceUnavailable"
+)
+
+// codeForStatus maps an HTTP status to a stable error code. Used when a caller
+// writes an error directly without constructing an APIError.
+func codeForStatus(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return CodeInvalidParameter
+	case http.StatusUnauthorized:
+		return CodeUnauthorized
+	case http.StatusForbidden:
+		return CodeForbidden
+	case http.StatusNotFound:
+		return CodeNotFound
+	case http.StatusConflict:
+		return CodeConflict
+	case http.StatusNotImplemented:
+		return CodeNotImplemented
+	case http.StatusServiceUnavailable:
+		return CodeServiceUnavailable
+	default:
+		return CodeInternalError
+	}
+}
+
 // APIError represents a structured API error with HTTP status code.
 type APIError struct {
 	Status  int    `json:"-"`
 	Message string `json:"error"`
+	Code    string `json:"code,omitempty"`
 }
 
 func (e *APIError) Error() string {
@@ -27,28 +67,49 @@ func (e *APIError) Error() string {
 
 // Common error constructors
 func errBadRequest(msg string) *APIError {
-	return &APIError{Status: http.StatusBadRequest, Message: msg}
+	return &APIError{Status: http.StatusBadRequest, Message: msg, Code: CodeInvalidParameter}
 }
 
 func errNotFound(msg string) *APIError {
-	return &APIError{Status: http.StatusNotFound, Message: msg}
+	return &APIError{Status: http.StatusNotFound, Message: msg, Code: CodeNotFound}
 }
 
 func errInternal(msg string) *APIError {
-	return &APIError{Status: http.StatusInternalServerError, Message: msg}
+	return &APIError{Status: http.StatusInternalServerError, Message: msg, Code: CodeInternalError}
 }
 
 func errNotImplemented(msg string) *APIError {
-	return &APIError{Status: http.StatusNotImplemented, Message: msg}
+	return &APIError{Status: http.StatusNotImplemented, Message: msg, Code: CodeNotImplemented}
 }
 
 func errConflict(msg string) *APIError {
-	return &APIError{Status: http.StatusConflict, Message: msg}
+	return &APIError{Status: http.StatusConflict, Message: msg, Code: CodeConflict}
 }
 
 // ============================================================================
-// JSON Request/Response Helpers
+// Request / Response Helpers
 // ============================================================================
+
+// maxQueryLimit is the shared upper bound for list-style query parameters.
+const maxQueryLimit = 1000
+
+// parseBoundedInt parses an integer query parameter with explicit bounds.
+// Invalid values return an error so handlers can respond 400 instead of silently
+// falling back to a default and returning misleading results.
+func parseBoundedInt(q url.Values, key string, def, min, max int) (int, error) {
+	raw := strings.TrimSpace(q.Get(key))
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: must be an integer", key)
+	}
+	if n < min || n > max {
+		return 0, fmt.Errorf("invalid %s: must be between %d and %d", key, min, max)
+	}
+	return n, nil
+}
 
 // decodeJSON decodes JSON request body into the given struct.
 func decodeJSON[T any](r *http.Request) (*T, error) {
@@ -72,9 +133,20 @@ func writeJSONResp(logger *zap.Logger, w http.ResponseWriter, status int, data a
 	}
 }
 
-// writeErrorResp writes an error response.
-func writeErrorResp(logger *zap.Logger, w http.ResponseWriter, status int, message string) {
-	writeJSONResp(logger, w, status, map[string]string{"error": message})
+// writeErrorResp writes an error response containing the original "error" field
+// plus a stable "code". The optional code overrides the status-derived default.
+func writeErrorResp(logger *zap.Logger, w http.ResponseWriter, status int, message string, code ...string) {
+	resolved := codeForStatus(status)
+	if len(code) > 0 && code[0] != "" {
+		resolved = code[0]
+	}
+	resp := map[string]string{"error": message, "code": resolved}
+	// NewRequestIDMiddleware already echoed the id into the response header;
+	// reusing it here keeps the body and header consistent without a signature change.
+	if rid := w.Header().Get(RequestIDHeader); rid != "" {
+		resp["request_id"] = rid
+	}
+	writeJSONResp(logger, w, status, resp)
 }
 
 // writeJSON writes a JSON response with the given status code.
@@ -92,10 +164,12 @@ func (e *Extension) writeError(w http.ResponseWriter, status int, message string
 // *adminHandlers.handleError.
 func handleErrorResp(logger *zap.Logger, w http.ResponseWriter, err error) {
 	if apiErr, ok := err.(*APIError); ok {
-		writeErrorResp(logger, w, apiErr.Status, apiErr.Message)
-	} else {
-		writeErrorResp(logger, w, http.StatusInternalServerError, err.Error())
+		writeErrorResp(logger, w, apiErr.Status, apiErr.Message, apiErr.Code)
+		return
 	}
+	// Never echo an unwrapped internal error back to the caller; log it instead.
+	logger.Error("Unhandled API error", zap.Error(err))
+	writeErrorResp(logger, w, http.StatusInternalServerError, "internal server error", CodeInternalError)
 }
 
 // handleError handles APIError or generic error and writes appropriate response.

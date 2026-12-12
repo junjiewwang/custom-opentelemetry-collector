@@ -18,9 +18,11 @@ import { useRedPanels } from '@/features/metrics/hooks/useRedPanels';
 import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailability';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import PageHeader from '@/components/PageHeader';
 import TimeRangeSelector from '@/features/metrics/components/TimeRangeSelector';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
+import { Tabs } from '@/components/ui/tabs';
 
 type TabType = 'query' | 'red';
 
@@ -80,23 +82,29 @@ export default function MetricsPage() {
 
   return (
     <div className="fade-in">
-      {/* Page Header */}
-      <div className="mb-6">
-        <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-3">
-          <i className="fas fa-chart-line text-primary-600" />
-          Metrics
-        </h2>
-        <p className="text-gray-500 mt-1">查询和可视化 OTel 指标数据</p>
-      </div>
+      {/* Page Header + 统一操作区（时间范围 / 自动刷新） */}
+      <PageHeader
+        title="Metrics"
+        icon="fas fa-chart-line"
+        description="查询和可视化 OTel 指标数据"
+        actions={available === true && (
+          <TimeRangeSelector
+            value={timeRange}
+            onChange={setTimeRange}
+            refreshInterval={refreshInterval}
+            onRefreshChange={setRefreshInterval}
+          />
+        )}
+      />
 
       {/* -- Backend unavailable -- */}
       {available === false && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
           <div className="w-16 h-16 bg-yellow-50 rounded-full flex items-center justify-center mx-auto mb-4">
             <i className="fas fa-exclamation-triangle text-yellow-500 text-xl" />
           </div>
-          <h3 className="text-lg font-semibold text-gray-700 mb-2">Metric Storage Not Available</h3>
-          <p className="text-gray-500 text-sm max-w-md mx-auto">
+          <h3 className="text-lg font-semibold text-ink-soft mb-2">Metric Storage Not Available</h3>
+          <p className="text-ink-muted text-sm max-w-md mx-auto">
             请在 Collector 配置中启用 Observability Storage Extension 以启用 Metric 查询功能。
           </p>
         </div>
@@ -104,9 +112,9 @@ export default function MetricsPage() {
 
       {/* -- Loading -- */}
       {available === null && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
           <i className="fas fa-spinner fa-spin text-primary-400 text-2xl mb-4" />
-          <p className="text-gray-500">Checking metric backend...</p>
+          <p className="text-ink-muted">Checking metric backend...</p>
         </div>
       )}
 
@@ -114,32 +122,17 @@ export default function MetricsPage() {
       {available === true && (
         <>
           {/* Tab Switcher */}
-          <div className="flex items-center gap-1 mb-6 bg-gray-100 rounded-lg p-1 w-fit">
-            {(['query', 'red'] as TabType[]).map(tab => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 rounded-md text-sm font-medium transition ${
-                  activeTab === tab
-                    ? 'bg-white text-primary-700 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                <i className={`fas ${tab === 'query' ? 'fa-terminal' : 'fa-tachometer-alt'} mr-2`} />
-                {tab === 'query' ? 'Metric Query' : 'RED Dashboard'}
-              </button>
-            ))}
-          </div>
-
-          {/* Time Range (shared) */}
-          <div className="mb-6">
-            <TimeRangeSelector
-              value={timeRange}
-              onChange={setTimeRange}
-              refreshInterval={refreshInterval}
-              onRefreshChange={setRefreshInterval}
-            />
-          </div>
+          <Tabs
+            variant="segmented"
+            className="mb-6"
+            ariaLabel="Metrics views"
+            items={[
+              { id: 'query', label: 'Metric Query', icon: 'fas fa-terminal' },
+              { id: 'red', label: 'RED Dashboard', icon: 'fas fa-tachometer-alt' },
+            ]}
+            value={activeTab}
+            onChange={(id) => setActiveTab(id as TabType)}
+          />
 
           {/* Query Tab */}
           {activeTab === 'query' && (
@@ -147,11 +140,11 @@ export default function MetricsPage() {
               <div className="mb-6">
                 <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} />
               </div>
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+              <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-semibold text-gray-700">Query Result</h3>
+                  <h3 className="text-sm font-semibold text-ink-soft">Query Result</h3>
                   {metricQuery.chartSeries.length > 0 && (
-                    <span className="text-xs text-gray-400">{metricQuery.chartSeries.length} series</span>
+                    <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
                   )}
                 </div>
                 <TimeSeriesChart

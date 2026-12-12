@@ -5,6 +5,8 @@
  * 升级版：三点脉冲动画 + 品牌色渐变，提升视觉质感
  */
 
+import { Skeleton } from '@/components/ui/skeleton';
+
 export default function LazyLoadFallback() {
   return (
     <div className="flex flex-col items-center justify-center h-full min-h-[200px] gap-4">
@@ -16,10 +18,10 @@ export default function LazyLoadFallback() {
       </div>
       {/* 骨架占位条 */}
       <div className="flex flex-col items-center gap-2 w-48">
-        <div className="h-2 skeleton-shimmer rounded-full w-full" />
-        <div className="h-2 skeleton-shimmer rounded-full w-3/4" />
+        <Skeleton className="h-2 rounded-full w-full" />
+        <Skeleton className="h-2 rounded-full w-3/4" />
       </div>
-      <span className="text-xs text-gray-400 mt-1">Loading...</span>
+      <span className="text-xs text-ink-faint mt-1">Loading...</span>
     </div>
   );
 }

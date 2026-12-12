@@ -98,11 +98,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
   }, [filterText, labelNames, addTag, removeTag, selectedTags, executeQuery]);
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
       {/* Main Row: Metric + Aggregation + Query Button */}
       <div className="flex items-end gap-3">
         <div className="flex-1">
-          <label className="block text-sm font-medium text-gray-700 mb-1">FROM</label>
+          <label className="block text-sm font-medium text-ink-soft mb-1">FROM</label>
           <MetricNameCombobox
             value={metricInput}
             onChange={setMetricInput}
@@ -114,11 +114,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
         </div>
 
         <div className="w-36">
-          <label className="block text-sm font-medium text-gray-500 mb-1">SELECT</label>
+          <label className="block text-sm font-medium text-ink-muted mb-1">SELECT</label>
           <select
             value={aggregation}
             onChange={(e) => setAggregation(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           >
             {AGGREGATION_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -139,22 +139,22 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
       {/* Advanced Row: Service / GroupBy / Fill */}
       <div className="flex items-end gap-3 mt-3">
         <div className="w-44">
-          <label className="block text-xs font-medium text-gray-400 mb-1">WHERE service</label>
+          <label className="block text-xs font-medium text-ink-faint mb-1">WHERE service</label>
           <input
             type="text"
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && executeQuery()}
             placeholder="Service (optional)"
-            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           />
         </div>
 
         <div className="flex-1" ref={dropdownRef}>
-          <label className="block text-xs font-medium text-gray-400 mb-1">GROUP BY labels</label>
+          <label className="block text-xs font-medium text-ink-faint mb-1">GROUP BY labels</label>
           <div
             className={`flex items-center flex-wrap gap-1 px-2 py-1.5 border rounded-lg text-sm cursor-text transition-colors ${
-              dropdownOpen ? 'ring-2 ring-primary-500 border-primary-500' : 'border-gray-200'
+              dropdownOpen ? 'ring-2 ring-primary-500 border-primary-500' : 'border-line'
             }`}
             onClick={() => { setDropdownOpen(true); inputRef.current?.focus(); }}
           >
@@ -186,7 +186,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
           </div>
           {dropdownOpen && labelNames.length > 0 && (
             <div className="relative">
-              <div className="absolute z-20 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+              <div className="absolute z-20 mt-1 w-full bg-surface border border-line rounded-lg shadow-lg max-h-48 overflow-y-auto">
                 {availableLabels.length > 0 ? (
                   availableLabels.map(label => (
                     <div
@@ -194,11 +194,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
                       onClick={() => addTag(label)}
                       className="px-3 py-2 text-sm cursor-pointer hover:bg-primary-50 transition-colors"
                     >
-                      <span className="text-gray-700">{label}</span>
+                      <span className="text-ink-soft">{label}</span>
                     </div>
                   ))
                 ) : (
-                  <div className="px-3 py-2 text-sm text-gray-400">
+                  <div className="px-3 py-2 text-sm text-ink-faint">
                     {filterText ? 'No matching labels' : 'All labels selected'}
                   </div>
                 )}
@@ -208,11 +208,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
         </div>
 
         <div className="w-32">
-          <label className="block text-xs font-medium text-gray-400 mb-1">FILL</label>
+          <label className="block text-xs font-medium text-ink-faint mb-1">FILL</label>
           <select
             value={fill}
             onChange={(e) => setFill(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           >
             {FILL_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -223,12 +223,12 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
 
       {/* Example Metrics */}
       <div className="mt-3 flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-gray-400">Examples:</span>
+        <span className="text-xs text-ink-faint">Examples:</span>
         {EXAMPLE_METRICS.map(eq => (
           <button
             key={eq.label}
             onClick={() => setMetricInput(eq.metric)}
-            className="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded hover:bg-gray-200 transition"
+            className="px-2 py-0.5 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition"
           >
             {eq.label}
           </button>

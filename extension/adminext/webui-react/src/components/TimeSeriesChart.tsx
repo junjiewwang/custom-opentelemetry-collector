@@ -112,7 +112,7 @@ export default function TimeSeriesChart({
   // -- Loading State ----------------------------------------------------
   if (loading) {
     return (
-      <div style={{ height }} className="bg-gray-50 rounded-lg">
+      <div style={{ height }} className="bg-canvas rounded-lg">
         <EmptyState
           icon="fas fa-spinner fa-spin"
           iconColor="text-blue-300"
@@ -127,7 +127,7 @@ export default function TimeSeriesChart({
   // -- Empty State ------------------------------------------------------
   if (series.length === 0) {
     return (
-      <div style={{ height }} className="bg-gray-50 rounded-lg">
+      <div style={{ height }} className="bg-canvas rounded-lg">
         <EmptyState icon="fas fa-chart-line" title="No data" size="sm" />
       </div>
     );
@@ -146,7 +146,7 @@ export default function TimeSeriesChart({
       />
       {/* Legend Stats Footer (below chart, Grafana-style) */}
       {stats && stats.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-faint">
           {stats.map((s, i) => (
             <div key={s.name} className="flex items-center gap-2">
               <span

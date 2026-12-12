@@ -13,38 +13,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
+import PageHeader from '@/components/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { PageShell } from '@/components/ui/page-shell';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { StatCard } from '@/components/ui/stat';
+import { statusToneBg } from '@/lib/statusTone';
 import { cn } from '@/lib/utils';
-
-interface SchemaEntry {
-  key: string;
-  description: string;
-  value_type: string;
-}
-
-interface OpsConfigView {
-  revision: number;
-  configs: Record<string, string>;
-  schema: SchemaEntry[];
-}
-
-interface AuditEntry {
-  key: string;
-  old_value?: string;
-  new_value?: string;
-  operator?: string;
-  revision: number;
-  timestamp: number;
-}
-
-type EntryStatus = {
-  label: string;
-  tone: 'neutral' | 'blue' | 'amber';
-  rail: string;
-};
+import type { OpsConfigView, AuditEntry, EntryStatus, SchemaEntry } from '@/types/opsConfig';
 
 export default function OpsConfigPage() {
   const [view, setView] = useState<OpsConfigView | null>(null);
@@ -57,23 +36,26 @@ export default function OpsConfigPage() {
   const { showToast } = useToast();
   const confirm = useConfirm();
 
-  const load = useCallback(async () => {
+  // syncDrafts=false 用于写操作后的刷新：只更新服务端状态，不覆盖其它键的未保存输入。
+  const load = useCallback(async (syncDrafts = true) => {
     setLoading(true);
     setError('');
     try {
-      const [configData, auditData, instanceData] = await Promise.all([
-        apiClient.request<OpsConfigView>('GET', '/ops/configs'),
-        apiClient.request<{ entries: AuditEntry[] }>('GET', '/ops/configs/audit'),
-        apiClient.request<{ instances: Record<string, unknown>[] }>('GET', '/instances?status=all'),
+      const [configData, auditEntries, opsInstances] = await Promise.all([
+        apiClient.getOpsConfigs(),
+        apiClient.getOpsConfigAudit(),
+        apiClient.getOpsInstances(),
       ]);
       setView(configData);
-      setAudit(auditData.entries || []);
-      setInstances(instanceData.instances || []);
-      const next: Record<string, string> = {};
-      for (const entry of configData.schema || []) {
-        next[entry.key] = configData.configs?.[entry.key] || '';
+      setAudit(auditEntries);
+      setInstances(opsInstances);
+      if (syncDrafts) {
+        const next: Record<string, string> = {};
+        for (const entry of configData.schema || []) {
+          next[entry.key] = configData.configs?.[entry.key] || '';
+        }
+        setDrafts(next);
       }
-      setDrafts(next);
     } catch (e) {
       setError((e as { message?: string }).message || 'Failed to load ops config');
     } finally {
@@ -113,13 +95,9 @@ export default function OpsConfigPage() {
   const statusOf = (entry: SchemaEntry): EntryStatus => {
     const saved = view?.configs?.[entry.key] || '';
     const draft = drafts[entry.key] || '';
-    if (draft !== saved) {
-      return { label: 'Unsaved', tone: 'amber', rail: 'bg-warning-500' };
-    }
-    if (saved) {
-      return { label: 'Applied', tone: 'blue', rail: 'bg-primary-600' };
-    }
-    return { label: 'Not set', tone: 'neutral', rail: 'bg-line-strong' };
+    if (draft !== saved) return { label: 'Unsaved', tone: 'amber' };
+    if (saved) return { label: 'Applied', tone: 'blue' };
+    return { label: 'Not set', tone: 'neutral' };
   };
 
   const dirtyCount = (view?.schema || []).filter(
@@ -130,9 +108,9 @@ export default function OpsConfigPage() {
     const value = (drafts[key] || '').trim();
     setSaving(key);
     try {
-      await apiClient.request('PUT', `/ops/configs/${encodeURIComponent(key)}`, { value });
+      await apiClient.putOpsConfig(key, value);
       showToast(`Saved ${key}`, 'success');
-      await load();
+      await load(false);
     } catch (e) {
       showToast((e as { message?: string }).message || 'Save failed', 'error');
     } finally {
@@ -146,9 +124,9 @@ export default function OpsConfigPage() {
     }
     setSaving(key);
     try {
-      await apiClient.request('DELETE', `/ops/configs/${encodeURIComponent(key)}`);
+      await apiClient.deleteOpsConfig(key);
       showToast(`Deleted ${key}`, 'success');
-      await load();
+      await load(false);
     } catch (e) {
       showToast((e as { message?: string }).message || 'Delete failed', 'error');
     } finally {
@@ -161,33 +139,28 @@ export default function OpsConfigPage() {
   }
 
   const stats = [
-    { label: 'Auto-derived endpoint', value: counts.derived, dot: 'bg-success-500' },
-    { label: 'Applied from ops', value: counts.ops, dot: 'bg-primary-600' },
-    { label: 'Overridden by local -D', value: counts.local, dot: 'bg-warning-500' },
-    { label: 'Unknown / legacy probe', value: counts.unknown, dot: 'bg-line-strong' },
+    { label: 'Auto-derived endpoint', value: counts.derived, dotTone: 'green' as const },
+    { label: 'Applied from ops', value: counts.ops, dotTone: 'blue' as const },
+    { label: 'Overridden by local -D', value: counts.local, dotTone: 'amber' as const },
+    { label: 'Unknown / legacy probe', value: counts.unknown, dotTone: 'neutral' as const },
   ];
 
   return (
-    <div className="min-h-full bg-canvas p-6 lg:p-8">
-      <div className="mx-auto max-w-6xl space-y-5">
+    <PageShell>
 
-        {/* 页头：把优先级链作为页面的结构说明，而不是逐行重复的脚注 */}
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700">
-              Control plane / runtime configuration
-            </div>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Ops Config</h1>
-            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">
-              Values delivered to probes through the control plane. A local -D override wins over
-              ops config, which wins over the derived endpoint.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge tone="neutral">rev {view?.revision ?? 0}</Badge>
-            {dirtyCount > 0 && <Badge tone="amber">{dirtyCount} unsaved</Badge>}
-          </div>
-        </header>
+        {/* 页头：复用 PageHeader 的 token 形态，与 Storage 页共用同一契约 */}
+        <PageHeader
+          variant="token"
+          eyebrow="Control plane / runtime configuration"
+          title="Ops Config"
+          description="Values delivered to probes through the control plane. A local -D override wins over ops config, which wins over the derived endpoint."
+          actions={
+            <>
+              <Badge tone="neutral">rev {view?.revision ?? 0}</Badge>
+              {dirtyCount > 0 && <Badge tone="amber">{dirtyCount} unsaved</Badge>}
+            </>
+          }
+        />
 
         <div className="flex flex-wrap items-center gap-2 rounded-ui border border-line bg-surface px-4 py-3 text-xs text-ink-muted shadow-ui">
           <span className="font-medium text-ink-soft">Resolution order</span>
@@ -199,24 +172,12 @@ export default function OpsConfigPage() {
           <span className="ml-1">Local overrides are shown on the Instances page.</span>
         </div>
 
-        {error && (
-          <div role="alert" className="rounded-ui border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-600">
-            Could not load configuration: {error}
-          </div>
-        )}
+        {error && <ErrorBanner>Could not load configuration: {error}</ErrorBanner>}
 
         {/* 来源分布：统一的等宽数字与语义色点，取代大号彩色数字卡片 */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map((stat) => (
-            <Card key={stat.label} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', stat.dot)} />
-                  <span className="text-xs font-medium text-ink-muted">{stat.label}</span>
-                </div>
-                <span className="font-mono text-xl font-semibold tabular-nums text-ink">{stat.value}</span>
-              </div>
-            </Card>
+            <StatCard key={stat.label} label={stat.label} value={stat.value} dotTone={stat.dotTone} />
           ))}
         </div>
 
@@ -241,7 +202,7 @@ export default function OpsConfigPage() {
                       {/* 变更态轨道：颜色直接编码下发状态 */}
                       <span
                         aria-hidden="true"
-                        className={cn('absolute left-0 top-0 h-full w-[3px] rounded-l-ui', status.rail)}
+                        className={cn('absolute left-0 top-0 h-full w-[3px] rounded-l-ui', statusToneBg[status.tone])}
                       />
                       <div className="lg:col-span-5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -332,7 +293,6 @@ export default function OpsConfigPage() {
             )}
           </CardContent>
         </Card>
-      </div>
-    </div>
+    </PageShell>
   );
 }

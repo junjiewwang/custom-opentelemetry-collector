@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
+import PageHeader from '@/components/PageHeader';
 import type {
   LogRecord,
   LogSearchResult,
@@ -20,6 +21,7 @@ import type {
 } from '@/types/log';
 import { SEVERITY_COLORS } from '@/types/log';
 import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
+import { TIME_RANGE_PRESETS as ALL_PRESETS } from '@/utils/metric';
 
 // ============================================================================
 // 常量
@@ -27,13 +29,11 @@ import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
 
 const SEVERITY_OPTIONS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
 
-const TIME_RANGE_PRESETS = [
-  { label: '最近 15 分钟', value: '15m', ms: 15 * 60 * 1000 },
-  { label: '最近 1 小时', value: '1h', ms: 60 * 60 * 1000 },
-  { label: '最近 6 小时', value: '6h', ms: 6 * 60 * 60 * 1000 },
-  { label: '最近 24 小时', value: '24h', ms: 24 * 60 * 60 * 1000 },
-  { label: '最近 7 天', value: '7d', ms: 7 * 24 * 60 * 60 * 1000 },
-];
+/** 日志页只展示Metrics预设的一个子集，值仍取自全站单一事实源。 */
+const TIME_RANGE_PRESETS = ['15m', '1h', '6h', '24h', '7d'].map(value => {
+  const preset = ALL_PRESETS.find(p => p.value === value)!;
+  return { label: `最近 ${preset.zhLabel?.replace('近 ', '') ?? preset.label}`, value, ms: preset.seconds * 1000 };
+});
 
 const PAGE_SIZE = 50;
 
@@ -199,21 +199,23 @@ export default function LogsPage() {
   return (
     <div className="p-6 space-y-4">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">日志查询</h1>
-        {stats && (
-          <div className="text-sm text-gray-500">
+      <PageHeader
+        title="日志查询"
+        icon="fas fa-file-alt"
+        spacing="none"
+        actions={stats && (
+          <div className="text-sm text-ink-muted">
             共 {stats.totalCount.toLocaleString()} 条日志
           </div>
         )}
-      </div>
+      />
 
       {/* Search Panel */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4 space-y-3">
+      <div className="bg-surface rounded-lg shadow-sm border border-line p-4 space-y-3">
         {/* Row 1: Query + Service */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+            <label className="block text-xs font-medium text-ink-soft mb-1">
               全文搜索
             </label>
             <input
@@ -222,19 +224,19 @@ export default function LogsPage() {
               onChange={e => setQueryInput(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && doSearch()}
               placeholder="输入关键词搜索日志内容..."
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md
-                bg-white dark:bg-gray-700 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full px-3 py-2 border border-line rounded-md
+                bg-surface text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+            <label className="block text-xs font-medium text-ink-soft mb-1">
               Service
             </label>
             <select
               value={selectedService}
               onChange={e => setSelectedService(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md
-                bg-white dark:bg-gray-700 text-sm"
+              className="w-full px-3 py-2 border border-line rounded-md
+                bg-surface text-sm"
             >
               <option value="">全部 Service</option>
               {services.map(s => (
@@ -247,7 +249,7 @@ export default function LogsPage() {
         {/* Row 2: Severity + TraceID + TimeRange */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+            <label className="block text-xs font-medium text-ink-soft mb-1">
               Severity
             </label>
             <div className="flex flex-wrap gap-1">
@@ -258,7 +260,7 @@ export default function LogsPage() {
                   className={`px-2 py-0.5 text-xs rounded-full border transition-colors ${
                     selectedSeverities.includes(sev)
                       ? 'text-white border-transparent'
-                      : 'text-gray-600 dark:text-gray-400 border-gray-300 dark:border-gray-600 hover:border-gray-400'
+                      : 'text-ink-soft border-line hover:border-gray-400'
                   }`}
                   style={selectedSeverities.includes(sev) ? { backgroundColor: SEVERITY_COLORS[sev] || '#6b7280' } : {}}
                 >
@@ -268,7 +270,7 @@ export default function LogsPage() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+            <label className="block text-xs font-medium text-ink-soft mb-1">
               Trace ID
             </label>
             <input
@@ -276,19 +278,19 @@ export default function LogsPage() {
               value={traceIdInput}
               onChange={e => setTraceIdInput(e.target.value)}
               placeholder="按 Trace ID 关联..."
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md
-                bg-white dark:bg-gray-700 text-sm"
+              className="w-full px-3 py-2 border border-line rounded-md
+                bg-surface text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+            <label className="block text-xs font-medium text-ink-soft mb-1">
               时间范围
             </label>
             <select
               value={timeRange}
               onChange={e => setTimeRange(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md
-                bg-white dark:bg-gray-700 text-sm"
+              className="w-full px-3 py-2 border border-line rounded-md
+                bg-surface text-sm"
             >
               {TIME_RANGE_PRESETS.map(p => (
                 <option key={p.value} value={p.value}>{p.label}</option>
@@ -313,9 +315,9 @@ export default function LogsPage() {
 
       {/* Stats Bar */}
       {stats && stats.severityCounts && Object.keys(stats.severityCounts).length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-3">
+        <div className="bg-surface rounded-lg shadow-sm border border-line p-3">
           <div className="flex items-center gap-4 text-sm">
-            <span className="text-gray-500 font-medium">Severity 分布:</span>
+            <span className="text-ink-muted font-medium">Severity 分布:</span>
             {Object.entries(stats.severityCounts)
               .sort(([a], [b]) => (SEVERITY_OPTIONS.indexOf(a) - SEVERITY_OPTIONS.indexOf(b)))
               .map(([sev, count]) => (
@@ -327,7 +329,7 @@ export default function LogsPage() {
                     className="w-2 h-2 rounded-full"
                     style={{ backgroundColor: SEVERITY_COLORS[sev] || '#6b7280' }}
                   />
-                  <span className="text-gray-700 dark:text-gray-300">{sev}: {count.toLocaleString()}</span>
+                  <span className="text-ink-soft">{sev}: {count.toLocaleString()}</span>
                 </span>
               ))}
           </div>
@@ -343,9 +345,9 @@ export default function LogsPage() {
 
       {/* Results */}
       {result && result.logs.length > 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+        <div className="bg-surface rounded-lg shadow-sm border border-line overflow-hidden">
           {/* Log list */}
-          <div className="divide-y divide-gray-100 dark:divide-gray-700">
+          <div className="divide-y divide-gray-100">
             {result.logs.map(log => (
               <LogRow
                 key={log.id}
@@ -358,8 +360,8 @@ export default function LogsPage() {
 
           {/* Pagination */}
           {result.total > PAGE_SIZE && (
-            <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <span className="text-sm text-gray-500">
+            <div className="px-4 py-3 border-t border-line flex items-center justify-between">
+              <span className="text-sm text-ink-muted">
                 第 {currentPage * PAGE_SIZE + 1} - {Math.min((currentPage + 1) * PAGE_SIZE, result.total)} 条，
                 共 {result.total.toLocaleString()} 条
               </span>
@@ -367,16 +369,16 @@ export default function LogsPage() {
                 <button
                   onClick={() => doSearch(currentPage - 1)}
                   disabled={currentPage === 0 || loading}
-                  className="px-3 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded
-                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-700"
+                  className="px-3 py-1 text-sm border border-line rounded
+                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-canvas"
                 >
                   上一页
                 </button>
                 <button
                   onClick={() => doSearch(currentPage + 1)}
                   disabled={(currentPage + 1) * PAGE_SIZE >= result.total || loading}
-                  className="px-3 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded
-                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-700"
+                  className="px-3 py-1 text-sm border border-line rounded
+                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-canvas"
                 >
                   下一页
                 </button>
@@ -418,7 +420,7 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
     <div className="group">
       {/* Main row */}
       <div
-        className="px-4 py-2 flex items-start gap-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+        className="px-4 py-2 flex items-start gap-3 cursor-pointer hover:bg-canvas transition-colors"
         onClick={onToggle}
       >
         {/* Severity badge */}
@@ -430,33 +432,33 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
         </span>
 
         {/* Timestamp */}
-        <span className="flex-shrink-0 text-xs text-gray-500 dark:text-gray-400 font-mono mt-0.5 w-36">
+        <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-36">
           {timestamp}
         </span>
 
         {/* Service */}
-        <span className="flex-shrink-0 text-xs text-blue-600 dark:text-blue-400 font-medium mt-0.5 w-32 truncate">
+        <span className="flex-shrink-0 text-xs text-blue-600 font-medium mt-0.5 w-32 truncate">
           {log.serviceName}
         </span>
 
         {/* Body */}
-        <span className="flex-1 text-sm text-gray-800 dark:text-gray-200 truncate font-mono">
+        <span className="flex-1 text-sm text-ink truncate font-mono">
           {log.body}
         </span>
 
         {/* Expand indicator */}
-        <span className="flex-shrink-0 text-gray-400 mt-0.5">
+        <span className="flex-shrink-0 text-ink-faint mt-0.5">
           {expanded ? '▾' : '▸'}
         </span>
       </div>
 
       {/* Expanded detail */}
       {expanded && (
-        <div className="px-4 py-3 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-100 dark:border-gray-700">
+        <div className="px-4 py-3 bg-canvas border-t border-gray-100">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             {/* Metadata */}
             <div className="space-y-2">
-              <h4 className="font-medium text-gray-700 dark:text-gray-300">元数据</h4>
+              <h4 className="font-medium text-ink-soft">元数据</h4>
               <dl className="space-y-1">
                 <LogDetailField label="Log ID" value={log.id} mono />
                 <LogDetailField label="Timestamp" value={timestamp} />
@@ -470,8 +472,8 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
 
             {/* Body */}
             <div className="space-y-2">
-              <h4 className="font-medium text-gray-700 dark:text-gray-300">日志内容</h4>
-              <pre className="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap font-mono">
+              <h4 className="font-medium text-ink-soft">日志内容</h4>
+              <pre className="text-xs bg-surface border border-line rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap font-mono">
                 {log.body}
               </pre>
             </div>
@@ -480,12 +482,12 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
           {/* Attributes */}
           {log.attributes && log.attributes.length > 0 && (
             <div className="mt-3 space-y-1">
-              <h4 className="font-medium text-gray-700 dark:text-gray-300 text-sm">Attributes</h4>
+              <h4 className="font-medium text-ink-soft text-sm">Attributes</h4>
               <div className="flex flex-wrap gap-1">
                 {log.attributes.map(attr => (
                   <span
                     key={attr.key}
-                    className="inline-flex items-center px-2 py-0.5 text-xs bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded"
+                    className="inline-flex items-center px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded"
                   >
                     <span className="font-medium">{attr.key}:</span>
                     <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
@@ -498,12 +500,12 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
           {/* Resource */}
           {log.resource && log.resource.length > 0 && (
             <div className="mt-3 space-y-1">
-              <h4 className="font-medium text-gray-700 dark:text-gray-300 text-sm">Resource</h4>
+              <h4 className="font-medium text-ink-soft text-sm">Resource</h4>
               <div className="flex flex-wrap gap-1">
                 {log.resource.map(attr => (
                   <span
                     key={attr.key}
-                    className="inline-flex items-center px-2 py-0.5 text-xs bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 rounded"
+                    className="inline-flex items-center px-2 py-0.5 text-xs bg-green-50 text-green-700 rounded"
                   >
                     <span className="font-medium">{attr.key}:</span>
                     <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
@@ -523,13 +525,13 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
 // ============================================================================
 
 function LogDetailField({ label, value, mono, link }: { label: string; value: string; mono?: boolean; link?: string }) {
-  const valueClass = `text-gray-800 dark:text-gray-200 ${mono ? 'font-mono text-xs' : ''}`;
+  const valueClass = `text-ink ${mono ? 'font-mono text-xs' : ''}`;
   return (
     <div className="flex">
-      <dt className="w-24 flex-shrink-0 text-gray-500 dark:text-gray-400">{label}:</dt>
+      <dt className="w-24 flex-shrink-0 text-ink-muted">{label}:</dt>
       <dd className={valueClass}>
         {link ? (
-          <a href={link} className="text-blue-600 dark:text-blue-400 hover:underline">{value}</a>
+          <a href={link} className="text-blue-600 hover:underline">{value}</a>
         ) : (
           value
         )}

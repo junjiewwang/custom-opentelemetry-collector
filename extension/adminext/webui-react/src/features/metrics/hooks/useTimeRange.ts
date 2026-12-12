@@ -8,7 +8,7 @@
  */
 
 import { useState, useCallback, useMemo } from 'react';
-import { calculateStep, TIME_RANGE_PRESETS } from '@/utils/metric';
+import { calculateStep, TIME_RANGE_PRESETS, parseCustomRange } from '@/utils/metric';
 
 export interface TimeParams {
   start: number;   // Unix ms
@@ -29,6 +29,12 @@ export function useTimeRange(initialValue = '1h'): UseTimeRangeReturn {
   const [timeRange, setTimeRange] = useState(initialValue);
 
   const getParams = useCallback((): TimeParams => {
+    // 自定义范围编码了绝对起止时间，不能再退化为「最近 1 小时」。
+    const custom = parseCustomRange(timeRange);
+    if (custom) {
+      const seconds = Math.round((custom.end - custom.start) / 1000);
+      return { start: custom.start, end: custom.end, step: calculateStep(seconds), seconds };
+    }
     const preset = TIME_RANGE_PRESETS.find(p => p.value === timeRange);
     const seconds = preset?.seconds ?? 3600;
     const end = Date.now();

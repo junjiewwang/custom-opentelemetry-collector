@@ -17,6 +17,7 @@ import { apiClient } from '@/api/client';
 import type { OTelTrace } from '@/types/trace';
 import TraceDiffView from '@/components/TraceDiffView';
 import EmptyState from '@/components/EmptyState';
+import PageHeader from '@/components/PageHeader';
 
 export default function TraceComparePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -126,31 +127,27 @@ export default function TraceComparePage() {
   return (
     <div className="fade-in">
       {/* Page Header */}
-      <div className="mb-6">
-        <div className="flex items-center gap-3 mb-2">
+      <PageHeader
+        title="Compare Traces"
+        icon="fas fa-columns"
+        description="Compare two traces side-by-side to identify performance differences"
+        leading={
           <Link
             to="/traces"
-            className="text-gray-400 hover:text-gray-600 transition"
+            className="text-ink-faint hover:text-ink transition"
             title="Back to Traces"
           >
             <i className="fas fa-arrow-left" />
           </Link>
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-3">
-            <i className="fas fa-columns text-primary-600" />
-            Compare Traces
-          </h2>
-        </div>
-        <p className="text-gray-500 mt-1">
-          Compare two traces side-by-side to identify performance differences
-        </p>
-      </div>
+        }
+      />
 
       {/* Input Panel */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
         <div className="flex items-end gap-3">
           {/* Trace A Input */}
           <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 bg-blue-400 rounded-sm" />
                 Trace A
@@ -162,14 +159,14 @@ export default function TraceComparePage() {
               onChange={(e) => setInputA(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Enter Trace ID (e.g. abc123...)"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             />
           </div>
 
           {/* Swap Button */}
           <button
             onClick={handleSwap}
-            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition mb-0.5"
+            className="p-2 text-ink-faint hover:text-ink hover:bg-canvas rounded-lg transition mb-0.5"
             title="Swap A ↔ B"
           >
             <i className="fas fa-exchange-alt" />
@@ -177,7 +174,7 @@ export default function TraceComparePage() {
 
           {/* Trace B Input */}
           <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 bg-purple-400 rounded-sm" />
                 Trace B
@@ -189,7 +186,7 @@ export default function TraceComparePage() {
               onChange={(e) => setInputB(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Enter Trace ID (e.g. def456...)"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             />
           </div>
 
@@ -219,9 +216,9 @@ export default function TraceComparePage() {
 
       {/* Loading State */}
       {loading && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
           <i className="fas fa-spinner fa-spin text-3xl text-primary-400 mb-4" />
-          <p className="text-gray-500">Loading traces for comparison...</p>
+          <p className="text-ink-muted">Loading traces for comparison...</p>
         </div>
       )}
 
@@ -239,7 +236,7 @@ export default function TraceComparePage() {
 
       {/* Empty State — no IDs provided */}
       {!loading && !traceA && !traceB && !error && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+        <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-columns"
             iconColor="text-primary-300"

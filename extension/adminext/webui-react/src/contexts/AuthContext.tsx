@@ -147,6 +147,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setImpersonatedTenantID('');
   }, []);
 
+  // 已认证会话中的 401 统一触发登出；未认证时（登录页 / 启动恢复）不注册，
+  // 避免把登录校验失败当成会话过期处理。
+  useEffect(() => {
+    if (!authenticated) {
+      apiClient.setUnauthorizedHandler(null);
+      return;
+    }
+    apiClient.setUnauthorizedHandler(logout);
+    return () => apiClient.setUnauthorizedHandler(null);
+  }, [authenticated, logout]);
+
   // 扮演（admin/operator）：设置 X-Tenant-Id 头并重取 /auth/me 确认；空串 = 退出扮演。
   const impersonate = useCallback(async (targetTenantID: string) => {
     apiClient.setImpersonateTenant(targetTenantID);

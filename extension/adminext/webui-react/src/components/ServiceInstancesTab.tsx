@@ -136,14 +136,14 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
             const colors: Record<StatusFilter, { active: string; dot: string }> = {
               all: { active: 'text-blue-600 bg-blue-50 ring-blue-200', dot: 'bg-gray-400' },
               online: { active: 'text-green-600 bg-green-50 ring-green-200', dot: 'bg-green-500' },
-              offline: { active: 'text-gray-600 bg-gray-100 ring-gray-300', dot: 'bg-gray-300' },
+              offline: { active: 'text-ink-soft bg-canvas ring-line-strong', dot: 'bg-gray-300' },
             };
             return (
               <button
                 key={filter}
                 onClick={() => setStatusFilter(filter)}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition select-none ${
-                  isActive ? `${colors[filter].active} ring-1` : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
+                  isActive ? `${colors[filter].active} ring-1` : 'text-ink-faint hover:text-ink hover:bg-canvas'
                 }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${isActive ? colors[filter].dot : 'bg-gray-300'}`} />
@@ -157,7 +157,7 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
         <div className="flex items-center gap-2">
           <button
             onClick={loadInstances}
-            className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition"
+            className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
             title="Refresh"
           >
             <i className={`fas fa-sync-alt text-[10px] ${loading ? 'fa-spin' : ''}`} />
@@ -179,11 +179,11 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
           return (
             <div
               key={inst.agent_id}
-              className="flex items-center gap-3 px-3 py-2.5 bg-gray-50 border border-gray-100 rounded-lg hover:bg-gray-100/80 transition group"
+              className="flex items-center gap-3 px-3 py-2.5 bg-canvas border border-gray-100 rounded-lg hover:bg-canvas/80 transition group"
             >
               {/* 状态图标 */}
               <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                isOnline ? 'bg-green-50 text-green-500' : 'bg-gray-100 text-gray-300'
+                isOnline ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
               }`}>
                 <i className="fas fa-server text-xs" />
               </div>
@@ -191,13 +191,13 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
               {/* 主信息 */}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold text-gray-700 truncate">
+                  <span className="text-[11px] font-semibold text-ink-soft truncate">
                     {inst.hostname || inst.agent_id.substring(0, 12)}
                   </span>
                   <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isOnline ? 'bg-green-500' : 'bg-gray-300'}`} />
-                  <span className="text-[9px] text-gray-400 font-mono truncate">{inst.ip || '0.0.0.0'}</span>
+                  <span className="text-[9px] text-ink-faint font-mono truncate">{inst.ip || '0.0.0.0'}</span>
                 </div>
-                <div className="flex items-center gap-2 mt-0.5 text-[9px] text-gray-400">
+                <div className="flex items-center gap-2 mt-0.5 text-[9px] text-ink-faint">
                   <span>v{inst.version || '?'}</span>
                   <span className="text-gray-200">·</span>
                   <span>PID {inst.pid || '?'}</span>
@@ -208,7 +208,7 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
 
               {/* 右侧：心跳时间 */}
               <div className="text-right flex-shrink-0">
-                <div className="text-[9px] text-gray-400">
+                <div className="text-[9px] text-ink-faint">
                   <i className="fas fa-heartbeat text-[8px] mr-0.5" />
                   {formatRelativeTime(inst.last_heartbeat)}
                 </div>

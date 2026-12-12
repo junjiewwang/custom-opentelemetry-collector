@@ -58,7 +58,15 @@ func NewTenantAuthMiddleware(staticKeys []string, validator KeyValidator, logger
 // NewTenantAuthMiddlewareWithIdentity wires the shared middleware with a
 // validator that can supply KeyID and Scopes.
 func NewTenantAuthMiddlewareWithIdentity(staticKeys []string, validator tenantauth.Validator, logger *zap.Logger) func(http.Handler) http.Handler {
-	return tenantauth.New(staticKeys, validator, logger)
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	// The admin API uses the shared /api/v2 error envelope for auth failures;
+	// the tenantauth package keeps its plain-text default for other consumers.
+	return tenantauth.New(staticKeys, validator, logger,
+		tenantauth.WithErrorWriter(func(w http.ResponseWriter, status int) {
+			writeErrorResp(logger, w, status, "Unauthorized", codeForStatus(status))
+		}))
 }
 
 func adaptKeyValidator(validator KeyValidator) tenantauth.Validator {
@@ -87,7 +95,7 @@ func requireAdminMiddleware(next http.Handler) http.Handler {
 		// keys stay authorized even when impersonating a tenant (which injects a
 		// tenant ID into the context but keeps the key type super/operator).
 		if KeyTypeFromContext(r.Context()) == KeyTypeTenant {
-			http.Error(w, "Forbidden", http.StatusForbidden)
+			writeErrorResp(zap.NewNop(), w, http.StatusForbidden, "Forbidden", CodeForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)

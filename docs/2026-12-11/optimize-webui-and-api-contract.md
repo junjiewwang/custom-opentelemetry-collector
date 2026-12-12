@@ -1,0 +1,1154 @@
+# 前端页面与后端接口一致性优化（分批实施记录）
+
+## 背景
+
+对比分析了腾讯云 APM 控制台前端与 API 服务的设计，提炼出可迁移到本仓库的机制。本仓库
+`extension/adminext/webui-react` 与其 Admin REST API 存在同类裂缝：页面头部各自手写、时间范围
+预设与刷新逻辑多套并存、错误响应缺少错误码、查询参数缺少上限与显式校验。相关分析结论见本
+文档「需求 / 目标」，本次按小步迭代方式分批收敛。
+
+## 需求 / 目标
+
+1. 前端建立统一的页面头部契约，全量推广，避免「有抽象但不使用」。
+2. 时间范围预设与自动刷新收敛到单一事实源，修复自定义时间范围退化问题。
+3. 补齐前端顶层错误边界，修正跨页面深链被清空的问题。
+4. 后端自有 API 的错误响应补齐稳定错误码，未知错误不回显内部细节。
+5. 后端查询参数建立护栏：分页上限、非法参数显式拒绝。
+
+### 本批范围
+
+只改动自有 `/api/v2` 与 WebUI，**不触碰** Prometheus / Tempo / Loki 兼容层（其响应信封由
+Grafana 生态约定，属于合理设计）。每步可单独回滚。
+
+### 验收标准
+
+- 前端 `npm run build` 通过（`tsc -b` 严格模式 + `vite build`）。
+- 后端 `go test ./extension/adminext/...` 通过。
+- 时间范围预设只剩一处定义；自定义范围能解析为绝对起止时间。
+- 错误响应含稳定 `code` 字段且保留原有 `error` 字段。
+
+## 方案设计
+
+```mermaid
+graph TB
+    subgraph FE["WebUI 页面一致性"]
+        PH["PageHeader 统一契约"]
+        TR["TIME_RANGE_PRESETS 单一事实源"]
+        AR["useAutoRefresh 统一刷新"]
+        EB["ErrorBoundary 顶层兜底"]
+        P1["TracesPage / LogsPage / MetricsPage 等"] --> PH
+        P1 --> TR
+        P1 --> AR
+        EB --> P1
+    end
+    subgraph BE["Admin API 契约"]
+        AE["APIError + 错误码"]
+        WR["writeErrorResp 统一出口"]
+        GD["查询护栏 limit / 参数校验"]
+        AE --> WR
+        GD --> AE
+    end
+    FE -->|"apiClient 解析错误码"| BE
+```
+
+设计原则：复用仓库已有抽象（`MainLayout`、`EmptyState`、`useAutoRefresh`、`request_helper.go`），
+不引入新的分层与第三方依赖；相同逻辑只保留一份定义。
+
+## 第一批实施进展
+
+- [x] 前端：新建 `PageHeader` 并全量接入 11 个页面（标准头 8 个 + 紧凑工具栏 3 个）
+- [x] 前端：时间范围预设归一 + 自定义范围修复
+- [x] 前端：刷新归一 + Dashboard 死链修复
+- [x] 前端：ErrorBoundary + 深链保留
+- [x] 后端：错误码与未知错误脱敏
+- [x] 后端：查询护栏
+- [x] 验证：前端构建 + 后端测试
+- [x] 更新本文档进展与遗留问题
+
+### 本批变更清单
+
+前端（`extension/adminext/webui-react/src/`）
+- 新增 `components/PageHeader.tsx`：`title / description / icon / actions / leading / compact / spacing` 契约；
+  `App.tsx` 在最外层挂 `ErrorBoundary`（新增 `components/ErrorBoundary.tsx`）。
+- `utils/metric.ts`：`TIME_RANGE_PRESETS` 扩为全站唯一事实源（12 项，含 `zhLabel`），
+  新增 `timeRangeMs` / `encodeCustomRange` / `parseCustomRange`。
+- `TimeRangePicker`、`TracesPage`、`LogsPage` 改为从单一事实源派生，删除 3 份重复映射表；
+  `types/metric.ts` 的 `TimeRangePreset` 增加可选 `zhLabel`。
+- `TimeRangeSelector` 自定义范围改为编码绝对起止时间；`useTimeRange.getParams` 解析该编码，
+  修复自定义范围退化为 1h 的问题。
+- `DashboardPage` 的 30s 裸 `setInterval` 改用 `useAutoRefresh`；Quick Actions 的
+  `/tasks`、`/service-map` 死链改为有效路由 `/instrumentation`、`/storage`。
+- `TracesPage` 不再清空 URL 参数，深链可分享、刷新后筛选条件保留；
+  `initializedFromURL` ref 仍保证单次会话只初始化一次。
+- `types/api.ts` 的 `ApiError` 增加可选 `code`；`api/client.ts` 统一解析后端返回的 `code`。
+
+后端（`extension/adminext/`）
+- `request_helper.go`：新增 6 个稳定错误码常量与 `codeForStatus`；`APIError` 增加 `Code`；
+  `writeErrorResp` 在保留原有 `error` 字段的同时输出 `code`（可选参数可覆盖按状态码推导的值）；
+  `handleErrorResp` 对未包装的内部错误只记日志、返回通用文案，不再回显 `err.Error()`。
+- `request_helper.go` 新增 `parseBoundedInt` 与共享上限 `maxQueryLimit=1000`。
+- `parseListTasksQuery`、`parseTraceQuery`、`parseLogQuery` 统一走护栏；后两者签名改为
+  `(Query, error)`，非法 `limit` / `offset` 由 handler 返回 400，不再静默回退默认值。
+- 新增 `request_helper_test.go`：覆盖错误码映射、错误响应形状、内部错误脱敏、
+  `parseBoundedInt` 及三个解析函数的护栏行为。
+
+### 验证证据
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 前端严格模式类型检查 + 生产构建 | `npm run build` | 通过，735 modules，`✓ built in 3.78s` |
+| 后端 adminext 单元测试 | `go test ./extension/adminext/...` | 3 个包全部 `ok` |
+| 全仓 Go 构建 | `go build ./...` | 通过 |
+
+改动文件：22 个已跟踪文件修改 + 3 个新文件（`PageHeader.tsx`、`ErrorBoundary.tsx`、
+`request_helper_test.go`）+ 本文档。
+
+## 第二批：契约与请求链路
+
+范围：`request_id` 全链路贯通、前后端契约一致性检查、前端请求层能力。
+同样只改自有 `/api/v2` 与 WebUI，未改写 Grafana 兼容层的响应信封。
+
+### 实施进展
+
+- [x] 后端：`request_id` 中间件与响应头 / 错误体 / 访问日志贯通
+- [x] 契约一致性测试（真实 chi 路由树 ↔ WebUI client 调用路径）
+- [x] 前端：超时与取消、401 全局联动、GET 在途去重与写后失效、`ApiError.requestId`
+- [x] 验证：前端构建 + 后端测试 + 全仓构建 + 契约测试负向验证
+- [x] 更新本文档进展、未完成项与遗留问题
+
+### 变更清单
+
+- `extension/adminext/middleware.go`：新增 `RequestIDHeader` / `RequestIDFromContext` /
+  `NewRequestIDMiddleware`，复用或生成 id（限长 128、拒绝 CRLF），写入响应头与 context；
+  访问日志增加 `request_id` 字段。`router.go` 把它注册在 tracing / logging 之前。
+- `extension/adminext/request_helper.go`：`writeErrorResp` 从响应头读取 id 并写入响应体
+  `request_id` 字段，无需改变函数签名。
+- `extension/adminext/request_helper_test.go`：补 2 组 request id 单测。
+- 新增 `extension/adminext/api_contract_test.go`：用 `chi.Walk` 遍历**真实路由树**
+  （注入最小 fake reader 让条件注册的 observability 路由出现），与 `client.ts` 中
+  `this.request(...)` 调用的归一化静态前缀做比对，并断言自有 `/api/v2` 路由不少于 50 条
+  以防测试空转。
+- `webui-react/src/api/client.ts`：拆出 `request`（去重/失效调度）与 `doRequest`（实际请求）；
+  加入 `AbortController` + 30s 超时、`X-Request-Id` 请求头、401 全局回调、GET 在途去重与
+  写操作清空缓存；超时转换为 `ApiError(status=0)`。
+- `webui-react/src/types/api.ts`：`ApiError` 增加 `requestId`。
+- `webui-react/src/contexts/AuthContext.tsx`：仅在已认证会话注册 `logout` 为 401 回调，
+  避免干扰登录校验与启动恢复。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过，735 modules |
+| `go test ./extension/adminext/...` | 3 个包全部 `ok` |
+| `go build ./...` | 通过 |
+| 契约测试负向验证 | 临时注入 `GET /definitely-not-registered` 后测试失败并精确报出该端点，恢复后通过 |
+
+## 运行时验证（事实核对）
+
+前两批只做了构建与单元测试，本节用真实运行的进程与浏览器复核结论。
+
+### 方法
+
+- 用仓库当前代码编译二进制，以**最小本地配置**启动：仅启用 `admin` extension +
+  `nop` receiver / `debug` exporter（组件默认 memory 实现，无需 Redis / ES），
+  监听本机回环端口；不使用仓库内指向内网依赖、含凭据的现成配置。
+- 本地容器运行时（Kiri / Docker 兼容环境）已就绪，但本次验证不需要额外容器。
+- 用真实 HTTP 请求做断言矩阵，并用 IDE 内置浏览器打开 WebUI 登录、访问页面、
+  检查网络请求头与控制台。
+
+### HTTP 验证结果（14 / 14 通过）
+
+| 断言 | 实测 |
+|---|---|
+| `request_id` 生成 / 复用 | `/health` 回显 `X-Request-Id`；传入自定义 id 时被原样复用 |
+| 未认证访问 | `GET /api/v2/apps` 无 key → 401 |
+| 错误码契约 | `GET /api/v2/apps/does-not-exist` → 404，`{"code":"ResourceNotFound","error":"...","request_id":"..."}` |
+| 响应体与响应头 id 一致 | 自定义 id 在 body 的 `request_id` 与响应头中一致 |
+| 查询护栏 | `limit=1001` / `limit=abc` → 400 且 `code=InvalidParameter`；`limit=1000` → 200 |
+| WebUI 托管 | `/ui/` 返回 HTML 并引用本次构建的 bundle，主 bundle 可加载 |
+
+### 浏览器验证结果
+
+- 登录页正常渲染；用本地测试 key 登录后进入 Dashboard，`PageHeader` 标题以 h2 呈现，
+  侧栏 10 项菜单齐全；控制台**无 JS 运行时异常**（仅有最小配置下依赖缺失导致的
+  404/500 网络错误），说明 `ErrorBoundary` 未误触发。
+- `GET /api/v2/auth/me` 请求头携带前端生成的 `X-Request-Id`，服务端响应头回显**同一个 id**，
+  证实第二批的关联 id 全链路贯通。
+- Traces 页 `PageHeader` + 描述 + 时间范围按钮 + 刷新按钮渲染正常；无 observability
+  reader 时展示 "Trace Storage Not Available" 空态（预期降级）。
+- 深链 `/ui/traces?service=...&lookback=15m` 打开后 **URL 参数保留**，时间范围按钮显示
+  「近 15 分钟」，证实第一批的深链修复与统一时间预设均生效。
+- 会话中轮换服务端 key 后点击刷新，浏览器发出 401 请求并**自动回到登录页**，
+  证实 401 全局联动生效。
+
+### 本次验证发现的新问题（第三批已修复，保留记录以便追溯）
+
+1. `DashboardPage.tsx` 的 `/tasks` 与 `/service-map` 两处残留死链：第一批只修了
+   `QUICK_ACTIONS` 中的两处，**修复不完整**；第三批全部改为有效路由。
+2. 认证中间件返回的 401 是纯文本，响应体没有 `code` / `request_id`；第三批通过
+   静态认证改写 + `tenantauth.WithErrorWriter` 注入点统一。
+3. 未配置可选依赖时，observability 端点返回 chi 纯文本 404；第三批通过
+   `r.NotFound` / `r.MethodNotAllowed` 统一为 JSON 错误信封。
+   （最小配置下 `/api/v2/tenants` 返回 500 属验证环境限制，带 Redis/controlplane 的
+   compose 配置为 200。）
+
+## 第三批前奏：rebase 与带依赖的运行时复核
+
+### rebase
+
+- `git fetch origin main` 后本地落后 14 个提交（无独有本地提交），上游新增 177 个文件、
+  约 14777 行，含 WebUI 设计令牌重构、Ops Config 页面、租户级 purge、MCP 可观测性工具等。
+- 先备份全部改动（`git diff` patch + 未跟踪文件 tar 包，存于 `/tmp`），再 `git stash push -u`、
+  `git rebase origin/main`、`git stash pop`，最后清理 stash。
+- 与本地改动交集 10 个文件，实际冲突 2 个：
+  - `TenantsPage.tsx`：冲突仅在 import 区，保留上游 `ui/*` 组件与新增查询限额类型，
+    并加回 `PageHeader` import；页面头的 `PageHeader` JSX 保留。两侧意图都保住。
+  - `StorageAdminPage.tsx`：上游把整页（含页面头）重写为设计令牌体系，冲突区取上游版本，
+    移除已不再使用的 `PageHeader` import。**该页面的 PageHeader 接入因此回退**，
+    需按新设计令牌体系重新接入（见未完成项）。
+- `package.json` 被上游新增 `class-variance-authority` / `clsx` / `tailwind-merge`，
+  本地 `node_modules` 缺失导致首次 `npm run build` 报 `BadgeProps.tone` / `ButtonProps.variant`
+  等类型错误；`npm install` 补齐 3 个包后构建通过（749 modules），`package-lock.json` 未改动。
+
+### 依赖与验证
+
+- 用本地容器运行时（Kiri / Docker 兼容）起 `redis:7-alpine` 与 `elasticsearch:7.17.23`
+  两个隔离容器；由现有完整配置派生出**纯本地**配置（清空内网地址与凭据、指向本地容器、
+  禁用 COS / VictoriaMetrics），配置仅存 `/tmp`，未写入仓库。
+- 首次以 `type: elasticsearch` 启动时 `factoryAccessors` 为空，四个 reader 均为 false，
+  observability 端点未注册；改为 `type: hybrid` 且 `hybrid.metric: elasticsearch` 后
+  reader 全部为 true（日志证据 `adminext/extension.go:586`）。
+- **严格断言矩阵 21/21 通过**：request_id 生成/复用/头体一致、错误码、查询护栏（含
+  `observability` 端点的 `limit=abc`）、租户列表 200、ES 存储状态 healthy、Trace/Log 查询 200、
+  Grafana Prometheus/Tempo/Loki 兼容端点 200、WebUI 引用 rebase 后 bundle。
+- 浏览器复核：登录正常；菜单含上游新增 Ops Config；`TenantsPage` 的 `PageHeader` 与
+  上游租户表格/操作按钮同时工作；`StorageAdminPage` 的上游设计令牌头部正常且显示本地 ES
+  数据；控制台 0 个 error。
+
+### 复核暴露的新事实
+
+- `/api/v2/observability/metrics/names` 在无指标索引时返回 500（带 `code` / `request_id`），
+  与 ES rollup 索引模板初始化告警（`Field [_tier] is defined more than once`）相关；
+  属本地空 ES 环境现象，未作为回归处理。
+- 更正：当时探测的 `/api/v2/opsconfig/schema` 是不存在的路径，因此返回 404；
+  Ops Config 的真实路由是 `router.go:150` 的 `r.Route("/ops/configs", ...)`，
+  即 `/api/v2/ops/configs`。第五批把 Ops 页的裸路径收进 `api/client.ts` 后，
+  契约一致性测试已能覆盖并确认这些端点真实注册。此前"router.go 没有对应路由"的结论不准确。
+- 认证中间件的 401 仍是纯文本、Dashboard 的 `/service-map` 残留死链，均未修复
+  （见「本次验证发现的新问题」）。
+
+## 第三批：compose 编排与遗留问题修复
+
+### 本地验证编排
+
+新增 `scripts/verify/compose.yaml`（`name: customcol-verify`）编排 Redis 7 与
+Elasticsearch 7.17，带 healthcheck 与固定端口映射；新增 `scripts/verify/config.yaml`
+为配套本地配置（由本地生成配置派生，指向本地容器、禁用 COS/VictoriaMetrics）。
+collector 在宿主机运行，二进制输出到被忽略的 `bin/`。
+
+```bash
+docker compose -f scripts/verify/compose.yaml up -d --wait
+go build -o bin/customcol-verify ./cmd/customcol
+./bin/customcol-verify --config scripts/verify/config.yaml
+docker compose -f scripts/verify/compose.yaml down
+```
+
+**配置安全性处理**：首次派生配置时残留了原本地生成配置中的 COS 明文凭据与预共享
+token，已全部清除并替换为无意义本地占位值；`blob_store.cos` 子段因 confmap 会递归
+调用 `COSConfig.Validate()` 必须保留，但值为 `unused` 等占位，且 `type: noop` 不会使用。
+入库前复查：非空凭据类值 0、内网/远程地址 0。
+注意：仓库本地生成目录 `config/build/`（被 `.gitignore` 忽略）中的原始配置仍含明文凭据，
+建议由配置持有人自行清理或轮换；本文档不复述任何值。
+
+### 全容器启动（交付给人工验证）
+
+后续要求把 collector 本身也放进 docker，故 `scripts/verify/compose.yaml` 增加
+`collector` 服务（`alpine:3.20` + healthcheck + `depends_on` 两个依赖的 healthy 条件），
+并新增 `scripts/verify/config.container.yaml`（同脱敏配置，Redis/ES 地址改用 compose
+服务名，admin endpoint 改为 `0.0.0.0:18088`）。原 `config.yaml` 保留宿主机跑法。
+
+collector 二进制需交叉编译为 Linux（宿主机默认产物是 Mach-O，容器内会报
+`exec format error`）：
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/customcol-verify-linux ./cmd/customcol
+docker compose -f scripts/verify/compose.yaml up -d --wait
+```
+
+实测三个容器全部 Healthy，容器内 reader 全部 true；从宿主机访问
+`http://127.0.0.1:18088/ui/` 可直接进入 Dashboard，关键端点 8/8 通过（含 401 统一
+JSON 契约）。验证栈按要求保持运行，未执行 `compose down`。
+
+### 修复清单
+
+- `DashboardPage.tsx`：`Pending Tasks` 卡片 `/tasks` → `/instances`（实例页任务 Tab），
+  "Service Map — Topology" `/service-map` → `/services` 且文案改为
+  "Services — Registry & Config"；两处残留死链全部消除。
+- 错误契约：新增 `CodeUnauthorized` / `CodeForbidden` 与 `codeForStatus` 映射；
+  `middleware.go` 静态认证的 401、`tenant_auth.go` 的 `requireAdminMiddleware` 403
+  改走 `writeErrorResp`。
+- **tenant-aware 401**：上游共享包 `tenantauth` 有意让 admin 保持纯文本 401、MCP 用 JSON
+  （`tenantauth/middleware_test.go` 有断言），因此不修改其默认语义，而是新增
+  `tenantauth.WithErrorWriter(...)` 注入点，由 `NewTenantAuthMiddlewareWithIdentity`
+  注入 adminext 的统一错误信封；MCP 分支与共享包默认行为均不变。
+- `router.go` 增加 `r.NotFound` / `r.MethodNotAllowed`，未注册端点与错误方法返回统一
+  JSON 错误（含 `code` / `request_id`），替代 chi 的纯文本 404。
+- `PageHeader` 增加 `variant="token"` 与 `eyebrow`（h1 + 设计令牌类名），
+  `StorageAdminPage` 改用它，页面头契约重新覆盖全部页面且与上游新 UI 规范一致。
+- 测试：`request_helper_test.go` 补 401 / 403 / 404 / 405 契约与 tenant-aware 401 断言；
+  更新 `codeForStatus` 用例以覆盖新映射。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过，749 modules |
+| `go test ./extension/adminext/... ./extension/tenantauth/... ./extension/mcpext/...` | 全部 `ok`（含上游既有测试） |
+| `go build ./...` | 通过 |
+| compose 依赖 `up -d --wait` | Redis / ES 均 Healthy |
+| 运行时严格矩阵（compose 依赖 + 最新二进制） | 17/17 通过，401/404/405/业务 404/护栏错误均为统一 JSON 且 `request_id` 头体一致 |
+| 浏览器复核 | "Services — Registry & Config" 跳到 `/ui/services` 且页面正常渲染；Storage 页 token 变体头部与 ES 数据正常；控制台 0 error |
+
+## 第四批：按 tapm-web 页面设计落地主题联动与头部令牌
+
+### 起因（人工验证发现）
+
+用户提供的 Instrumentation 页截图显示页面标题发白、发虚。此前验证只覆盖
+"能渲染 / 控制台无错误 / 接口通"，**没有验证计算样式与视觉对比度**，属验证疏漏。
+
+CDP 实测（`prefers-color-scheme: dark = true`）：`PageHeader` 的
+`text-gray-800 dark:text-gray-100` 让标题计算色变成 `rgb(243,244,246)` 近白，
+而内容区背景是 `rgb(249,250,251)`，对比度约 1.05:1，几乎不可见；
+同页非 PageHeader 标题仍是 `rgb(31,41,55)`。10 个页面受影响，
+只有 `StorageAdminPage`（token 变体 `text-ink`）正常。
+
+根因：上游设计令牌重构采用"固定浅色 canvas + 固定深色 ink"，不带 `dark:`；
+而第一批的 `PageHeader` 沿用旧灰阶 `dark:` 变体，Tailwind 3 默认 `darkMode: 'media'`
+使 macOS 深色模式意外触发浅色文字。
+
+### 借鉴 tapm-web 的设计点
+
+| tapm-web | 本批落地 |
+|---|---|
+| `useTheme.ts`：localStorage 初值 + menus-sdk 拉平台主题 + `theme-type-change` 事件同步 + 监听清理 | 新增 `src/hooks/useTheme.ts`：`userTheme` 持久化 + `theme-change` 自定义事件 + `storage` 跨标签同步 + 卸载清理；无 SDK 依赖 |
+| `getMonitorChartsTheme(theme)` 把主题传给图表库 | `getChartsTheme(theme)` 预留同一语义接口 |
+| `LayoutContainer` / `Content.Header` 的 `title` / `subtitle` / `operation` 插槽 | `PageHeader` 的 `title` / `description` / `actions` / `leading`，并在注释中标明契约来源；三种变体统一文字令牌 |
+| `var(--tea-color-*)` 语义色 + 主题状态显式控制 | `tailwind.config.js` 设 `darkMode: 'class'`，主题由 `useTheme` 写 `html.dark` 显式驱动，默认 light |
+
+### 变更清单
+
+- `tailwind.config.js`：`darkMode: 'class'`，阻止系统深色模式隐式触发 `dark:` 变体。
+- 新增 `src/hooks/useTheme.ts`（启用原本空置的 hooks 组织），`App.tsx` 顶层调用。
+- `PageHeader.tsx`：`default` / `compact` 变体的标题改为 `text-ink`、
+  描述改为 `text-ink-muted`，移除 `dark:text-gray-100` 等旧灰阶；`token` 变体本已正确。
+  三种变体现在共用同一套语义色，与上游 `text-ink` 页面一致。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过，749 modules，新 CSS `index-DwOv658b.css` |
+| `go test ./extension/adminext/...` + `go build ./...` | 通过 |
+| 重新交叉编译 Linux 二进制 + `compose up -d --force-recreate collector --wait` | 三容器 Healthy |
+| CDP 逐页计算样式（系统深色仍为 true） | `htmlClass=""`、`systemDark=true`；Dashboard / Traces / Instrumentation / Storage 标题均为 `rgb(15,23,42)`，描述 `rgb(100,116,139)`，对比度约 15:1 |
+| 浏览器截图 + 控制台 | Storage / Instrumentation 页标题清晰；控制台 0 error |
+
+### 本批边界（如实记录）
+
+- 仓库里仍有约 70 处 `dark:` 变体（上游重构留下的局部孤岛）。`darkMode: 'class'`
+  且默认 light 后它们不再生效，行为统一为浅色语义令牌；**完整暗色主题适配未完成**，
+  若手动把 `userTheme` 设为 dark，会出现半吊子暗色，故未提供切换 UI。
+- 当时 `PageHeader` 的 `actions` 操作区只覆盖 5 个页面，其余页面的时间/刷新控件仍在
+  各自工具栏中，尚未完全达到 tapm-web `Content.Header.operation` 的一致程度；
+  第十一批已把 `actions` 收口到 10 个页面。
+- tapm-web `TeamLoadtipsBoundary` 式的状态边界（加载/空/错 + 空态带动作）未落地。
+
+## 第五批：Storage / Ops Config 组件复用（P0 + P1 地基）
+
+依据"这两个页面是否可优化到其他页面"的只读分析结论实施：推广的是**基础组件与语义令牌**，
+而非页面级业务组件；顺序按 P0 → P1 地基 → 推广样板，紧凑工作台仍后置。
+
+### P0：消除重复与死代码、收敛契约
+
+- `OpsConfigPage.tsx`：手写 eyebrow 页头（原 `:175-190`）改为
+  `PageHeader variant="token"` + `actions` 承载 rev / unsaved 徽标，消除与
+  `PageHeader.tsx:55-73` 的重复实现。
+- 新增 `components/ui/select.tsx`（`Select` + `selectClass`），收敛
+  `StorageAdminPage.tsx` 的模块级 `selectClass` 与 `TenantsPage.tsx` 的长字符串；
+  两页改用 `Select`，尺寸差异通过 `className` 覆盖（复用 `cn`）。
+- `components/ui/tabs.tsx`：新增 `ariaLabel` prop，去掉硬编码
+  `"Tenant settings sections"`；`TenantsPage.tsx` 显式传入该值保持无障碍语义不变。
+- 清理死代码：`ui/card.tsx` 的 `CardFooter`（0 使用）、
+  `components/TreeNav.tsx`（388 行、0 外部引用，`git rm`）；两者均再次确认无引用。
+- 新增 `types/opsConfig.ts` 收拢 Ops 页 4 个内联类型；`api/client.ts` 新增
+  `getOpsConfigs` / `getOpsConfigAudit` / `getOpsInstances` / `putOpsConfig` /
+  `deleteOpsConfig`，Ops 页不再硬编码裸 API 路径。
+
+### P1 地基：共享抽象令牌化
+
+对 `EmptyState`、`ConfirmDialog`、`Modal`、`TimeRangePicker`、`ToastContext`、
+`MainLayout` 做机械类名映射（灰阶 → `ink`/`canvas`/`surface`/`line`，
+绿/红/蓝 → `success`/`danger`/`primary`），共 48 处替换；避免"令牌页弹出旧灰阶组件"。
+`MainLayout` 深色侧栏的 `hover:bg-gray-800` / `bg-gray-700 hover:bg-gray-600`
+**刻意保留**（深色侧栏专用，换成浅色令牌反而刺眼）。
+
+推广样板：`DashboardPage.tsx` 颜色令牌化 59 处，旧灰阶行由 62 降至 6；
+卡片保持 `rounded-xl`/`shadow-sm` 结构不变以降低视觉回归风险，
+只把 `bg-white`→`bg-surface`、`border-gray-100`→`border-line`、文字色→`text-ink*`。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过（P0 后、P1 地基后、样板后各一次） |
+| `go test ./extension/adminext/...` | 通过；契约测试覆盖了新封装的 `/ops/*` 路径并确认已注册 |
+| `go build ./...` / 交叉编译 + `compose up -d --force-recreate collector --wait` | 通过，三容器 Healthy |
+| CDP 计算样式 | Ops Config 页 h1 `text-ink`=`rgb(15,23,42)`、描述 `text-ink-muted`=`rgb(100,116,139)`；Dashboard 页头与章节标题 `rgb(15,23,42)`、卡片 `bg-surface` + `border-line`=`rgb(226,232,240)`；`htmlClass=""` |
+| 浏览器控制台 | 0 error |
+
+### 本批边界
+
+- 未做"页面级组件推广"：`Badge`/`Button`/`Card` 到 Tenants/Apps/Metrics 的剩余改造、
+  `PageShell`/`ErrorBanner`/`StatCard`/`DataTable`/`ui/Skeleton` 等新抽象均未落地。
+- `DetailDrawer` 仍是旧灰阶；`InstrumentationPage`/`InstancesPage`/`ServicesPage`
+  紧凑工作台与 `LogsPage` 的 `dark:` 孤岛按原计划后置。
+- `OpsConfigPage` 的 `EntryStatus.rail` / `stat.dot` 把类名当数据、`load()` 覆盖全部
+  drafts、`StorageAdminPage` 的 daily 静默吞错/刷新不重刷等已知缺陷未修（分析已列，非本批范围）。
+
+## 第六批：P2 组件抽取（基线比对式验证）
+
+本批按"改动前先取计算样式基线、改完逐项比对"执行，不以构建通过代替视觉验证。
+
+### 方法
+
+改动前用 CDP 对 Storage / Ops Config 两页各采集 12 项计算样式与类名作为基线：
+页面容器背景与 padding、内层列宽与类名、h1 颜色、Card 背景/边框/圆角/padding/文字色、
+标签色、Badge 圆角与颜色。两页基线一致（`bg-canvas`=#f8fafc、`border-line`=#e2e8f0、
+`text-ink`=#0f172a、`text-ink-muted`=#64748b、`rounded-ui`=10px）。
+
+### 新增可复用组件
+
+- `components/ui/page-shell.tsx`：`PageShell`，收敛两页完全相同的主容器
+  (`min-h-full bg-canvas p-6 lg:p-8` + `mx-auto max-w-6xl space-y-5`)。
+- `components/ui/error-banner.tsx`：`ErrorBanner`，收敛两页 `role="alert"` 错误条，
+  可选 `onDismiss` 渲染关闭按钮。
+- `components/ui/stat.tsx`：`StatCard`（卡片 + 色点 + 标签 + 等宽等宽数字，row 布局）
+  与 `StatValue`（无边框的 label + figure，用于已有卡片内）。
+
+接入：Ops Config 的 4 张同构统计卡 → `StatCard`；Storage 的 3 列按信号数字 →
+`StatValue`；两页错误条 → `ErrorBanner`；两页主容器 → `PageShell`。
+Storage 的三张概览卡（健康徽标 / 后端名 / 磁盘进度条）内容各异，**未强行统一**，
+避免破坏布局；"不可用"分支也保留原结构。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过；StorageAdminPage chunk 8.52 kB → 7.99 kB |
+| `go test ./extension/adminext/...` + 交叉编译 + `--force-recreate collector --wait` | 通过，三容器 Healthy |
+| CDP 基线比对（同一组选择器 + 期望值程序化比对） | Storage 12 项 0 差异、Ops Config 12 项 0 差异 |
+| 新组件实测 | `StatCard` padding `12px 16px`、数值色 `rgb(15,23,42)`、等宽字体；与原实现一致 |
+| 浏览器截图 | Ops Config / Storage 两页 eyebrow、标题、卡片、色点、数字、按钮组渲染正常 |
+| 控制台 | 0 error |
+| 接口回归 | 9/9 通过（含 `/ops/configs`、401/400/404 统一契约、ES 状态） |
+
+### 如实说明的验证缺口与边界
+
+- `ErrorBanner` 在两页当前都**没有错误态**（无 API 失败），因此未做运行时渲染验证；
+  只核对了组件类名与改前实现完全等价。构造错误场景的验证留待后续。
+- Storage 三张概览卡未抽为通用组件；`StatCard` 目前只被 Ops Config 消费，
+  `StatValue` 只被 Storage 消费，跨页复用面仍有限。
+- `PageShell` 未覆盖 Storage 的"不可用"分支；`DailyUsageSection` 仍在页面文件内。
+- P3（紧凑工作台、`LogsPage` 的 `dark:`）、`DataTable`/`ui/Skeleton`/扩展 `Tabs`、
+  `DetailDrawer` 令牌化、两页已知缺陷均未处理。
+
+## 第七批：功能修复 + 前端自动化回归
+
+按"功能修复优先、允许引入前端测试依赖"的指示实施，并把此前靠人工 CDP 的验证固化为
+可重复运行的端到端测试。
+
+### 三处功能修复
+
+- `OpsConfigPage.tsx`：`load(syncDrafts = true)`，写操作后改为 `await load(false)`。
+  之前保存/删除后全量 `setDrafts(next)` 会用服务端值覆盖**其它键的未保存输入**；
+  现在只刷新 view / audit / 服务端 revision，drafts 保留，刚保存的键因 `view` 更新而
+  自动变为"已保存"态。
+- `StorageAdminPage.tsx`：新增 `handleRefresh`，同时触发 `loadData` 与 `loadDailyUsage`；
+  之前刷新按钮只调 `loadData`，`available` 不变导致 daily effect 不重跑。
+- `StorageAdminPage.tsx`：`loadDailyUsage` 的 catch 不再静默吞错，写入 `dailyError`，
+  用 `ErrorBanner` 显示并可关闭；同时补上了上一批留下"ErrorBanner 未做运行时渲染验证"的缺口。
+
+### 引入的前端测试依赖
+
+- `@playwright/test@^1.66.0` 加入 devDependencies，`package.json` 新增 `test:e2e`。
+- `playwright.config.ts`：`channel: 'chrome'` 使用系统 Chrome，复用本地已有浏览器，
+  无需下载 Playwright 浏览器；`baseURL` 默认 `http://127.0.0.1:18088`，可由 `VERIFY_BASE_URL` 覆盖。
+- `tests/verify.spec.ts` 共 5 个用例，与 `scripts/verify/compose.yaml` 配套：
+  1. `/ui/storage` 视觉基线（10 项计算样式）；
+  2. `/ui/ops-config` 视觉基线（同 10 项）；
+  3. `ErrorBanner` 错误态：拦截 daily 接口返回 500，断言 `role=alert` 可见、
+     `bg-danger-50`/`border-danger-100`/`rounded-ui`/`text-danger-600` 计算色与 padding，点关闭后消失；
+  4. Ops 多键编辑：mock 两个 schema 键，编辑两键后保存第一个，断言第二个输入仍在；
+  5. Storage 刷新：计数 daily 请求，点"刷新"后断言请求数增加。
+- 登录态由 `addInitScript` 写入本地验证栈的占位 key（可用 `VERIFY_API_KEY` 覆盖）；
+  `.gitignore` 增加 `test-results/`、`playwright-report/`，并清理了失败用例产物。
+
+运行方式：
+
+```bash
+docker compose -f scripts/verify/compose.yaml up -d --wait
+cd extension/adminext/webui-react && npm run test:e2e
+```
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run test:e2e`（修复部署后） | **5/5 通过**（7.3s） |
+| 负向验证 | 临时把 `handleRefresh` 回退为只调 `loadData`，重新构建+重建容器后"刷新"用例失败（`expect.poll > 1` 未满足）；恢复修复并重新部署后再次 5/5 通过——证明行为测试确实能捕获回归，不是摆设 |
+| `npm run build` / `go test ./extension/adminext/...` / `go build ./...` | 全通过 |
+| 容器 | 三容器 Healthy |
+
+首轮测试曾有 1 个失败（`/ui/ops-config` 的 `labelColor` 为 `undefined`），原因是测试选择器
+把 `Resolution order` 当成 `div.text-ink-muted`，而它是 `span.text-ink-soft`；基线采集时本就没有这一项。
+改为取页面首个 `text-ink-muted` 元素后通过——属于测试自身缺陷，不是代码回归。
+
+## 第八批：完整暗色/亮色双主题（方案 B）
+
+按"B，开始实施"落地：CSS 变量驱动语义令牌、显式 dark/light 状态与主题切换 UI、
+清理 `dark:` 孤岛，并用自动化用例覆盖双主题。延续第四批 tapm-web `useTheme` 风格，
+主题由用户显式选择，不跟随系统 `prefers-color-scheme`。
+
+### 方案设计
+
+- `:root` 与 `html.dark` 定义同一组 8 个 `--ui-*` 变量，值为空格分隔的 RGB 分量，
+  使 Tailwind 的 `rgb(var(--ui-*) / <alpha-value>)` 可继续支持 `bg-canvas/60` 这类透明度写法。
+- `useTheme` 写 `html.dark` 与 `documentElement.style.colorScheme`，`tailwind.config.js`
+  保持 `darkMode: 'class'`；页面不需要各自写 `dark:` 变体，切换根节点即整体换色。
+- 语义色只用于页面与通用内容；固定深色的侧边栏、Terminal、图表仍保留原有配色体系。
+
+### 变更清单
+
+- `src/index.css`：新增 `:root` / `html.dark` 两套 `canvas`、`surface`、`ink`（4 级）、
+  `line`（2 级）变量。
+- `tailwind.config.js`：`canvas` / `surface` / `ink.*` / `line.*` 改为引用 CSS 变量；
+  `success` / `warning` / `danger` 补齐 50–900 色阶，供暗色底色与前景使用。
+- `src/hooks/useTheme.ts`：在原有 `applyTheme` / `theme-change` / `storage` 同步基础上，
+  新增 `ThemeContext` / `ThemeProvider` / `useThemeContext`；`App.tsx` 顶层包 `ThemeProvider`。
+  `getChartsTheme` 仍是第四批预留的图表取色接口，当前无调用方。
+- `src/layouts/Sidebar.tsx`：收起/展开两种形态各加一个主题切换按钮，
+  `aria-label="Toggle theme"`，按当前主题显示 `fa-moon` / `fa-sun` 与目标主题文案；
+  通过 `setTheme` 写 `userTheme`，刷新后保持。
+- 共享层保留有意的 `dark:` 变体：`ui/badge.tsx`（14 处）、`ui/button.tsx`（1 处）、
+  `ui/error-banner.tsx`（3 处）、`PageHeader.tsx`（1 处），共 19 处；
+  其余 `src/` 文件已无 `dark:`，旧 `gray-*` / `slate-*` 文案/边框/背景类批量映射为语义令牌。
+  批次脚本的排除项为 `components/ui`、`PageHeader.tsx`、`Sidebar.tsx`、`MainLayout.tsx`、
+  `Terminal`、`charts`。
+- `index.html`：Vite 模板残留的 `/vite.svg` 图标链接改为内联 SVG data URI；
+  `body` 的 `bg-gray-50` 改为 `bg-canvas`，避免暗色主题下根节点底色不一致。
+- `tests/theme.spec.ts`：8 个主要页面的 light/dark `html.dark` 状态与标题对比度（≥ 4.5）、
+  主题切换与刷新持久化；新增暗色 4 页同源 4xx / console error / pageerror 护栏。
+
+### 404 诊断（保留追溯）
+
+暗色巡检曾记录"4 页 console/page errors: 1"，只有
+`Failed to load resource: the server responded with a status of 404 (Not Found)`，
+未带具体 URL。定向 Playwright 网络捕获给出唯一失败请求
+`404 GET http://127.0.0.1:18088/vite.svg`，`pageErrors` 为空；`curl` 复核
+`/vite.svg` 与 `/favicon.ico` 均返回 404（后端按 JSON 错误信封响应）。
+
+来源是 `index.html:5` 的 `<link rel="icon" href="/vite.svg">`：仓库无 `public/` 目录，
+`dist/` 只有 `index.html` 与 `assets/`，该图标从未被构建出来。它是 Vite 模板死链，
+不是主题逻辑或 API 故障，测试里也没有要求保留这个 404。改用内联 SVG 后不再发起请求，
+并把"同源 4xx / console error / pageerror 为空"固化成回归用例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build`（`tsc -b && vite build`） | 通过，754 modules |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/customcol-verify-linux ./cmd/customcol` | 通过 |
+| `docker compose -f scripts/verify/compose.yaml up -d --force-recreate collector --wait` | 三容器 Healthy |
+| `npm run test:e2e` | **9/9 通过**（25.6s）：4 个 theme 用例 + 5 个既有 verify 用例 |
+| `go test ./extension/adminext/...` | 通过（adminext / logql / traceql；flatted 无测试文件） |
+| `go build ./...` | 通过 |
+| 双主题计算样式 | dark：`htmlClass="dark"`、body/shell `rgb(15, 23, 42)`；light：`htmlClass=""`、body/shell `rgb(248, 250, 252)`；两者 `bad=[]`、`consoleErrors=[]`、`pageErrors=[]`，图标 href 为 data URI |
+| 临时截图（未入库） | `/tmp/b-dark-dashboard.png`、`/tmp/b-light-dashboard.png`：暗色整体一致、无白块或不可读标题；浅色整体一致，侧边栏按设计保持固定深色 |
+
+### 本批边界（如实记录）
+
+- `Sidebar` 固定 `bg-gray-900 text-white`，两种主题下都是深色；`MainLayout`、`Terminal`、
+  图表及相关 excluded 文件未做语义令牌化，图表也未消费 `getChartsTheme`。
+  第九批为侧栏内控件补了固定深色变体，侧栏本身仍保持固定深色。
+- 当时 `src/index.css` 的滚动条 thumb（`bg-gray-300/400`）与骨架屏闪光
+  （`theme('colors.gray.100/200')`）仍是固定浅色灰阶，未纳入令牌层；第九批已令牌化。
+- 当时 `tests/verify.spec.ts` 的 `BASELINE` 尚未抽为共享常量，视觉基线仍只覆盖
+  Storage / Ops Config 两页；401 自动登出、`/traces?service=...&lookback=15m` 深链、
+  错误码 / `request_id` 行为用例未补。本批新增的是主题与同源资源护栏，
+  因此当时不能宣称第 26 项任务全部完成；第十批已补完第 26 项。
+
+## 第九批：固定深色侧栏收口与全局滚动条/骨架屏令牌化
+
+按人工验证反馈「视角（View As）下拉框样式奇怪」实施。本批只做第八批边界里
+遗留的两处主题一致性收口，不改主题架构、不改侧栏固定深色的设计。
+
+### 起因（实测证据）
+
+- 侧栏是固定 `bg-gray-900`（`src/layouts/Sidebar.tsx:89`），两种主题都不变；
+  而 `TenantSwitcher` 把固定的 `bg-gray-800` / `text-gray-200` 与随 `html.dark`
+  翻转的 `border-line` / `border-line/60` / `text-ink-muted` 混用。
+- 浅色主题实测：`aside select` 背景 `rgb(31, 41, 55)`、文字 `rgb(229, 231, 235)`，
+  边框却是近白 `rgb(226, 232, 240)`；分隔线 `rgba(226, 232, 240, 0.6)`，
+  标签 `rgb(100, 116, 139)` 偏暗。暗色主题下边框 `rgb(51, 65, 85)`、标签
+  `rgb(148, 163, 184)`，视觉正常。问题只出现在浅色主题：浅色令牌被放进固定深色侧栏。
+- 对照截图（未入库）：`/tmp/view-as-light.png`、`/tmp/view-as-dark.png`。
+- `src/components/ui/select.tsx` 已有共享 `selectClass`，但只有 `StorageAdminPage` /
+  `TenantsPage` 两个使用方；直接替换会让浅色主题的 `bg-surface` 变成白底深字方块，
+  在深色侧栏里更突兀，因此不能简单套用。
+
+### 方案与变更清单
+
+- `src/components/ui/select.tsx`：新增 `sidebarSelectClass` 与 `SelectVariant`
+  （`default` / `sidebar`），`Select` 按 variant 选基础类；`cn` 用 `tailwind-merge`
+  （`src/lib/utils.ts:6`），因此 `className` 覆盖是确定性的。侧栏变体使用固定
+  `border-gray-700` / `bg-gray-800` / `text-gray-200`，并带 `[color-scheme:dark]`
+  让原生弹层也遵循反色表面。
+- `src/components/TenantSwitcher.tsx`：改用 `<Select variant="sidebar">`；外层分隔线
+  `border-gray-700/60`、标签 `text-gray-400` 与 `Sidebar` 其它分隔线/分组保持一致；
+  补 `htmlFor="tenant-switcher"` / `id` 关联，使 `getByLabel('视角（View As）')` 可用。
+- `src/index.css`：滚动条 thumb 改 `bg-line-strong`、hover 改 `bg-ink-faint`
+  （浅色更暗 / 暗色更亮，两个方向都提高可见度）；骨架屏闪光改用
+  `rgb(var(--ui-line))` / `rgb(var(--ui-line-strong))`，并把 `.skeleton-shimmer`
+  与 `.skeleton-circle` 两处重复 gradient 合并为一条共享规则。
+- `tests/theme.spec.ts`：新增 light/dark 两例「侧栏视角控件与全局令牌符合反色语义」，
+  断言侧栏底色、select 背景/文字/边框/圆角/`colorScheme`、标签色、分隔线色、
+  label 关联、两处对比度 ≥ 4.5，以及滚动条 thumb 与骨架屏 gradient 的双主题计算色。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` | 通过，754 modules |
+| 交叉编译 Linux 二进制 + `compose up -d --force-recreate collector --wait` | 三容器 Healthy |
+| `npm run test:e2e`（修复部署后） | **11/11 通过**（41.2s）：6 个 theme 用例 + 5 个既有 verify 用例 |
+| 负向验证 | 临时把 `sidebarSelectClass` 的 `border-gray-700` 换回 `border-line`，重新构建 + 重建容器后 `-g 反色语义` 两例均在 `expect(info.select).toEqual` 失败，收到的 border 变为随主题翻转的 `line` 值（dark 收到 `rgb(51, 65, 85)`）；恢复修复并重新部署后 11/11 通过——证明护栏能捕获本次回归 |
+| `go test ./extension/adminext/...` / `go build ./...` | 通过 |
+| 双主题计算样式复核 | 两主题 select 均为 `rgb(31, 41, 55)` / `rgb(229, 231, 235)` / `rgb(55, 65, 81)` / `colorScheme: dark`，标签 `rgb(156, 163, 175)`；thumb 浅色 `rgb(203, 213, 225)`、暗色 `rgb(71, 85, 105)`；`bad=[]`、`consoleErrors=[]`、`pageErrors=[]` |
+| 修复后截图（未入库） | `/tmp/view-as-fixed-light.png`、`/tmp/view-as-fixed-dark.png`：浅色主题不再有近白边框与刺眼分隔线，两种主题侧栏一致 |
+
+### 本批边界（如实记录）
+
+- 侧栏整体仍是固定深色，未做主题化；`MainLayout`、`Terminal`、图表未令牌化，
+  `getChartsTheme` 仍无调用方（与第八批边界相同）。
+- 当时原生 `<select>` 弹层外观未做截图验证：本地 ES 无租户数据，下拉只有
+  「全局（admin）」一个选项；只验证了 `colorScheme: dark` 的计算值。
+  第十二批已按用户截图反馈改为自定义深色弹层并做了多租户 mock 验证。
+- 当时 `sidebar` variant 只有 `TenantSwitcher` 一个使用方；第十二批复用了
+  `SearchableSelect` 并删除了 `ui/select.tsx` 中这套无使用方的变体代码。
+- 本批时第 26 项任务仍未完成，本批只补主题与侧栏护栏；第十批已补完第 26 项。
+
+## 第十批：回归护栏补全（第 26 项收尾）
+
+按「开始实施」补完第 26 项剩余部分：`BASELINE` 抽共享常量、5 页视觉基线、
+401 自动登出、深链、错误码 / `request_id` 行为用例。本批**只改测试代码**，
+未改应用代码，因此验证栈沿用第九批部署，未重建容器。
+
+### 调查证据（先取证再写断言）
+
+- 5 个目标页面（Dashboard / Traces / Instrumentation / Logs / Tenants）都**没有**
+  `PageShell`（`.min-h-full`）、`<h1>` 标题和 `rounded-ui` 卡片：
+  `PageShell` 与 `variant="token"` 仅用于 `OpsConfigPage` / `StorageAdminPage`；
+  这 5 页由 `MainLayout` 的 `.h-screen` 提供 canvas 底色，标题是 `PageHeader` 的 `<h2>`，
+  卡片用 `rounded-xl` / `rounded-lg`。直接复用原 10 项 `collectBaseline` 会得到一串
+  `undefined`（shell / h1 / rounded-ui 卡片 / 徽标大多不存在），属于**测试设计缺陷**而非页面问题。
+- 因此先在运行中的验证栈上采集这 5 页的真实计算样式：共同的
+  `shellBg=rgb(248,250,252)`、`shellPad=0px`、`headingColor=rgb(15,23,42)`；
+  卡片 `12px`（Dashboard/Traces/Instrumentation）、`8px`（Logs），
+  Instrumentation 边框为 `rgba(226,232,240,0.8)`，Tenants 默认无合格卡片；
+  `labelColor=rgb(100,116,139)` 在 Logs 默认态不稳定，`badgeRadius=9999px`
+  只有 Instrumentation 稳定。登记稳定项，缺失项不纳入断言。
+- 401 链路：`AuthContext.tsx:150-159` 只在已认证时注册 `logout`，
+  `client.ts:194-198` 的 401 分支调用它；`App.tsx:35-40` 是条件渲染 `<LoginPage />`
+  而非路由跳转，所以地址不变、侧栏消失；`logout` 清 `otel_admin_api_key`
+  但保留 `otel_admin_remember_key`。实测 mock 401 后：`url` 仍为 `/ui/dashboard`、
+  出现 `Login` 按钮与 API Key 输入框、`aside` 为 0、`api=null`、`remember=true`。
+- 深链链路：`TracesPage.tsx:136-172` 读 `service` / `lookback` 后转 `start` / `end`，
+  且没有 `setSearchParams`、注释明确「保留 URL 参数」；`client.ts:517-529` 的
+  `searchTraces` 只发 `service` / `start` / `end` / `limit`，不发 `lookback`。
+  实测 `/ui/traces?service=my-svc&lookback=15m` 触发
+  `.../traces?service=my-svc&limit=20&start=...&end=...`，`end-start=900000`。
+- 错误契约链路：`client.ts:200-209` 把 `body.error` 映射为 `ApiError.message`，
+  `code` / `request_id` 只进对象、不进 UI（全仓无组件读取它们）；
+  `ErrorBanner` 只渲染 message。服务端 `code` / `request_id` 由
+  `request_helper_test.go` / `api_contract_test.go` 覆盖；实测
+  `curl -H 'X-Request-Id: probe-req-123'` 的响应头被原样回显。
+
+### 变更清单
+
+- 新增 `tests/baseline.ts`：把 `BASELINE` 与 `collectBaseline` 从 `verify.spec.ts`
+  抽为共享模块；新增 `collectVisualBaseline`（`.h-screen` / `h1,h2` / `bg-surface` 卡片 /
+  `text-ink-muted` / span 徽标）与 `VISUAL_BASELINES`（5 页各自稳定项）。
+- `tests/verify.spec.ts`：改为 import 共享模块；新增 5 个视觉基线用例与 4 个行为用例：
+  1. 401 自动登出（登录表单出现、地址不变、侧栏消失、localStorage 变化）；
+  2. Traces 深链（请求 query 的 `service` / `limit` / `start` / `end`、`end-start=15m`、
+     无 `lookback`、URL 参数保留）；
+  3. 错误契约（mock 500 带 `code` / `request_id` + `X-Request-Id` 响应头，
+     断言 banner 显示 `按天用量加载失败：E_BOOM`、前端请求头是 UUID、
+     `code` / `request_id` 不被直接展示）；
+  4. `X-Request-Id` 由前端生成并被服务端原样回显。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run test:e2e` | **20/20 通过**（1.0m）：6 个 theme 用例 + 14 个 verify 用例（新增 5 视觉 + 4 行为） |
+| 负向检查 | 临时把 `VISUAL_BASELINES['/ui/dashboard'].cardRadius` 从 `12px` 扰动为 `10px`，`-g 视觉基线：/ui/dashboard` 精确失败（`Expected: "10px" / Received: "12px"`）；恢复后 20/20 通过 |
+| `npm run build` / `go test ./extension/adminext/...` / `go build ./...` | 全通过 |
+| `git diff --check`、编辑文件 lints | 无问题；失败用例产物 `test-results/` 已清理 |
+
+### 本批边界（如实记录）
+
+- 5 页视觉基线是**浅色主题**基线；双主题只由 `theme.spec.ts` 的 8 页标题对比度与
+  侧栏反色护栏覆盖，未采集这 5 页的暗色计算样式基线。
+- E2E 无法直接断言 `ApiError.code` / `ApiError.requestId` 对象：前端无全局暴露、
+  也无 UI 展示。本批断言的是传输层契约（请求头 UUID、响应头回显）、`message` 映射，
+  以及 `code` / `request_id` 不出现在 banner；服务端字段契约由 Go 测试保证，
+  不把"UI 不展示"包装成"字段已验证"。
+- Tenants 默认态无合格卡片、Logs 默认态无稳定 `text-ink-muted`、徽标只存在于
+  Instrumentation / 模态框，这些缺失项未纳入断言，避免用 `undefined` 伪造通过。
+- 本地 ES 为空，深链断言用请求 query 而非 Service 下拉选中值（无同名 option 时
+  原生 select 的 value 不可靠）。
+
+## 第十一批：PageHeader.actions 操作区全页收口
+
+按用户选择的「PageHeader.actions 全页覆盖」方向实施，目标对齐 tapm-web
+`Content.Header.operation`：时间范围 / 自动刷新 / 全局筛选 / 刷新 / 新建固定在同一位置。
+
+### 调查证据（先取证再改）
+
+- 13 个页面里 12 个用 `PageHeader`，6 个已有 `actions=`（Apps / Logs / OpsConfig /
+  Storage / Tenants / Traces）。真正存在「标题行或单行工具栏右侧控件未收进 actions」的
+  只有 4 个：`MetricsPage`（`TimeRangeSelector` 含时间范围 + 自动刷新）、
+  `InstancesPage` / `ServicesPage` / `InstrumentationPage`（各为单行工作台工具栏）。
+- 主要契约阻碍：`PageHeader.tsx` 的 `compact` 分支只渲染 inline 标题片段，
+  **不渲染 actions**；去掉 compact 会引入 `mb-6` 与 `text-2xl` 大标题，破坏三页的
+  单行 `h-full` 工作台。default 的 actions 容器是
+  `flex items-center gap-3 pt-1 flex-shrink-0`，不换行且不可收缩，放不下宽行
+  `TimeRangeSelector`。
+- 本质上不需要页面级操作区的 4 页：`DashboardPage`（概览卡片 + Quick Actions）、
+  `LoginPage`（认证卡片，不经 MainLayout）、`TraceComparePage`（双输入表单行）、
+  `LogsPage`（带 label 的搜索表单卡片，actions 已承载条件计数文本）。
+  `TracesPage` 的 JSON 导出 / 排序属「有结果才出现」的结果集作用域，不属标题行操作。
+- 实测改动前三个工作台顶部栏 `clientWidth=scrollWidth=1144`，无溢出；
+  Metrics 后端可用、`TimeRangeSelector` 实际渲染，具备可验证条件。
+
+### 方案与变更清单
+
+- `src/components/PageHeader.tsx`：三处操作区容器统一加 `data-slot="actions"`
+  作为显式契约标记；`compact` 在传入 `actions` 时升级为单行操作栏
+  （标题 + `flex-1 justify-end` 的 actions 容器），未传 actions 时 DOM 保持原样；
+  default 的 actions 容器改为 `flex flex-wrap min-w-0 justify-end gap-3 pt-1`，
+  以容纳宽行时间范围控件。操作区的左右分布由 `PageHeader` 单一承担。
+- `InstancesPage.tsx` / `ServicesPage.tsx` / `InstrumentationPage.tsx`：把分隔线、
+  级联筛选、计数徽标、刷新、New Rule 全部通过 `actions` 传入；删掉外层
+  `flex-shrink-0 flex items-center gap-4 pb-2` 与空的 `flex-1` 占位脚手架，
+  用 `className="flex-shrink-0 pb-2"` 维持原有垂直节奏。控件 state / handler
+  仍在同一页面作用域，行为未改。
+- `InstrumentationPage.tsx`：截图复核发现 New Rule 按钮文字被挤成两行，
+  补 `whitespace-nowrap flex-shrink-0`（实测 1440px 下操作区 870px、
+  子元素合计约 869px，按钮被压缩约 2px 就会换行）。
+- `MetricsPage.tsx`：`TimeRangeSelector` 移入 `actions` 并用
+  `available === true` 保持条件渲染，删除独立 `<div className="mb-6">` 行；
+  自动刷新下拉现与标题行操作区同位。
+- `tests/verify.spec.ts`：新增 2 个护栏：
+  1. 9 个页面 `[data-slot="actions"]` 唯一存在且 `scrollWidth <= clientWidth`；
+  2. 3 个工作台刷新按钮在插槽内、旧空 `flex-1` 占位为 0、New Rule `white-space: nowrap`，
+     Metrics 插槽包含 `Range:` 与自动刷新 `<select>`。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` / 交叉编译 / `compose up -d --force-recreate collector --wait` | 全通过，三容器 Healthy |
+| `npm run test:e2e` | **22/22 通过**（1.3m）：6 个 theme + 16 个 verify（新增 2 个操作区护栏） |
+| 负向验证 | 临时让 compact 操作区渲染 `{null}`，重建后 `-g 操作区` 精确失败（`/ui/instances 刷新控件`：`Expected 1 / Received 0`）；恢复后 22/22 通过 |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 通过 |
+| 双主题计算复核 | 4 个迁移页在 light/dark 下操作区 `overflow=0`，Instrumentation `New Rule` 为 `nowrap`；截图 `/tmp/b11-{light,dark}-{instances,services,instrumentation,metrics}.png` 排列整齐 |
+| 既有视觉基线 | 5 页基线、Storage/Ops 10 项基线、8 页标题对比度、侧栏反色护栏均未回归 |
+
+首轮新护栏曾有 1 个失败：`div.flex-shrink-0.flex.items-center.gap-4.pb-2` 把
+**新 PageHeader 的单行头部自身**也匹配上了（这些类被 `className` 复用），属测试选择器
+缺陷；改为断言空的 `div.flex-1` 占位为 0 后通过。
+
+### 本批边界（如实记录）
+
+- `actions` 属性从 6 个页面扩展到 10 个（新增 Instances / Services / Instrumentation /
+  Metrics）；运行时稳定出现 `data-slot="actions"` 的有 9 个。`LogsPage` 的
+  `actions={stats && ...}` 在本地 ES 为空时 stats 为 null，因而没有插槽；其搜索表单
+  卡片中的时间范围 / 筛选未迁移（带 label 的 3 列网格，移入 actions 会丢布局与语义）。
+- `DashboardPage` / `LoginPage` / `TraceComparePage` 无页面级操作区；
+  `TracesPage` 的导出 / 排序仍是 `{traces.length > 0}` 条件工具栏，属结果集作用域。
+- Instrumentation 操作区 4 个计数徽标仍用固定 `bg-green-50` / `bg-amber-50` 等浅色类，
+  暗色主题下偏亮；这是本批之前就存在的固定色，未在本批改动。
+- 双主题巡检各记录 1 条 console 500：`GET /api/v2/observability/metrics/names`。
+  直接 `curl` 同样返回 500，body 为
+  `list metric names failed: elasticsearch index not found`，是本地 ES 无 metrics 索引的
+  既有数据问题，与操作区改动无关（「遗留问题」已记录本地 ES 为空）。
+
+## 第十二批：视角下拉弹层自定义化
+
+按用户提供的截图反馈「下拉框展开后样式奇怪」实施方案 A：把原生 `<select>` 弹层
+换成可完全控制配色的自定义弹层，复用已有 `SearchableSelect`。
+
+### 起因（证据）
+
+- 截图显示展开后的原生 `<option>` 弹层：蓝色系统高亮、白色大勾、蓝色圆角外描边，
+  与固定深色侧栏不协调。第九批修好的只是**闭合态**（深底、深边框、亮字）。
+- 代码证据：`ui/select.tsx` 的 `sidebarSelectClass` 只有 `[color-scheme:dark]`
+  与 `focus-visible:ring-primary-400`；全仓无 `option {}` 样式、`accent-color`、
+  `appearance-none` 或自定义 `role="listbox"`。蓝色高亮与勾由 macOS/Chrome 原生控件
+  渲染，改 CSS 无法可靠控制。
+- `sidebarSelectClass` / `SelectVariant` 只有 `TenantSwitcher` 一个使用方；
+  本地 `/api/v2/tenants` 只有 `admin` 一条，所以截图里只有一个选项。
+
+### 方案与变更清单
+
+- `src/components/SearchableSelect.tsx`：新增 `variant='default' | 'sidebar'`、
+  `id`、`ariaLabel`；`sidebar` 形态的触发按钮、面板、搜索框、分组标题、加载/空态、
+  选中/高亮/自定义项、勾选图标、匹配高亮 `<mark>` 全部改用固定深色灰阶
+  （`bg-gray-800` / `border-gray-700` / `text-gray-200`，选中 `bg-gray-700/60` +
+  `text-primary-300`，勾 `text-primary-400`，高亮 `bg-gray-700 text-gray-100`）。
+  `default` 分支的原有类串与行为保持不变。触发按钮加
+  `aria-haspopup="listbox"` / `aria-expanded` / `data-slot="select-trigger"`，
+  面板与选项加 `data-slot="select-panel"` / `data-slot="select-option"`、
+  `data-selected` / `data-highlighted` / `aria-selected`，便于护栏定位。
+- `src/components/TenantSwitcher.tsx`：改用 `<SearchableSelect variant="sidebar">`，
+  `options` 由 `[全局（admin）, ...非 admin 租户]` 生成；`onChange` 从
+  `React.ChangeEvent` 改为 `value: string`，仍调用 `impersonate(value)`；
+  保留 `<label htmlFor="tenant-switcher">`，并用 `ariaLabel` 保证可访问名称。
+- `src/components/ui/select.tsx`：删除已无使用方的 `sidebarSelectClass` /
+  `SelectVariant` / `variant` 分叉，`Select` 回到单一默认实现（无死代码残留）。
+- `tests/theme.spec.ts`：侧栏反色护栏从 `aside select` 改为
+  `[data-slot="select-trigger"]`，断言触发按钮计算色 + `aria-label` / `aria-expanded`；
+  label 关联、分隔线、滚动条、骨架屏断言不变。
+- `tests/verify.spec.ts`：新增 2 个用例：
+  1. mock 3 个租户，断言侧栏无原生 select、面板/选中项/勾的计算色、↑↓/Enter 选中
+     `Alpha 业务`、触发 `/api/v2/auth/me` 带 `x-tenant-id: t-alpha`、「扮演中」徽标、
+     Escape 与点击外部关闭；
+  2. `main` 内 `default` 变体的面板仍是 `rgb(255, 255, 255)`，证明既有 5 个使用方未回归。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` / 交叉编译 / `compose up -d --force-recreate collector --wait` | 全通过，三容器 Healthy |
+| `npm run test:e2e` | **24/24 通过**（1.5m）：6 个 theme + 18 个 verify |
+| 负向验证 | 临时把 `sidebar` 判定反转为 `variant === 'default'`，重建后 `-g '视角\|反色语义\|default 变体'` 4 例失败（如面板 `Expected rgb(31,41,55)` 收到 `rgb(255,255,255)`、default 面板收到 `rgb(31,41,55)`）；恢复后 24/24 通过 |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` / lints | 通过 |
+| 双主题复核 | light/dark 下面板 `rgb(31,41,55)`、选中项 `rgba(55,65,81,0.6)` / `rgb(147,197,253)`、勾 `rgb(96,165,250)` 完全一致；console/page errors 均为空 |
+| 截图 | `/tmp/b12-dropdown-open.png`、`/tmp/b12-highlighted.png`、`/tmp/b12-{light,dark}-dropdown.png`：深色弹层、低调蓝色小勾、无亮蓝系统高亮与白色大勾 |
+| 实测行为 | 选中 `Alpha 业务` 后触发按钮文本变为 `Alpha 业务`，`/api/v2/auth/me` 的 `x-tenant-id` 为 `t-alpha`，侧栏出现「扮演中」徽标 |
+
+首轮新用例有 1 个失败：`[data-slot="select-trigger"]').first()` 在 `/ui/instances`
+上取到的是 DOM 中靠前的**侧栏视角下拉**，误打开了深色面板；把范围限定到 `main` 后通过，
+属测试选择器缺陷。另核对过键盘高亮态：`transition` 为 150ms，按下方向键后立即读计算色
+仍是过渡前的值，等 300ms 后为 `rgb(55,65,81)` / `rgb(243,244,246)`，样式确实生效，
+不是缺失的 Tailwind 类。
+
+### 本批边界（如实记录）
+
+- 原生 `<option>` 弹层已从侧栏移除，`color-scheme` 相关断言随之改为 `aria` 语义断言；
+  其它页面的原生 `<Select>` 未改。
+- `SearchableSelect` 始终渲染搜索框，1–3 个租户时略显多余；未为本批增加"选项少时隐藏搜索"
+  的条件分支（避免把共享组件复杂化）。
+- `highlightText` 的 `dangerouslySetInnerHTML` 是原有实现，先用 `escapeHtml` 转义再插入
+  `<mark>`；本批只替换了 mark 的配色类，未改变转义逻辑。
+- 面板/高亮态的 `transition`  duration 为 150ms，后续若新增计算色断言需等待过渡完成。
+
+## 第十三批：P2/P3 共享组件推广（按证据收敛范围）
+
+按用户选择的「P2/P3 共享组件推广」方向实施。先做逐页取证，再据此**收敛范围**：
+不是所有"手写样式 → 共享组件"的替换都适合在一批里完成。
+
+### 调查证据
+
+- `cn` 用裸 `twMerge`（`src/lib/utils.ts:6`），未注册 `borderRadius.ui` / `boxShadow.ui`。
+  实测 `rounded-ui` 与 `shadow-ui` 不会被 className 覆盖消除，且构建 CSS 中
+  `.rounded-ui` 在 `.rounded-md` / `.rounded-lg` 之后、`.shadow-ui` 在 `.shadow-sm` 之后。
+  因此 `Button` / `Card` 替换手写的 `rounded-md` / `rounded-lg` / `shadow-sm` 时，
+  圆角与阴影会变为设计令牌值，属于**有意的标准化**而非零差异替换。
+- `Badge` 全部 tone 带 `dark:` 变体，而目标页手写徽标无任何 `dark:`；替换后暗色主题
+  会从固定浅色块变为语义令牌配色（改进）。
+- `ui/Tabs` 与 `MetricsPage` 手写分段控件差异极大：容器背景/圆角/内边距/`mb-6`/`w-fit`/底边框、
+  按钮 padding/圆角/边框/激活态、图标、focus ring 都会变，且 `TabItem` 不支持图标与徽标计数。
+  扩展 API 再替换属于独立批次。
+- `DataTable` 证据弱：目标三页共 3 张表且彼此异构、0 张完全重复；唯一逐字重复的一对在
+  `OpsConfigPage` / `StorageAdminPage`，且已被 `Card` → `CardHeader` → `CardContent` 层吸收；
+  现有基线/护栏不含任何 table 计算样式断言。文档也把表格 addons 与 CSV 导出/操作区约定耦合。
+- 真正零差异的两个机会：21 个 `<div className="… skeleton-shimmer …" />` 全是空元素、
+  无 children/事件/ref，可直接抽 `ui/Skeleton`；`TenantsPage` 模态框容器的类串与
+  `Card` 基础类逐字相同。`.skeleton-circle` 全仓 0 处使用，是死 CSS。
+
+### 变更清单
+
+- 新增 `src/components/ui/skeleton.tsx`：`<div className={cn('skeleton-shimmer', className)} />`，
+  宽高/圆角仍由 className 提供。把 6 个源文件的 21 处手写骨架屏收敛为 `<Skeleton>`
+  （`DashboardPage` 3、`ServicesPage` 3、`InstancesPage` 3、`InstrumentationPage` 5、
+  `InstanceTasksTab` 5、`LazyLoadFallback` 2）；删除 `src/index.css` 中 0 使用方的
+  `.skeleton-circle` 选择器与规则。
+- `TenantsPage.tsx`：模态框容器改用 `<Card>`（唯一零差异替换）；`+ New Tenant`、
+  Create key 改用 `<Button>`；status / instrumentation / API key 状态改用 `<Badge tone>`。
+- `AppsPage.tsx`：Create App（页头 + 空态）、模态框 Create 改用 `<Button>`；
+  active 状态改用 `<Badge tone="green">`。
+- `tests/verify.spec.ts`：新增 3 个用例（2 个双主题 Badge/Button/Card 计算样式护栏、
+  1 个骨架屏 CSS 令牌与死规则移除护栏）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build` / 交叉编译 / `compose up -d --force-recreate collector --wait` | 全通过 |
+| `npm run test:e2e` | **27/27 通过**（1.3m）：6 个 theme + 21 个 verify |
+| 负向验证 | 临时把 status 徽标回退为手写 `<span>`，严格重建后 `-g 'Badge/Button/Card'` 两例失败（dark 收到 `rgb(220,252,231)` / `rgb(21,128,61)`，期望语义令牌）；恢复后 27/27 |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` / lints | 通过 |
+| 双主题复核 | light/dark 的 Tenants 页各 5 个徽标、console/page errors 均为空；`/tmp/b13-{light,dark}-tenants.png` 显示暗色下徽标为深色底 + 绿/蓝描边，无白底块 |
+| 既有基线 | 5 页视觉基线、Storage/Ops 10 项基线、8 页标题对比度、操作区/弹层/契约护栏均未回归 |
+
+**一次"假通过"及纠正（如实记录）**：首轮批量替换后，`npm run build` 实际因
+`TenantsPage` 的 `<Card>` 闭合标签放错位置报 TS17008 / TS1005 等 JSX 错误，
+但脚本写成 `npm run build >log 2>&1 && echo OK` 且用了 `set -e`；bash 对 `&&`
+列表中非末条命令的失败不触发退出，于是继续用**旧 dist** 交叉编译、重建容器并跑了
+24/24 通过。随后定向采集计算样式时发现按钮仍是 `rounded-md` 手写类，才定位到这条
+构建失败。修正闭合标签、把构建改为严格顺序命令后重新部署，才得到本节 27/27 的
+真实结果。这也说明"只看 e2e 数字"不足以证明产物是最新的。
+
+### 本批边界（如实记录）
+
+- `ui/Tabs` 未扩展、`DataTable` 未新建；`MetricsPage` 因无合适徽标/按钮元素、
+  且卡片替换会受 `shadow-ui` 覆盖影响，本批未改。理由见「调查证据」。
+- `Badge` / `Button` 替换是有意的标准化：按钮圆角 6/8px → `rounded-ui` 10px、
+  高度约 36px → `h-10` 40px，徽标改为 `success-*` / `primary-*` 语义色并获得
+  `dark:` 变体；已用双主题计算样式护栏固化，不是悄悄改动。
+- `Button` 的 `variant="danger"` / `size="lg"`、`Badge` 的 `tone="red"` 在本批后
+  仍只有少量或 0 使用方，未清理（属组件 API 而非死代码）。
+- `skeleton-shimmer` CSS 类与 `tests/theme.spec.ts` 的双主题 gradient 断言保留；
+  测试用原生 div 构造，不依赖 React 组件。
+
+## 第十四批：验证流程固化（消除「假通过」）
+
+按「验证流程固化」方向实施：把每批手写的构建/部署/回归命令收成严格脚本，
+并把「服务端产物是最新构建」变成自动断言。本批**不改应用代码**。
+
+### 起因（证据）
+
+- 第十三批记录了一次假通过：`npm run build >log 2>&1 && echo OK` 配合 `set -e`，
+  bash 不因 `&&` 列表中非末条命令失败退出，于是 JSX 编译错误被掩盖，旧 `dist/` 被
+  `go:embed` 打进二进制、重建容器后仍跑出 24/24 通过；靠定向计算样式复核才发现。
+- `scripts/verify/` 当时只有 `compose.yaml` + `config.yaml` / `config.container.yaml`，
+  **没有构建/回归脚本**；每批都依赖手写链式命令。
+- 预检确认：服务返回的 `/ui/` 与 `dist/index.html` 逐字节相同，
+  `dist/index.html` 引用的 3 个 `/ui/assets/*` 也与本地文件逐字节相同，
+  因此可以用 `curl` + `cmp` 做产物一致性断言。
+
+### 变更清单
+
+- 新增 `scripts/verify/run-e2e.sh`（可执行）：
+  - `set -euo pipefail`，每一步都是普通命令，不使用 `&& echo` 列表；
+  - 严格顺序：前端 `npm run build` → `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build`
+    → `docker compose ... up -d --force-recreate collector --wait`
+    → 产物一致性校验 → `npm run test:e2e` → `go test ./extension/adminext/...` / `go build ./...`；
+  - `verify_served_assets()`：比对 `/ui/` 与 `dist/index.html`，再逐个比对
+    `dist/index.html` 引用的 `/ui/assets/*` 与本地 `dist/assets/*`，失败即打印
+    `(stale deployment?)` 并退出；
+  - `--verify-only` 只做产物一致性校验，便于日常快速核对与负向验证；
+  - `VERIFY_BASE_URL` 可覆盖默认 `http://127.0.0.1:18088`。
+- `scripts/verify/compose.yaml`：Usage 注释加入脚本入口，手写的交叉编译/重建命令
+  改为「Manual equivalent」说明。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `bash -n scripts/verify/run-e2e.sh` | 语法通过 |
+| `bash scripts/verify/run-e2e.sh --verify-only` | `OK: index.html + 3 assets match` |
+| `bash scripts/verify/run-e2e.sh`（全流程） | **27/27 通过**（1.5m），Go 测试与全仓构建通过，末尾 `Verification passed` |
+| 负向验证 1 | 给本地 `dist/index.html` 追加一个换行后 `--verify-only` 失败：`FAIL: served /ui/ differs from dist/index.html (stale deployment?)` |
+| 负向验证 2 | 给 `dist/index.html` **实际引用的** `index-TC7V2Q5g.js` 追加一个换行后失败：`FAIL: served /ui/assets/index-TC7V2Q5g.js differs from dist asset` |
+| 恢复后复核 | 还原两处文件后 `--verify-only` 再次 `OK: index.html + 3 assets match` |
+
+两次负向验证的判定过程本身也有两次「测试脚本缺陷」，已纠正并记录：
+第一次用 `if bash ... | tail -4; then` 判断，`tail` 的退出码掩盖了脚本失败（又是管道退出码问题）；
+改用重定向到日志再判 `$?` 后正常。第二次用 `ls dist/assets/index-*.js | head -1` 取到了
+**未被 index.html 引用的残留 asset**（`index-DxijPH8C.js`），篡改它自然不影响服务端；
+改为从 `dist/index.html` 提取实际引用路径后，断言按预期失败。残留文件也已还原。
+
+### 本批边界（如实记录）
+
+- 一致性校验只覆盖 `dist/index.html` 引用的 HTML 与 assets；`dist/` 中若因其它构建
+  残留额外文件（`vite.config.ts:23` 已设 `emptyOutDir: true`）不在校验范围内，
+  但也不会被页面引用。
+- 脚本未纳入 `npm run lint`、`ReadLints` 或视觉截图复核；这些仍是人工/独立检查。
+- 假设 collector 由 `scripts/verify/compose.yaml` 部署在 `18088`（或 `VERIFY_BASE_URL`）；
+  直接宿主机跑法与干净 checkout 的构建顺序仍属于「遗留问题」。
+- 本批不产生任何 git 提交，13 批改动仍在工作区未提交。
+
+## 第十五批：Ops/Storage 缺陷修复
+
+按用户选择的方向修复文档清单里 Ops/Storage 的剩余缺陷，遵循「数据与视图分离、
+错误处理健壮、消除重复」。
+
+### 起因（证据）
+
+- `src/types/opsConfig.ts:24-29` 的 `EntryStatus.rail: string` 与
+  `src/components/ui/stat.tsx:8` 的 `dot?: string` 都把 Tailwind 类名当数据；
+  `OpsConfigPage.tsx:94-104` 的 `statusOf`、`:144-149` 的 `stats`、`:183` 的
+  `<StatCard dot={stat.dot}>`、`:208` 的 `status.rail` 在页面与类型层直接传递
+  `bg-primary-600` / `bg-line-strong` 等类串，违反数据与视图分离。
+- `StorageAdminPage.tsx:73` 用 `Promise.allSettled` 加载 4 个接口，`allSettled` 永不
+  reject，`:92` 的 `catch` 基本不可达；除 `statusRes` 的 503 外，其余失败被静默忽略，
+  `:201` 的 `ErrorBanner` 拿不到主加载错误。
+- 文档清单中的「刷新按钮与 daily 语义边界情况」（drafts 覆盖、daily 静默吞错、
+  刷新不重刷）已在第七批修复，本批不动。
+
+### 方案与变更清单
+
+- 新增 `src/lib/statusTone.ts`：`StatusTone = neutral | blue | amber | green`
+  与唯一映射 `statusToneBg`，把样式映射集中到一处。
+- `src/types/opsConfig.ts`：`EntryStatus` 去掉 `rail`，`tone` 改用 `StatusTone`。
+- `src/components/ui/stat.tsx`：`dot?: string` 改为 `dotTone?: StatusTone`，
+  色点类名由 `statusToneBg[dotTone]` 得到；唯一使用方同步。
+- `OpsConfigPage.tsx`：`statusOf` 只返回 `{label, tone}`；`stats` 用 `dotTone`；
+  状态轨道与 `StatCard` 都通过共享映射取色。四种状态色（绿/蓝/琥珀/中性）保持不变。
+- `StorageAdminPage.tsx` 的 `loadData`：保留 `Promise.allSettled` 以在可选接口失败时
+  仍展示已拿到的数据，但把首个 rejected 结果显式 `throw` 给 `catch` 统一处理；
+  503 仍作为「扩展未启用」提前返回，并移除该分支里与 `finally` 重复的 `setLoading(false)`。
+- `tests/verify.spec.ts`：新增 2 个用例（状态色 tone 映射、Storage 失败可见与 503 子场景）。
+  本次用第十四批的 `bash scripts/verify/run-e2e.sh` 做严格构建/部署/产物校验/回归。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `bash scripts/verify/run-e2e.sh` | **29/29 通过**（1.4m），产物一致性 `OK: index.html + 3 assets match`，Go 测试与全仓构建通过 |
+| 状态色护栏 | 轨道 `rgb(37,99,235)` / `rgb(203,213,225)`，编辑后变 `rgb(245,158,11)`；4 个统计色点依次为绿/蓝/琥珀/中性 |
+| 错误态护栏 | mock `/api/v2/observability/admin/health` 为 500 时出现 `boom-health` 横幅且可关闭；status 503 时进入「存储管理不可用」且无 alert |
+| 负向验证 | 临时移除 `throw failure.reason`（恢复静默吞错），严格重建后 `-g 'Storage 可选接口'` 失败：`[role="alert"]` 的 `boom-health` 未找到；恢复后 29/29 |
+| `git diff --check` / lints | 通过 |
+
+首轮新护栏 1 次失败是选择器问题：`span.h-2.w-2.rounded-full` 在 Ops Config 页匹配到
+5 个元素，第 5 个来自页面其它状态指示；限定 `div.grid.gap-3` 后为 4 个并通过。
+
+### 本批边界（如实记录）
+
+- 保留 `Promise.allSettled` 的"部分数据可用"语义；多个接口同时失败时只展示首个失败消息，
+  未做错误聚合。
+- `statusToneBg` 目前只有 4 个 tone；未来新增状态需同时扩展 `StatusTone` 与映射。
+- `EntryStatus` / `StatCard` 未留兼容旧 `rail` / `dot` 字符串的适配层（唯一使用方已同步），
+  避免保留死代码。
+- 刷新按钮与 daily 语义边界沿用第七批实现，本批未重复改动；未产生 git 提交。
+
+## 第十六批：ui/Tabs 收尾
+
+按「ui/Tabs 收尾」方向实施：扩展共享 `Tabs` 抽象，替换两处手写切换器，
+并保持第三处（Tenants 模态框）的默认形态零差异。
+
+### 起因（证据）
+
+- `ui/tabs.tsx` 原来只有 `items: {id,label}[]` / `value` / `onChange` / `ariaLabel`，
+  且**无 `className`、无图标、无徽标**；`TabItem` 只有 `id` / `label` 字符串。
+  唯一使用方是 `TenantsPage.tsx:395-404`。
+- `MetricsPage.tsx:124-139` 是分段控件（容器 `bg-canvas rounded-lg p-1 w-fit mb-6`，
+  按钮 `rounded-md`，激活 `bg-surface text-primary-700 shadow-sm`），且按钮内含
+  `<i class="fas fa-terminal|fa-tachometer-alt mr-2">` 图标。
+- `InstrumentationPage.tsx` 的 `DetailTabs` 是下划线式紧凑切换器
+  （`border-gray-100 bg-canvas/50`、`text-xs`、`border-b-2`），含图标与
+  `rounded-full` 计数徽标；原 `TabItem` 无法承载。
+- 第十三批已完整取证「手写 → ui/Tabs」会改变的容器/按钮/激活态/图标/ARIA 项，
+  因此本批不是照搬原组件，而是先把三种已存在的页面形态纳入同一抽象。
+
+### 方案与变更清单
+
+- `src/components/ui/tabs.tsx`：
+  - `TabItem` 增加 `icon?: string` 与 `badge?: number`；
+  - 新增 `TabsVariant = 'underline' | 'segmented' | 'compact'` 与 `className`；
+  - 用 4 张 `Record<TabsVariant, string>` 映射表集中容器/按钮/激活/非激活样式，
+    避免在每个分支里重复条件表达式；
+  - 保留 `role="tablist"` / `role="tab"` / `aria-selected` / `ariaLabel`，
+    并为三个变体统一补 `focus-visible:ring-2 ring-primary-500`；
+  - `underline` 作为默认值，类名串与改动前逐字一致。
+- `MetricsPage.tsx`：手写分段控件替换为 `<Tabs variant="segmented" className="mb-6" ...>`，
+  `items` 带图标，`onChange` 转回 `TabType`；`?tab=red` 深链逻辑不动。
+- `InstrumentationPage.tsx`：`DetailTabs` 的 tab bar 替换为
+  `<Tabs variant="compact" ...>`，`tabs.map` 转成 `TabItem[]`，徽标计数由组件渲染。
+- `tests/verify.spec.ts`：新增 2 个用例（segmented 计算样式/图标/受控切换/深链、
+  underline 计算样式与受控切换）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `bash scripts/verify/run-e2e.sh` | **31/31 通过**（1.6m），产物一致性 `OK: index.html + 3 assets match`，Go 测试与全仓构建通过 |
+| segmented 护栏 | 容器 `rgb(248,250,252)` / 圆角 8px / 下边距 24px；激活 tab `rgb(255,255,255)` / `rgb(29,78,216)` / 6px、图标 `fas fa-terminal mr-2`；点击与 `?tab=red` 深链均生效 |
+| underline 护栏 | 容器下边框 `rgb(226,232,240)`；激活 tab `rgb(29,78,216)` / 下边框 `rgb(37,99,235)`；3 个 tab 切换正常 |
+| 负向验证 | 临时把 Metrics 的 `variant` 从 `segmented` 改为 `underline`，严格重建后 `-g 'segmented Tabs'` 失败（容器收到 `rgba(0,0,0,0)` / 圆角 `0px`，期望 `rgb(248,250,252)` / `8px`）；恢复后 31/31 |
+| `git diff --check` / lints | 通过 |
+| 既有基线 | 5 页视觉基线（含 `/ui/instrumentation`）、操作区/弹层/契约/状态色护栏均未回归 |
+
+### 本批边界（如实记录）
+
+- `compact` 变体**没有运行时护栏**：`DetailTabs` 仅在选中某条 instrumentation 规则后渲染，
+  本地 ES 为空、无规则数据，靠 mock 多接口造出选中态成本高于收益；其样式由共享映射表
+  与编译期类型保证，替换后 31 个用例无回归，但不宣称已做运行时计算色断言。
+- `focus-visible:ring-2 ring-primary-500` 是三个变体统一新增的可访问性样式
+  （Metrics / Instrumentation 手写实现原本没有），属有意的标准化。
+- `badge` 只支持 `number`（现有用法都是计数），未做任意 `ReactNode` 徽标。
+- `DataTable` / 表格 addons 化、CSV 导出、紧凑工作台收尾仍未做；`ui/Tabs` 扩展本身已完成。
+
+## 未完成的任务（后续批次）
+
+- P2/P3 收尾：`DataTable`（或表格 addons 化）与 CSV 导出、操作区约定一并评估；紧凑工作台收尾。
+  `ui/Skeleton`、Tenants/Apps 的 `Badge`/`Button` 与零差异 `Card` 替换已在第十三批落地，
+  `ui/Tabs` 扩展与两处手写切换器替换已在第十六批完成；
+  `PageShell`/`ErrorBanner`/`StatCard` 已在第六批抽取，`LogsPage` 的 `dark:` 孤岛已在第八批清理。
+- `DetailDrawer` 及 `EmptyState` 之外的遗留共享组件令牌化收尾。
+- tapm-web `TeamLoadtipsBoundary` 式的 `PageStateBoundary`（加载 / 空 / 错统一边界，
+  空态内嵌下一步动作）。
+- 契约事实源升级为 OpenAPI 规范（当前已实现「真实路由树 ↔ client.ts」两方比对，
+  尚缺 OpenAPI 作为第三方与类型生成）。
+- 租户过滤收口到 `observabilitystorageext` 的 Reader Adapter 层，替代 26 处 handler 手工注入；
+  该项会触及 Prometheus / Tempo / Loki 兼容层，需单独一批并做端到端验证。
+- 响应信封形状统一（成功响应的裸对象 / `{key,total}` / `{data}` / `{success,message}`）。
+- 前端请求层：限并发（需调用方配合）、重试、请求级缓存失效策略；当前已完成
+  超时 / 取消 / 401 联动 / GET 在途去重。
+- 表格 addons 化 + 操作区约定 + CSV 导出；`DetailDrawer` 可调宽与栈深限制。
+- 文案集中与 lint 强制标记（主题状态与 CSS 变量 token 层已在第八批落地）。
+- `PageStateBoundary` 统一 loading / error / empty。
+
+## 遗留问题
+
+- WebUI 的 `dist/` 被忽略且 Makefile 无前端构建目标，而 `go:embed` 编译期要求目录存在；
+  干净 checkout 的构建顺序由仓库外流程保证与否，未找到证据。本批执行了 `npm run build`，
+  产物已生成但按 `.gitignore` 不入库。
+- Dashboard 的 Total Services / Pending Tasks 依赖后端占位字段，页面展示仍为 0，
+  属前后端契约问题，留待契约事实源批次一并处理。
+- 兼容层（Prometheus / Tempo / Loki）响应信封与自有 API 不同，是生态约定，不作为技术债处理。
+  更正第一批记录中的表述：`tempo_deps.go:45` 的 `writeError` 复用了 `writeErrorResp`，
+  因此 Tempo 兼容层的错误响应也会多出 `code` / `request_id` 两个字段；按字段读取的
+  Grafana 客户端不受影响，但"兼容层完全不受影响"的说法不准确。
+- 时间参数（`start` / `end` / `step` / `time`）与 duration 的解析仍有静默回退行为，
+  本批护栏只覆盖 `limit` / `offset`，其余留待后续批次。
+- 页面文案中英混用（如「刷新」与 `title="Refresh"`、「日志查询」与 `Traces`）未统一，
+  留待文案集中 + lint 标记批次处理。
+- 未知内部错误改为通用文案后，排障依赖服务端日志；第二批已通过 `X-Request-Id` 请求头 /
+  响应头 / 响应体 / 访问日志 / `ApiError.requestId` 贯通关联 id。
+- 前端请求层的在途去重按 `method + path + body` 做 key，不含租户扮演态；
+  `setImpersonateTenant` 会主动清空去重表，但并发切换扮演态的极端场景未做运行时验证。
+- 契约测试从 `client.ts` 提取静态前缀做比对，能捕获"前端调用了后端不存在的端点"，
+  不能发现"后端新增端点前端未封装"或请求/响应字段级别的类型漂移，需 OpenAPI 批次补齐。
+- 前两批结论已通过运行时验证复核；第三批进一步用 `scripts/verify/compose.yaml` 的
+  Redis / ES 依赖覆盖了多租户、observability reader 与 Grafana 兼容层的真实路径。
+  仍未提供真实 Trace/Metric/Log 数据（本地 ES 为空），故查询结果的正确性未做端到端验证。
+- 运行时验证发现的三个新问题已在第三批修复，记录保留在「本次验证发现的新问题」。
+- 本地生成配置 `config/build/config.yaml`（被忽略）含明文云凭据；`scripts/verify/config.yaml`
+  已完全脱敏，但原始文件建议由持有人清理或轮换。

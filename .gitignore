@@ -52,3 +52,7 @@ k8s-manifests/
 test_e2e
 # OpenSpec change artifacts are local planning docs, not source.
 openspec/
+
+# Playwright
+playwright-report/
+test-results/

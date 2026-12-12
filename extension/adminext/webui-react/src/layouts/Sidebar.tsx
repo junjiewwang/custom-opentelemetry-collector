@@ -11,6 +11,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSidebar } from '@/contexts/SidebarContext';
+import { useThemeContext } from '@/hooks/useTheme';
 import TenantSwitcher from '@/components/TenantSwitcher';
 
 /** 菜单分组 */
@@ -49,6 +50,8 @@ const MENU_GROUPS: { label: string; items: MenuItem[] }[] = [
 
 export default function Sidebar() {
   const { logout, role } = useAuth();
+  const { theme, setTheme } = useThemeContext();
+  const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
   const isAdmin = role === 'admin';
   const { collapsed, mobileOpen, isMobile, closeMobile } = useSidebar();
   const location = useLocation();
@@ -161,6 +164,14 @@ export default function Sidebar() {
             <div className="flex flex-col items-center gap-3">
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
               <button
+                onClick={toggleTheme}
+                className="text-gray-500 hover:text-red-400 transition-colors"
+                title={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+                aria-label="Toggle theme"
+              >
+                <i className={`fas ${theme === 'dark' ? 'fa-sun' : 'fa-moon'} text-sm`} />
+              </button>
+              <button
                 onClick={logout}
                 className="text-gray-500 hover:text-red-400 transition-colors"
                 title="Logout"
@@ -175,6 +186,15 @@ export default function Sidebar() {
                   <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
                   <span className="text-gray-400">Connected</span>
                 </div>
+                <button
+                  onClick={toggleTheme}
+                  className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-400 transition-colors"
+                  title={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+                  aria-label="Toggle theme"
+                >
+                  <i className={`fas ${theme === 'dark' ? 'fa-sun' : 'fa-moon'}`} />
+                  <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+                </button>
                 <button
                   onClick={logout}
                   className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-400 transition-colors"

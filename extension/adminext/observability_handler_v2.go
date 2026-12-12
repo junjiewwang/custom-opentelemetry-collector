@@ -39,7 +39,11 @@ func (h *obsV2Handlers) handleSearchTracesV2(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	query := parseTraceQuery(r)
+	query, err := parseTraceQuery(r)
+	if err != nil {
+		h.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	result, err := h.traceReader.SearchTraces(r.Context(), query)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
@@ -292,7 +296,11 @@ func (h *obsV2Handlers) handleSearchLogs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	query := parseLogQuery(r)
+	query, err := parseLogQuery(r)
+	if err != nil {
+		h.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	result, err := h.logReader.SearchLogs(r.Context(), query)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
@@ -614,7 +622,7 @@ func parseTimeParam(s string, fallback time.Time) time.Time {
 }
 
 // parseTraceQuery extracts trace search parameters from request.
-func parseTraceQuery(r *http.Request) observabilitystorageext.TraceQuery {
+func parseTraceQuery(r *http.Request) (observabilitystorageext.TraceQuery, error) {
 	q := r.URL.Query()
 	query := observabilitystorageext.TraceQuery{
 		AppID:         q.Get("app_id"),
@@ -629,21 +637,19 @@ func parseTraceQuery(r *http.Request) observabilitystorageext.TraceQuery {
 		query.Tags = parseTags(tagsStr)
 	}
 
-	// Parse limit/offset
-	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			query.Limit = n
-		}
+	// Parse limit/offset with a shared guard: invalid values are rejected rather
+	// than silently falling back to a default.
+	limit, err := parseBoundedInt(q, "limit", 20, 1, maxQueryLimit)
+	if err != nil {
+		return observabilitystorageext.TraceQuery{}, err
 	}
-	if query.Limit == 0 {
-		query.Limit = 20 // default
-	}
+	query.Limit = limit
 
-	if v := q.Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			query.Offset = n
-		}
+	offset, err := parseBoundedInt(q, "offset", 0, 0, 1_000_000)
+	if err != nil {
+		return observabilitystorageext.TraceQuery{}, err
 	}
+	query.Offset = offset
 
 	// Parse duration filters (microseconds)
 	if v := q.Get("minDuration"); v != "" {
@@ -661,7 +667,7 @@ func parseTraceQuery(r *http.Request) observabilitystorageext.TraceQuery {
 		}
 	}
 
-	return query
+	return query, nil
 }
 
 // parseMetricQuery extracts instant metric query parameters.
@@ -786,7 +792,7 @@ func parseLabelMatch(s string) map[string]string {
 }
 
 // parseLogQuery extracts log search parameters from request.
-func parseLogQuery(r *http.Request) observabilitystorageext.LogQuery {
+func parseLogQuery(r *http.Request) (observabilitystorageext.LogQuery, error) {
 	q := r.URL.Query()
 	query := observabilitystorageext.LogQuery{
 		AppID:       q.Get("app_id"),
@@ -808,23 +814,21 @@ func parseLogQuery(r *http.Request) observabilitystorageext.LogQuery {
 		query.Attributes = parseTags(v)
 	}
 
-	// Parse limit/offset
-	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			query.Limit = n
-		}
+	// Parse limit/offset with a shared guard: invalid values are rejected rather
+	// than silently falling back to a default.
+	limit, err := parseBoundedInt(q, "limit", 50, 1, maxQueryLimit)
+	if err != nil {
+		return observabilitystorageext.LogQuery{}, err
 	}
-	if query.Limit == 0 {
-		query.Limit = 50 // default
-	}
+	query.Limit = limit
 
-	if v := q.Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			query.Offset = n
-		}
+	offset, err := parseBoundedInt(q, "offset", 0, 0, 1_000_000)
+	if err != nil {
+		return observabilitystorageext.LogQuery{}, err
 	}
+	query.Offset = offset
 
-	return query
+	return query, nil
 }
 
 // parseTags parses a tag string in format "key:value,key:value" or "key=value,key=value".

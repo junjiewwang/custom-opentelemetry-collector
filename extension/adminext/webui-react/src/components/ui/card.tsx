@@ -35,10 +35,3 @@ export const CardContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElem
   ),
 );
 CardContent.displayName = 'CardContent';
-
-export const CardFooter = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('flex items-center justify-end gap-2 border-t border-line px-5 py-3', className)} {...props} />
-  ),
-);
-CardFooter.displayName = 'CardFooter';

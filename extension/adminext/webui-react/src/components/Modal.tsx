@@ -108,18 +108,18 @@ export default function Modal({
 
       {/* 弹窗卡片 */}
       <div
-        className={`relative w-full ${sizeClass} mx-4 bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-modal-slide-up`}
+        className={`relative w-full ${sizeClass} mx-4 bg-surface rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-modal-slide-up`}
         style={{
           maxHeight: size === 'full' ? '95vh' : '90vh',
         }}
       >
         {/* 可选标题栏 */}
         {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 flex-shrink-0">
-            <h3 className="text-lg font-bold text-gray-800 truncate">{title}</h3>
+          <div className="flex items-center justify-between px-6 py-4 border-b border-line flex-shrink-0">
+            <h3 className="text-lg font-bold text-ink truncate">{title}</h3>
             <button
               onClick={onClose}
-              className="ml-4 p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition flex-shrink-0"
+              className="ml-4 p-2 text-ink-faint hover:text-ink-soft hover:bg-canvas rounded-lg transition flex-shrink-0"
               title="Close"
             >
               <i className="fas fa-times" />

@@ -155,8 +155,8 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
   // 空状态
   if (!trace.spans || trace.spans.length === 0) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
           <i className="fas fa-fire text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -167,39 +167,39 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
   const totalHeight = (maxDepth + 1) * (ROW_HEIGHT + ROW_GAP);
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
       {/* 工具栏 */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+          <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-1.5">
             <i className="fas fa-fire text-orange-400" />
             Flamegraph
           </h4>
-          <span className="text-xs text-gray-400">
+          <span className="text-xs text-ink-faint">
             {trace.spans.length} spans · {formatDuration(traceDurationNano)}
           </span>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setZoom((z) => Math.max(1, z / 1.5))}
-            className="px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 rounded transition"
+            className="px-2 py-1 text-xs text-ink-muted hover:bg-canvas rounded transition"
             title="Zoom Out"
           >
             <i className="fas fa-search-minus" />
           </button>
-          <span className="text-xs text-gray-400 w-12 text-center tabular-nums">
+          <span className="text-xs text-ink-faint w-12 text-center tabular-nums">
             {zoom.toFixed(1)}x
           </span>
           <button
             onClick={() => setZoom((z) => Math.min(20, z * 1.5))}
-            className="px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 rounded transition"
+            className="px-2 py-1 text-xs text-ink-muted hover:bg-canvas rounded transition"
             title="Zoom In"
           >
             <i className="fas fa-search-plus" />
           </button>
           <button
             onClick={() => setZoom(1)}
-            className="px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 rounded transition ml-1"
+            className="px-2 py-1 text-xs text-ink-muted hover:bg-canvas rounded transition ml-1"
             title="Reset Zoom"
           >
             <i className="fas fa-undo" />
@@ -208,7 +208,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
       </div>
 
       {/* 时间轴标尺 */}
-      <div className="flex items-center justify-between text-[10px] text-gray-400 mb-1 px-1">
+      <div className="flex items-center justify-between text-[10px] text-ink-faint mb-1 px-1">
         <span>0</span>
         <span>{formatDuration(traceDurationNano / 4)}</span>
         <span>{formatDuration(traceDurationNano / 2)}</span>
@@ -219,7 +219,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
       {/* 火焰图容器 */}
       <div
         ref={containerRef}
-        className="relative overflow-auto border border-gray-100 rounded-lg bg-gray-50/50"
+        className="relative overflow-auto border border-gray-100 rounded-lg bg-canvas/50"
         style={{ maxHeight: Math.min(totalHeight + 20, 500) }}
       >
         <div
@@ -266,7 +266,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
             <div className="font-medium">
               {tooltip.serviceName}::{tooltip.operationName}
             </div>
-            <div className="flex items-center gap-3 mt-1 text-gray-300">
+            <div className="flex items-center gap-3 mt-1 text-ink-faint">
               <span>{formatDuration(tooltip.durationNano)}</span>
               {tooltip.hasError ? (
                 <span className="text-red-400 font-semibold">ERROR</span>
@@ -288,7 +288,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
               className="w-3 h-2 rounded-sm flex-shrink-0"
               style={{ backgroundColor: getServiceColor(svc) }}
             />
-            <span className="text-gray-500">{svc}</span>
+            <span className="text-ink-muted">{svc}</span>
           </span>
         ))}
       </div>

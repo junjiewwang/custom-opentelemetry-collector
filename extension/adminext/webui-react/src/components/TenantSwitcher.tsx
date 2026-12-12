@@ -10,6 +10,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { apiClient } from '@/api/client';
 import type { Tenant } from '@/types/api';
 import { useAuth } from '@/contexts/AuthContext';
+import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 
 export default function TenantSwitcher() {
   const { role, impersonating, impersonatedTenantID, impersonate } = useAuth();
@@ -29,14 +30,18 @@ export default function TenantSwitcher() {
     return () => { cancelled = true; };
   }, [isAdmin]);
 
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => {
-    void impersonate(e.target.value); // '' = 全局视角
+  const handleChange = useCallback((value: string) => {
+    void impersonate(value); // '' = 全局视角
   }, [impersonate]);
 
   if (!isAdmin) return null;
 
   // admin 租户（account 0）就是全局视角，从下拉里去掉避免歧义
   const impersonatable = tenants.filter((t) => t.id !== 'admin');
+  const options: SelectOption[] = [
+    { value: '', label: '全局（admin）' },
+    ...impersonatable.map((t) => ({ value: t.id, label: t.name })),
+  ];
 
   return (
     <div className="px-4 py-3 border-b border-gray-700/60">
@@ -48,20 +53,20 @@ export default function TenantSwitcher() {
           </span>
         </div>
       )}
-      <label className="block text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-1.5">
+      <label htmlFor="tenant-switcher" className="block text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-1.5">
         视角（View As）
       </label>
-      <select
-        className="w-full bg-gray-800 text-gray-200 text-sm rounded-md border border-gray-700 px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary-400"
+      <SearchableSelect
+        id="tenant-switcher"
+        ariaLabel="视角（View As）"
+        variant="sidebar"
+        className="w-full"
+        options={options}
         value={impersonatedTenantID}
         onChange={handleChange}
-        disabled={loading}
-      >
-        <option value="">全局（admin）</option>
-        {impersonatable.map((t) => (
-          <option key={t.id} value={t.id}>{t.name}</option>
-        ))}
-      </select>
+        placeholder="全局（admin）"
+        loading={loading}
+      />
     </div>
   );
 }

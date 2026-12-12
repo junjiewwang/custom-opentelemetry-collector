@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -895,13 +894,11 @@ func parseListTasksQuery(r *http.Request) (taskmanager.ListTasksQuery, error) {
 		Cursor:      strings.TrimSpace(r.URL.Query().Get("cursor")),
 	}
 
-	if limitStr := strings.TrimSpace(r.URL.Query().Get("limit")); limitStr != "" {
-		limit, err := strconv.Atoi(limitStr)
-		if err != nil || limit < 0 {
-			return taskmanager.ListTasksQuery{}, errors.New("invalid limit")
-		}
-		query.Limit = limit
+	limit, err := parseBoundedInt(r.URL.Query(), "limit", 0, 0, maxQueryLimit)
+	if err != nil {
+		return taskmanager.ListTasksQuery{}, err
 	}
+	query.Limit = limit
 
 	statusValues := r.URL.Query()["status"]
 	if len(statusValues) == 0 {

@@ -34,14 +34,14 @@ export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDas
   return (
     <div>
       {/* Service Selector */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
         <div className="flex items-center gap-4">
           <div className="flex-1 max-w-sm">
-            <label className="block text-sm font-medium text-gray-700 mb-1">Service</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
             <select
               value={redService}
               onChange={(e) => setRedService(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             >
               <option value="">Select a service...</option>
               {services.map(s => (
@@ -54,7 +54,7 @@ export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDas
             <div className="flex items-center gap-2 mt-6">
               <button
                 onClick={loadPanels}
-                className="px-4 py-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition flex items-center gap-2 text-sm"
+                className="px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition flex items-center gap-2 text-sm"
               >
                 <i className="fas fa-sync-alt" />
                 Refresh
@@ -80,12 +80,12 @@ export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDas
             return (
               <div
                 key={panel.id}
-                className="bg-white rounded-xl shadow-sm border border-gray-200 p-5"
+                className="bg-surface rounded-xl shadow-sm border border-line p-5"
               >
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-700">{panel.title}</h4>
-                    <p className="text-xs text-gray-400 mt-0.5">{panel.description}</p>
+                    <h4 className="text-sm font-semibold text-ink-soft">{panel.title}</h4>
+                    <p className="text-xs text-ink-faint mt-0.5">{panel.description}</p>
                   </div>
                   {data?.error && (
                     <span className="text-xs text-red-400" title={data.error}>
@@ -108,12 +108,12 @@ export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDas
           })}
         </div>
       ) : (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
           <div className="w-16 h-16 bg-primary-50 rounded-full flex items-center justify-center mx-auto mb-4">
             <i className="fas fa-tachometer-alt text-primary-400 text-xl" />
           </div>
-          <h3 className="text-lg font-semibold text-gray-600 mb-2">RED Dashboard</h3>
-          <p className="text-gray-400 text-sm max-w-md mx-auto">
+          <h3 className="text-lg font-semibold text-ink-soft mb-2">RED Dashboard</h3>
+          <p className="text-ink-faint text-sm max-w-md mx-auto">
             选择一个 Service 查看 RED 指标面板（Rate / Error / Duration），点击图表数据点可跳转对应 Traces
           </p>
         </div>

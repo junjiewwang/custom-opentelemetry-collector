@@ -156,8 +156,8 @@ export default function TraceStatisticsView({ trace }: TraceViewProps) {
   // 空状态
   if (!trace.spans || trace.spans.length === 0) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
           <i className="fas fa-chart-bar text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -166,7 +166,7 @@ export default function TraceStatisticsView({ trace }: TraceViewProps) {
   }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
       {/* Tab 切换 */}
       <div className="flex items-center gap-1 mb-4 border-b border-gray-100 pb-3">
         <TabButton
@@ -214,7 +214,7 @@ function TabButton({
       className={`flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg transition-colors ${
         active
           ? 'bg-primary-50 text-primary-700 font-medium'
-          : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+          : 'text-ink-muted hover:text-ink hover:bg-canvas'
       }`}
     >
       <i className={icon} />
@@ -229,24 +229,24 @@ function TabButton({
 
 function ServiceTable({ data }: { data: ServiceStats[] }) {
   return (
-    <div className="overflow-auto max-h-[500px] rounded-lg border border-gray-200">
+    <div className="overflow-auto max-h-[500px] rounded-lg border border-line">
       <table className="w-full text-sm">
-        <thead className="sticky top-0 z-10 bg-gray-50">
-          <tr className="border-b border-gray-200">
-            <th className="text-left px-4 py-2.5 font-semibold text-gray-600">Service</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Span Count</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Avg Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Min Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Max Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Error Count</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Error Rate</th>
+        <thead className="sticky top-0 z-10 bg-canvas">
+          <tr className="border-b border-line">
+            <th className="text-left px-4 py-2.5 font-semibold text-ink-soft">Service</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Span Count</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Avg Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Min Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Max Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Error Count</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Error Rate</th>
           </tr>
         </thead>
         <tbody>
           {data.map((row) => (
             <tr
               key={row.service}
-              className={`border-b border-gray-50 transition-colors hover:bg-gray-50 ${
+              className={`border-b border-gray-50 transition-colors hover:bg-canvas ${
                 row.errorRate > 0 ? 'bg-red-50/60 hover:bg-red-50' : ''
               }`}
             >
@@ -256,26 +256,26 @@ function ServiceTable({ data }: { data: ServiceStats[] }) {
                     className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                     style={{ backgroundColor: getServiceColor(row.service) }}
                   />
-                  <span className="font-medium text-gray-700">{row.service}</span>
+                  <span className="font-medium text-ink-soft">{row.service}</span>
                 </span>
               </td>
-              <td className="text-right px-4 py-2.5 text-gray-600 tabular-nums">{row.spanCount}</td>
-              <td className="text-right px-4 py-2.5 text-gray-600 tabular-nums font-medium">
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">{row.spanCount}</td>
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums font-medium">
                 {formatDuration(Math.round(row.avgDuration))}
               </td>
-              <td className="text-right px-4 py-2.5 text-gray-500 tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
                 {formatDuration(row.minDuration)}
               </td>
-              <td className="text-right px-4 py-2.5 text-gray-500 tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
                 {formatDuration(row.maxDuration)}
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-gray-400'}>
+                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
                   {row.errorCount}
                 </span>
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorRate > 0 ? 'text-red-600 font-semibold' : 'text-gray-400'}>
+                <span className={row.errorRate > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
                   {(row.errorRate * 100).toFixed(1)}%
                 </span>
               </td>
@@ -293,24 +293,24 @@ function ServiceTable({ data }: { data: ServiceStats[] }) {
 
 function OperationTable({ data }: { data: OperationStats[] }) {
   return (
-    <div className="overflow-auto max-h-[500px] rounded-lg border border-gray-200">
+    <div className="overflow-auto max-h-[500px] rounded-lg border border-line">
       <table className="w-full text-sm">
-        <thead className="sticky top-0 z-10 bg-gray-50">
-          <tr className="border-b border-gray-200">
-            <th className="text-left px-4 py-2.5 font-semibold text-gray-600">Service</th>
-            <th className="text-left px-4 py-2.5 font-semibold text-gray-600">Operation</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Count</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Avg Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Min Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Max Duration</th>
-            <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Error Count</th>
+        <thead className="sticky top-0 z-10 bg-canvas">
+          <tr className="border-b border-line">
+            <th className="text-left px-4 py-2.5 font-semibold text-ink-soft">Service</th>
+            <th className="text-left px-4 py-2.5 font-semibold text-ink-soft">Operation</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Count</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Avg Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Min Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Max Duration</th>
+            <th className="text-right px-4 py-2.5 font-semibold text-ink-soft">Error Count</th>
           </tr>
         </thead>
         <tbody>
           {data.map((row) => (
             <tr
               key={`${row.service}::${row.operation}`}
-              className={`border-b border-gray-50 transition-colors hover:bg-gray-50 ${
+              className={`border-b border-gray-50 transition-colors hover:bg-canvas ${
                 row.errorCount > 0 ? 'bg-red-50/60 hover:bg-red-50' : ''
               }`}
             >
@@ -320,22 +320,22 @@ function OperationTable({ data }: { data: OperationStats[] }) {
                     className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                     style={{ backgroundColor: getServiceColor(row.service) }}
                   />
-                  <span className="font-medium text-gray-700">{row.service}</span>
+                  <span className="font-medium text-ink-soft">{row.service}</span>
                 </span>
               </td>
-              <td className="px-4 py-2.5 text-gray-600 font-mono text-xs">{row.operation}</td>
-              <td className="text-right px-4 py-2.5 text-gray-600 tabular-nums font-medium">{row.count}</td>
-              <td className="text-right px-4 py-2.5 text-gray-600 tabular-nums">
+              <td className="px-4 py-2.5 text-ink-soft font-mono text-xs">{row.operation}</td>
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums font-medium">{row.count}</td>
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(Math.round(row.avgDuration))}
               </td>
-              <td className="text-right px-4 py-2.5 text-gray-500 tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
                 {formatDuration(row.minDuration)}
               </td>
-              <td className="text-right px-4 py-2.5 text-gray-500 tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
                 {formatDuration(row.maxDuration)}
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-gray-400'}>
+                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
                   {row.errorCount}
                 </span>
               </td>

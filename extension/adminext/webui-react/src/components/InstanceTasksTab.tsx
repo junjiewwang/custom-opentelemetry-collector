@@ -18,6 +18,7 @@ import type {
   TaskInfoV2, TaskResultRaw, Task, TaskStatus, NormalizedTaskResult,
   ApiError,
 } from '@/types/api';
+import { Skeleton } from '@/components/ui/skeleton';
 
 // ── Props ──────────────────────────────────────────────
 
@@ -192,8 +193,8 @@ function getStatusColor(status: TaskStatus): string {
     case 'success':   return 'text-green-600 bg-green-50';
     case 'failed':    return 'text-red-600 bg-red-50';
     case 'timeout':   return 'text-orange-600 bg-orange-50';
-    case 'cancelled': return 'text-gray-600 bg-gray-50';
-    default:          return 'text-gray-600 bg-gray-50';
+    case 'cancelled': return 'text-ink-soft bg-canvas';
+    default:          return 'text-ink-soft bg-canvas';
   }
 }
 
@@ -204,7 +205,7 @@ function getStatusIconBg(status: TaskStatus): string {
     case 'success':   return 'bg-green-50 text-green-600';
     case 'failed':    return 'bg-red-50 text-red-600';
     case 'timeout':   return 'bg-orange-50 text-orange-600';
-    default:          return 'bg-gray-50 text-gray-400';
+    default:          return 'bg-canvas text-ink-faint';
   }
 }
 
@@ -448,8 +449,8 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
       {/* 头部：统计 + 操作 */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span className="text-xs text-gray-500">
-            <span className="font-bold text-gray-800">{stats.total}</span> tasks
+          <span className="text-xs text-ink-muted">
+            <span className="font-bold text-ink">{stats.total}</span> tasks
           </span>
           {stats.running > 0 && (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-600 font-bold">
@@ -477,7 +478,7 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
           </button>
           <button
             onClick={loadTasks}
-            className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition text-xs"
+            className="px-3 py-1.5 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition text-xs"
           >
             <i className={`fas fa-sync text-[10px] ${loading ? 'fa-spin' : ''}`} />
           </button>
@@ -488,17 +489,17 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
       {loading && tasks.length === 0 ? (
         <div className="space-y-2">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="bg-gray-50 border border-gray-100 rounded-lg p-3">
+            <div key={i} className="bg-canvas border border-gray-100 rounded-lg p-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-md skeleton-shimmer flex-shrink-0" />
+                <Skeleton className="w-7 h-7 rounded-md flex-shrink-0" />
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <div className="h-3 skeleton-shimmer rounded w-24" />
-                    <div className="h-3 skeleton-shimmer rounded w-14" />
+                    <Skeleton className="h-3 rounded w-24" />
+                    <Skeleton className="h-3 rounded w-14" />
                   </div>
-                  <div className="h-2 skeleton-shimmer rounded w-40" />
+                  <Skeleton className="h-2 rounded w-40" />
                 </div>
-                <div className="w-16 h-5 skeleton-shimmer rounded flex-shrink-0" />
+                <Skeleton className="w-16 h-5 rounded flex-shrink-0" />
               </div>
             </div>
           ))}
@@ -506,7 +507,7 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
       ) : tasks.length === 0 ? (
         <div className="py-10 text-center">
           <i className="fas fa-tasks text-3xl text-gray-200 mb-3" />
-          <p className="text-sm text-gray-400">No tasks for this instance</p>
+          <p className="text-sm text-ink-faint">No tasks for this instance</p>
           {isOnline && (
             <button
               onClick={() => setShowCreateModal(true)}
@@ -522,7 +523,7 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
             <div
               key={task.task_id}
               onClick={() => openTaskDetail(task)}
-              className="bg-gray-50 border border-gray-100 rounded-lg p-3 hover:border-blue-200 hover:bg-blue-50/30 transition cursor-pointer group"
+              className="bg-canvas border border-gray-100 rounded-lg p-3 hover:border-blue-200 hover:bg-blue-50/30 transition cursor-pointer group"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5 overflow-hidden flex-1">
@@ -531,14 +532,14 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                   </div>
                   <div className="overflow-hidden flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-gray-800 truncate">{task.task_type}</span>
+                      <span className="text-xs font-bold text-ink truncate">{task.task_type}</span>
                       <span className={`px-1 py-0.5 rounded text-[8px] font-bold uppercase ${getStatusColor(task.status)}`}>
                         {task.status}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <code className="text-[9px] font-mono text-gray-400 truncate">{formatShortId(task.task_id)}</code>
-                      <span className="text-[9px] text-gray-400">{formatRelativeTime(task.created_at_millis)}</span>
+                      <code className="text-[9px] font-mono text-ink-faint truncate">{formatShortId(task.task_id)}</code>
+                      <span className="text-[9px] text-ink-faint">{formatRelativeTime(task.created_at_millis)}</span>
                     </div>
                   </div>
                 </div>
@@ -546,7 +547,7 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                   {(task.status === 'running' || task.status === 'pending') && (
                     <button
                       onClick={(e) => cancelTask(task, e)}
-                      className="p-1 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded transition opacity-0 group-hover:opacity-100"
+                      className="p-1 text-ink-faint hover:text-red-500 hover:bg-red-50 rounded transition opacity-0 group-hover:opacity-100"
                       title="Cancel Task"
                     >
                       <i className="fas fa-stop-circle text-xs" />
@@ -581,13 +582,13 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
           <div className="space-y-8">
             <DrawerSection title="Target">
               <div className="grid grid-cols-2 gap-4">
-                <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                  <p className="text-[10px] font-bold text-gray-400 mb-1 uppercase">Service</p>
-                  <p className="font-bold text-gray-800">{selectedTask.service_name || '-'}</p>
+                <div className="bg-canvas p-4 rounded-xl border border-gray-100">
+                  <p className="text-[10px] font-bold text-ink-faint mb-1 uppercase">Service</p>
+                  <p className="font-bold text-ink">{selectedTask.service_name || '-'}</p>
                 </div>
-                <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                  <p className="text-[10px] font-bold text-gray-400 mb-1 uppercase">Instance ID</p>
-                  <p className="font-mono text-xs text-gray-800 truncate">{selectedTask.target_agent_id || 'Global'}</p>
+                <div className="bg-canvas p-4 rounded-xl border border-gray-100">
+                  <p className="text-[10px] font-bold text-ink-faint mb-1 uppercase">Instance ID</p>
+                  <p className="font-mono text-xs text-ink truncate">{selectedTask.target_agent_id || 'Global'}</p>
                 </div>
               </div>
             </DrawerSection>
@@ -599,9 +600,9 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
             </DrawerSection>
 
             <DrawerSection title="Execution Result">
-              <div className="bg-gray-50 rounded-xl p-4 border border-gray-100 min-h-[100px]">
+              <div className="bg-canvas rounded-xl p-4 border border-gray-100 min-h-[100px]">
                 {selectedTask._detailLoading ? (
-                  <div className="flex items-center justify-center py-10 text-gray-400">
+                  <div className="flex items-center justify-center py-10 text-ink-faint">
                     <i className="fas fa-spinner fa-spin mr-2" /> Loading...
                   </div>
                 ) : selectedTask._detailError ? (
@@ -613,9 +614,9 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                   <div className="space-y-4">
                     {/* 时间统计 */}
                     <div className="grid grid-cols-2 gap-y-3 gap-x-4">
-                      <div><p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Started</p><p className="text-xs text-gray-700">{formatTimestamp(selectedTask._result.started_at_millis)}</p></div>
-                      <div><p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Completed</p><p className="text-xs text-gray-700">{formatTimestamp(selectedTask._result.completed_at_millis)}</p></div>
-                      <div><p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Duration</p><p className="text-sm font-bold text-blue-600">{selectedTask._result.has_execution_info ? `${selectedTask._result.execution_time_millis} ms` : '-'}</p></div>
+                      <div><p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Started</p><p className="text-xs text-ink-soft">{formatTimestamp(selectedTask._result.started_at_millis)}</p></div>
+                      <div><p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Completed</p><p className="text-xs text-ink-soft">{formatTimestamp(selectedTask._result.completed_at_millis)}</p></div>
+                      <div><p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Duration</p><p className="text-sm font-bold text-blue-600">{selectedTask._result.has_execution_info ? `${selectedTask._result.execution_time_millis} ms` : '-'}</p></div>
                       {selectedTask._result.error_code && (
                         <div><p className="text-[9px] font-bold text-red-400 uppercase mb-0.5">Error Code</p><p className="font-mono text-xs text-red-600">{selectedTask._result.error_code}</p></div>
                       )}
@@ -638,15 +639,15 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                     {selectedTask._result.result_summary.length > 0 && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
-                          <p className="text-[9px] font-bold text-gray-400 uppercase">Result Summary</p>
+                          <p className="text-[9px] font-bold text-ink-faint uppercase">Result Summary</p>
                           <button onClick={() => copyToClipboard(JSON.stringify(selectedTask._result?.result_json_obj || {}, null, 2))}
                             className="text-[9px] font-bold text-blue-600 hover:underline uppercase">Copy</button>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           {selectedTask._result.result_summary.map(item => (
-                            <div key={item.key} className="bg-white p-2 rounded border border-gray-100">
-                              <p className="text-[8px] font-bold text-gray-400 uppercase">{item.key}</p>
-                              <p className="text-[10px] font-mono text-gray-800 break-all">{item.valueText}</p>
+                            <div key={item.key} className="bg-surface p-2 rounded border border-gray-100">
+                              <p className="text-[8px] font-bold text-ink-faint uppercase">{item.key}</p>
+                              <p className="text-[10px] font-mono text-ink break-all">{item.valueText}</p>
                             </div>
                           ))}
                         </div>
@@ -685,16 +686,16 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
       {/* ── 创建任务模态框（简化版：target 已锁定为当前实例） ── */}
       {showCreateModal && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
+          <div className="bg-surface rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-canvas/50">
               <div>
-                <h3 className="text-lg font-bold text-gray-800">Create Task</h3>
-                <p className="text-[10px] text-gray-400 mt-0.5">
-                  Target: <span className="font-mono font-bold text-gray-600">{formatShortId(agentId)}</span>
+                <h3 className="text-lg font-bold text-ink">Create Task</h3>
+                <p className="text-[10px] text-ink-faint mt-0.5">
+                  Target: <span className="font-mono font-bold text-ink-soft">{formatShortId(agentId)}</span>
                   {serviceName && <span className="ml-1">· {serviceName}</span>}
                 </p>
               </div>
-              <button onClick={() => { setShowCreateModal(false); resetCreateForm(); }} className="text-gray-400 hover:text-gray-600 transition">
+              <button onClick={() => { setShowCreateModal(false); resetCreateForm(); }} className="text-ink-faint hover:text-ink transition">
                 <i className="fas fa-times" />
               </button>
             </div>
@@ -702,21 +703,21 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
             <div className="p-6 overflow-y-auto space-y-5">
               {/* Task Type */}
               <div>
-                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Task Type</label>
+                <label className="block text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2">Task Type</label>
                 <SearchableSelect options={TASK_TYPE_OPTIONS} value={taskType} onChange={setTaskType}
                   placeholder="Search task type..." groups={TASK_TYPE_GROUPS} allowCustom customLabel="⌨️ Custom Type" emptyText="No matching task types" />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Timeout (ms)</label>
+                  <label className="block text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2">Timeout (ms)</label>
                   <input type="number" value={timeoutMs} onChange={e => setTimeoutMs(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm transition" />
+                    className="w-full px-4 py-2.5 bg-canvas border border-line rounded-xl focus:ring-2 focus:ring-blue-500 text-sm transition" />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Priority</label>
+                  <label className="block text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2">Priority</label>
                   <input type="number" value={priority} onChange={e => setPriority(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm transition" />
+                    className="w-full px-4 py-2.5 bg-canvas border border-line rounded-xl focus:ring-2 focus:ring-blue-500 text-sm transition" />
                 </div>
               </div>
 
@@ -729,67 +730,67 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Class Name <span className="text-red-400">*</span></label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Class Name <span className="text-red-400">*</span></label>
                       <input type="text" value={instrClassName} onChange={e => setInstrClassName(e.target.value)} placeholder="com.example.UserService"
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-gray-300" />
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-ink-faint" />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Method Name <span className="text-red-400">*</span></label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Method Name <span className="text-red-400">*</span></label>
                       <input type="text" value={instrMethodName} onChange={e => setInstrMethodName(e.target.value)} placeholder="handleLogin"
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-gray-300" />
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-ink-faint" />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Type <span className="text-red-400">*</span></label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Type <span className="text-red-400">*</span></label>
                       <select value={instrType} onChange={e => setInstrType(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs transition">
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs transition">
                         <option value="trace">🔍 Trace</option><option value="metric">📊 Metric</option><option value="log">📝 Log</option>
                       </select>
                     </div>
                     {instrType === 'trace' && (
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Span Name</label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Span Name</label>
                         <input type="text" value={instrSpanName} onChange={e => setInstrSpanName(e.target.value)} placeholder="custom-span"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg focus:ring-2 focus:ring-emerald-500 text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Parameter Types</label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Parameter Types</label>
                       <input type="text" value={instrParamTypes} onChange={e => setInstrParamTypes(e.target.value)} placeholder="String,int"
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Rule ID</label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Rule ID</label>
                       <input type="text" value={instrRuleId} onChange={e => setInstrRuleId(e.target.value)} placeholder="auto-generated"
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                     </div>
                   </div>
                   {instrType === 'trace' && (
                     <div className="grid grid-cols-3 gap-3 pt-2 border-t border-emerald-200/40">
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Capture Args</label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Capture Args</label>
                         <input type="text" value={instrCaptureArgs} onChange={e => setInstrCaptureArgs(e.target.value)} placeholder="0,2 or *"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Capture Return</label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Capture Return</label>
                         <input type="text" value={instrCaptureReturn} onChange={e => setInstrCaptureReturn(e.target.value)} placeholder="*"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Max Length</label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Max Length</label>
                         <input type="text" value={instrCaptureMaxLen} onChange={e => setInstrCaptureMaxLen(e.target.value)} placeholder="256"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                     </div>
                   )}
                   <label className="flex items-center gap-2 cursor-pointer select-none pt-2 border-t border-emerald-200/40">
                     <input type="checkbox" checked={instrForce} onChange={e => setInstrForce(e.target.checked)}
                       className="w-4 h-4 text-emerald-600 rounded" />
-                    <span className="text-[10px] font-bold text-gray-500 uppercase">Force (ignore conflicts)</span>
+                    <span className="text-[10px] font-bold text-ink-muted uppercase">Force (ignore conflicts)</span>
                   </label>
                 </div>
               )}
@@ -801,33 +802,33 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
                     <i className="fas fa-undo-alt text-amber-500 text-xs" />
                     <span className="text-[10px] font-bold text-amber-600 uppercase tracking-widest">Dynamic Uninstrument</span>
                   </div>
-                  <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+                  <div className="flex gap-1 bg-canvas rounded-lg p-1">
                     <button type="button" onClick={() => setUninstrMode('rule_id')}
-                      className={`flex-1 px-3 py-1.5 rounded-md text-[10px] uppercase tracking-widest transition font-medium ${uninstrMode === 'rule_id' ? 'bg-white shadow-sm text-amber-700 font-bold' : 'text-gray-500'}`}>
+                      className={`flex-1 px-3 py-1.5 rounded-md text-[10px] uppercase tracking-widest transition font-medium ${uninstrMode === 'rule_id' ? 'bg-surface shadow-sm text-amber-700 font-bold' : 'text-ink-muted'}`}>
                       By Rule ID
                     </button>
                     <button type="button" onClick={() => setUninstrMode('method')}
-                      className={`flex-1 px-3 py-1.5 rounded-md text-[10px] uppercase tracking-widest transition font-medium ${uninstrMode === 'method' ? 'bg-white shadow-sm text-amber-700 font-bold' : 'text-gray-500'}`}>
+                      className={`flex-1 px-3 py-1.5 rounded-md text-[10px] uppercase tracking-widest transition font-medium ${uninstrMode === 'method' ? 'bg-surface shadow-sm text-amber-700 font-bold' : 'text-ink-muted'}`}>
                       By Method
                     </button>
                   </div>
                   {uninstrMode === 'rule_id' ? (
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Rule ID <span className="text-red-400">*</span></label>
+                      <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Rule ID <span className="text-red-400">*</span></label>
                       <input type="text" value={uninstrRuleId} onChange={e => setUninstrRuleId(e.target.value)} placeholder="UserService.handleLogin_trace"
-                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                        className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Class Name <span className="text-red-400">*</span></label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Class Name <span className="text-red-400">*</span></label>
                         <input type="text" value={uninstrClassName} onChange={e => setUninstrClassName(e.target.value)} placeholder="com.example.UserService"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1.5">Method Name <span className="text-red-400">*</span></label>
+                        <label className="block text-[10px] font-bold text-ink-faint uppercase mb-1.5">Method Name <span className="text-red-400">*</span></label>
                         <input type="text" value={uninstrMethodName} onChange={e => setUninstrMethodName(e.target.value)} placeholder="handleLogin"
-                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-mono transition placeholder:text-gray-300" />
+                          className="w-full px-3 py-2 bg-surface border border-line rounded-lg text-xs font-mono transition placeholder:text-ink-faint" />
                       </div>
                     </div>
                   )}
@@ -837,16 +838,16 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
               {/* Generic Parameters JSON */}
               {taskType !== 'dynamic_instrument' && taskType !== 'dynamic_uninstrument' && (
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Parameters (JSON)</label>
+                  <label className="block text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2">Parameters (JSON)</label>
                   <textarea value={parametersJson} onChange={e => setParametersJson(e.target.value)} rows={3} placeholder='{ "key": "value" }'
                     className="w-full px-4 py-3 bg-gray-900 text-blue-300 font-mono text-xs rounded-xl focus:ring-2 focus:ring-blue-500 transition shadow-inner" />
                 </div>
               )}
             </div>
 
-            <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex gap-3">
+            <div className="px-6 py-4 bg-canvas border-t border-gray-100 flex gap-3">
               <button onClick={() => { setShowCreateModal(false); resetCreateForm(); }}
-                className="flex-1 px-4 py-2.5 border border-gray-200 text-gray-600 rounded-xl font-bold hover:bg-gray-100 transition">Cancel</button>
+                className="flex-1 px-4 py-2.5 border border-line text-ink-soft rounded-xl font-bold hover:bg-canvas transition">Cancel</button>
               <button onClick={handleSubmitTask}
                 className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-200">Submit</button>
             </div>

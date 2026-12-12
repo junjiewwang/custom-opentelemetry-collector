@@ -85,19 +85,46 @@ export function formatYAxisValue(value: number, unit?: string): string {
 }
 
 /**
- * 时间范围预设选项。
+ * 时间范围预设：全站唯一事实源。
+ * Metrics / Traces / Logs / TimeRangePicker 均从此派生，不再各自维护映射表。
  */
 export const TIME_RANGE_PRESETS: TimeRangePreset[] = [
-  { label: '15m', value: '15m', seconds: 15 * 60 },
-  { label: '30m', value: '30m', seconds: 30 * 60 },
-  { label: '1h', value: '1h', seconds: 3600 },
-  { label: '3h', value: '3h', seconds: 3 * 3600 },
-  { label: '6h', value: '6h', seconds: 6 * 3600 },
-  { label: '12h', value: '12h', seconds: 12 * 3600 },
-  { label: '24h', value: '24h', seconds: 24 * 3600 },
-  { label: '2d', value: '2d', seconds: 2 * 86400 },
-  { label: '7d', value: '7d', seconds: 7 * 86400 },
+  { label: '5m', value: '5m', seconds: 5 * 60, zhLabel: '近 5 分钟' },
+  { label: '15m', value: '15m', seconds: 15 * 60, zhLabel: '近 15 分钟' },
+  { label: '30m', value: '30m', seconds: 30 * 60, zhLabel: '近 30 分钟' },
+  { label: '1h', value: '1h', seconds: 3600, zhLabel: '近 1 小时' },
+  { label: '3h', value: '3h', seconds: 3 * 3600, zhLabel: '近 3 小时' },
+  { label: '6h', value: '6h', seconds: 6 * 3600, zhLabel: '近 6 小时' },
+  { label: '12h', value: '12h', seconds: 12 * 3600, zhLabel: '近 12 小时' },
+  { label: '24h', value: '24h', seconds: 24 * 3600, zhLabel: '近 24 小时' },
+  { label: '2d', value: '2d', seconds: 2 * 86400, zhLabel: '近 2 天' },
+  { label: '7d', value: '7d', seconds: 7 * 86400, zhLabel: '近 7 天' },
+  { label: '15d', value: '15d', seconds: 15 * 86400, zhLabel: '近 15 天' },
+  { label: '30d', value: '30d', seconds: 30 * 86400, zhLabel: '近 30 天' },
 ];
+
+/** 预设值对应的毫秒数；未知值回落到传入的 fallback。 */
+export function timeRangeMs(value: string, fallbackMs = 3600 * 1000): number {
+  const preset = TIME_RANGE_PRESETS.find(p => p.value === value);
+  return preset ? preset.seconds * 1000 : fallbackMs;
+}
+
+/** 自定义时间范围的编码格式：custom_<startMs>_<endMs>，用于跨组件传递绝对起止时间。 */
+export const CUSTOM_RANGE_PREFIX = 'custom_';
+
+export function encodeCustomRange(startMs: number, endMs: number): string {
+  return `${CUSTOM_RANGE_PREFIX}${startMs}_${endMs}`;
+}
+
+export function parseCustomRange(value: string): { start: number; end: number } | null {
+  if (!value.startsWith(CUSTOM_RANGE_PREFIX)) return null;
+  const parts = value.slice(CUSTOM_RANGE_PREFIX.length).split('_');
+  if (parts.length !== 2) return null;
+  const start = Number(parts[0]);
+  const end = Number(parts[1]);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return { start, end };
+}
 
 /**
  * 预设的 RED 指标面板（Rate / Error / Duration）。

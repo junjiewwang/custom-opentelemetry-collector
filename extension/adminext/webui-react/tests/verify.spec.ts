@@ -1,0 +1,449 @@
+import { expect, test, type Page } from '@playwright/test';
+import { BASELINE, collectBaseline, collectVisualBaseline, VISUAL_BASELINES } from './baseline';
+
+/** 本地验证栈的占位 key，与 scripts/verify/config.yaml 一致；可由环境变量覆盖。 */
+const API_KEY = process.env.VERIFY_API_KEY || 'local-verify-key';
+
+async function signIn(page: Page) {
+  await page.addInitScript((key) => {
+    localStorage.setItem('otel_admin_remember_key', 'true');
+    localStorage.setItem('otel_admin_api_key', key);
+  }, API_KEY);
+}
+
+for (const { path, title } of [
+  { path: '/ui/storage', title: '存储管理' },
+  { path: '/ui/ops-config', title: 'Ops Config' },
+]) {
+  test(`视觉基线：${path} 与改动前计算样式一致`, async ({ page }) => {
+    await signIn(page);
+    await page.goto(path);
+    await expect(page.locator('h1').filter({ hasText: title })).toBeVisible();
+    const actual = await collectBaseline(page, title);
+    for (const key of Object.keys(BASELINE) as (keyof typeof BASELINE)[]) {
+      expect(actual[key], `${path} 的 ${key}`).toBe(BASELINE[key]);
+    }
+  });
+}
+
+test('ErrorBanner 在 daily 接口失败时可见且样式符合语义令牌', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+  await page.goto('/ui/storage');
+
+  const banner = page.locator('[role="alert"]').filter({ hasText: '按天用量加载失败' });
+  await expect(banner).toBeVisible();
+  const style = await banner.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, border: s.borderColor, radius: s.borderRadius, color: s.color, pad: s.padding };
+  });
+  expect(style.bg).toBe('rgb(254, 242, 242)');   // bg-danger-50
+  expect(style.border).toBe('rgb(254, 226, 226)'); // border-danger-100
+  expect(style.radius).toBe('10px');               // rounded-ui
+  expect(style.color).toBe('rgb(220, 38, 38)');    // text-danger-600
+  expect(style.pad).toBe('12px 16px');
+
+  await banner.getByRole('button', { name: '关闭' }).click();
+  await expect(banner).toHaveCount(0);
+});
+
+test('Ops Config 保存一个键不会清掉其它键的未保存输入', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/ops/configs', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        revision: 7,
+        configs: { 'ops.alpha': 'a-saved', 'ops.beta': 'b-saved' },
+        schema: [
+          { key: 'ops.alpha', description: 'alpha', value_type: 'string' },
+          { key: 'ops.beta', description: 'beta', value_type: 'string' },
+        ],
+      }),
+    }));
+  await page.route('**/api/v2/ops/configs/ops.alpha', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+
+  await page.goto('/ui/ops-config');
+  const alpha = page.getByRole('textbox', { name: 'Value for ops.alpha' });
+  const beta = page.getByRole('textbox', { name: 'Value for ops.beta' });
+  await expect(beta).toHaveValue('b-saved');
+
+  await alpha.fill('a-draft');
+  await beta.fill('b-draft');
+  await page.getByRole('button', { name: 'Save' }).first().click();
+
+  await expect(beta).toHaveValue('b-draft', { timeout: 10_000 });
+});
+
+test('Storage 刷新会重新请求按天用量', async ({ page }) => {
+  await signIn(page);
+  let dailyCalls = 0;
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', async route => {
+    dailyCalls += 1;
+    await route.continue();
+  });
+  await page.goto('/ui/storage');
+  await expect(page.getByRole('button', { name: '刷新' })).toBeVisible();
+  const before = dailyCalls;
+  expect(before).toBeGreaterThan(0);
+
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect.poll(() => dailyCalls, { timeout: 10_000 }).toBeGreaterThan(before);
+});
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** 非 PageShell 页面只有部分基线项稳定存在，逐项断言 VISUAL_BASELINES 中登记的项。 */
+for (const [path, baseline] of Object.entries(VISUAL_BASELINES)) {
+  test(`视觉基线：${path} 与改动前计算样式一致`, async ({ page }) => {
+    await signIn(page);
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    const actual = await collectVisualBaseline(page);
+    expect(actual.htmlClass, `${path} 应为浅色基线`).toBe('');
+    for (const [key, expected] of Object.entries(baseline)) {
+      expect(actual[key], `${path} 的 ${key}`).toBe(expected);
+    }
+  });
+}
+
+test('已认证会话遇到 401 会登出并回到登录表单', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/dashboard/overview**', route =>
+    route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"Unauthorized"}' }));
+  await page.goto('/ui/dashboard');
+
+  // App.tsx 是条件渲染而非路由跳转，地址不变，只是 MainLayout 被 LoginPage 替换。
+  await expect(page.getByRole('button', { name: 'Login' })).toBeVisible();
+  await expect(page.locator('input[placeholder="Enter your API Key"]')).toBeVisible();
+  expect(page.url()).toContain('/ui/dashboard');
+  await expect(page.locator('aside')).toHaveCount(0);
+  const storage = await page.evaluate(() => ({
+    api: localStorage.getItem('otel_admin_api_key'),
+    remember: localStorage.getItem('otel_admin_remember_key'),
+  }));
+  expect(storage.api).toBeNull();
+  expect(storage.remember).toBe('true');
+});
+
+test('Traces 深链 service/lookback 生效且不被清空', async ({ page }) => {
+  await signIn(page);
+  const searchResponse = page.waitForResponse(r => /\/api\/v2\/observability\/traces\?/.test(r.url()));
+  await page.goto('/ui/traces?service=my-svc&lookback=15m');
+  const response = await searchResponse;
+  const query = new URL(response.url()).searchParams;
+
+  expect(query.get('service')).toBe('my-svc');
+  expect(query.get('limit')).toBe('20');
+  expect(query.has('lookback')).toBe(false); // 页面把 lookback 转成 start/end
+  const start = Number(query.get('start'));
+  const end = Number(query.get('end'));
+  expect(Number.isFinite(start) && Number.isFinite(end)).toBe(true);
+  expect(end - start).toBe(15 * 60 * 1000);
+  expect(page.url()).toContain('/ui/traces?service=my-svc&lookback=15m');
+});
+
+test('错误契约：body.error 映射为提示文案，code/request_id 不直接展示', async ({ page }) => {
+  await signIn(page);
+  let requestId = '';
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => {
+    requestId = route.request().headers()['x-request-id'] || '';
+    return route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      headers: { 'X-Request-Id': 'req-contract-123' },
+      body: JSON.stringify({ error: 'E_BOOM', code: 'InternalError', request_id: 'req-contract-123' }),
+    });
+  });
+  await page.goto('/ui/storage');
+
+  const banner = page.locator('[role="alert"]').filter({ hasText: '按天用量加载失败' });
+  await expect(banner).toContainText('按天用量加载失败：E_BOOM');
+  expect(requestId).toMatch(UUID_RE); // 前端生成的 X-Request-Id 请求头
+  const text = await banner.innerText();
+  expect(text).not.toContain('InternalError');
+  expect(text).not.toContain('req-contract-123');
+});
+
+/** tapm-web Content.Header.operation：页面级操作控件统一落在 PageHeader 的 actions 插槽。 */
+const ACTION_PAGES = [
+  '/ui/apps', '/ui/ops-config', '/ui/storage', '/ui/tenants', '/ui/traces',
+  '/ui/instances', '/ui/services', '/ui/instrumentation', '/ui/metrics',
+];
+
+test('主要页面的 PageHeader 操作区存在且无横向溢出', async ({ page }) => {
+  await signIn(page);
+  for (const path of ACTION_PAGES) {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    const slot = page.locator('[data-slot="actions"]');
+    await expect(slot, `${path} 的操作区插槽`).toHaveCount(1);
+    const size = await slot.evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }));
+    expect(size.scroll, `${path} 操作区横向溢出`).toBeLessThanOrEqual(size.client);
+  }
+});
+
+test('工作台三页的刷新控件与 Metrics 时间范围收进操作区', async ({ page }) => {
+  await signIn(page);
+  for (const path of ['/ui/instances', '/ui/services', '/ui/instrumentation']) {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('[data-slot="actions"] button[title="Refresh"]'), `${path} 刷新控件`).toHaveCount(1);
+    // 旧的空 flex-1 占位应已由 PageHeader 的 actions 容器承担。
+    const row = page.locator('[data-slot="actions"]').locator('..');
+    await expect(row.locator('div.flex-1:empty'), `${path} 旧占位`).toHaveCount(0);
+  }
+  await page.goto('/ui/instrumentation');
+  await expect(page.getByRole('button', { name: 'New Rule' })).toHaveCSS('white-space', 'nowrap');
+
+  await page.goto('/ui/metrics');
+  await page.waitForLoadState('networkidle');
+  const slot = page.locator('[data-slot="actions"]');
+  await expect(slot).toContainText('Range:');
+  await expect(slot.locator('select')).toHaveCount(1);
+});
+
+test('X-Request-Id 由前端生成并被服务端原样回显', async ({ page }) => {
+  await signIn(page);
+  let requestId = '';
+  page.on('request', r => {
+    if (r.url().includes('/api/v2/dashboard/overview')) requestId = r.headers()['x-request-id'] || '';
+  });
+  const responsePromise = page.waitForResponse(r => r.url().includes('/api/v2/dashboard/overview'));
+  await page.goto('/ui/dashboard');
+  const response = await responsePromise;
+
+  expect(requestId).toMatch(UUID_RE);
+  expect(response.headers()['x-request-id']).toBe(requestId);
+});
+
+/** 视角下拉改为自定义深色弹层后，配色、键盘与扮演行为都应保持可控。 */
+test('视角下拉使用自定义深色弹层并保持扮演行为', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/tenants**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ tenants: [
+      { id: 'admin', name: 'admin' },
+      { id: 't-alpha', name: 'Alpha 业务' },
+      { id: 't-beta', name: 'Beta 业务' },
+    ], total: 3 }),
+  }));
+  const authTenants: string[] = [];
+  page.on('request', r => {
+    if (r.url().includes('/api/v2/auth/me')) authTenants.push(r.headers()['x-tenant-id'] || '');
+  });
+  await page.goto('/ui/dashboard');
+  await page.waitForLoadState('networkidle');
+
+  await expect(page.locator('aside select')).toHaveCount(0);
+  const trigger = page.locator('[data-slot="select-trigger"]');
+  await expect(trigger).toHaveAttribute('aria-label', '视角（View As）');
+  await trigger.click();
+
+  const panel = page.locator('[data-slot="select-panel"]');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, border: s.borderColor, radius: s.borderRadius };
+  })).toEqual({ bg: 'rgb(31, 41, 55)', border: 'rgb(55, 65, 81)', radius: '10px' });
+  const selected = panel.locator('[data-slot="select-option"][data-selected="true"]');
+  await expect(selected).toHaveCount(1);
+  expect(await selected.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(55, 65, 81, 0.6)');
+  expect(await selected.locator('i.fa-check').evaluate(el => getComputedStyle(el).color)).toBe('rgb(96, 165, 250)');
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(panel.locator('[data-slot="select-option"][data-highlighted="true"]')).toContainText('Alpha 业务');
+  await page.keyboard.press('Enter');
+  await expect(trigger).toContainText('Alpha 业务');
+  await expect.poll(() => authTenants.includes('t-alpha'), { timeout: 10_000 }).toBe(true);
+  await expect(page.locator('aside').getByText(/扮演中/)).toBeVisible();
+
+  await trigger.click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await trigger.click();
+  await page.getByRole('heading', { name: 'Dashboard Overview' }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+/** P2/P3 推广后，目标页的徽标/按钮/对话框应统一走共享组件与主题令牌。 */
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme} 主题下 Tenants 的 Badge/Button/Card 符合语义令牌`, async ({ page }) => {
+    await page.addInitScript(({ key, theme }) => {
+      localStorage.setItem('otel_admin_remember_key', 'true');
+      localStorage.setItem('otel_admin_api_key', key);
+      if (!localStorage.getItem('userTheme')) localStorage.setItem('userTheme', theme);
+    }, { key: API_KEY, theme });
+    await page.route('**/api/v2/tenants**', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ tenants: [
+        { id: 't-alpha', name: 'Alpha', status: 'active', created_at: '2026-01-01T00:00:00Z', capabilities: { dynamic_instrumentation: true } },
+        { id: 't-beta', name: 'Beta', status: 'suspended', created_at: '2026-01-01T00:00:00Z' },
+      ], total: 2 }),
+    }));
+    await page.goto('/ui/tenants');
+    await page.waitForLoadState('networkidle');
+
+    const btn = page.getByRole('button', { name: '+ New Tenant' });
+    expect(await btn.evaluate(el => {
+      const s = getComputedStyle(el);
+      return { radius: s.borderRadius, height: s.height, bg: s.backgroundColor };
+    })).toEqual({ radius: '10px', height: '40px', bg: 'rgb(37, 99, 235)' });
+
+    const badge = page.locator('span.rounded-full').filter({ hasText: /^active$/ }).first();
+    expect(await badge.evaluate(el => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, color: s.color };
+    })).toEqual(theme === 'dark'
+      ? { bg: 'rgba(20, 83, 45, 0.4)', color: 'rgb(134, 239, 172)' }
+      : { bg: 'rgb(240, 253, 244)', color: 'rgb(22, 163, 74)' });
+
+    await btn.click();
+    expect(await page.locator('[role="dialog"]').evaluate(el => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, border: s.borderColor, radius: s.borderRadius };
+    })).toEqual(theme === 'dark'
+      ? { bg: 'rgb(30, 41, 59)', border: 'rgb(51, 65, 85)', radius: '10px' }
+      : { bg: 'rgb(255, 255, 255)', border: 'rgb(226, 232, 240)', radius: '10px' });
+  });
+}
+
+test('骨架屏令牌 CSS 仍存在且 skeleton-circle 死规则已移除', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ui/dashboard');
+  await page.waitForLoadState('networkidle');
+  const href = await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')]
+    .map(l => (l as HTMLLinkElement).href)
+    .find(h => h.includes('/ui/assets/')));
+  expect(href).toBeTruthy();
+  const css = await (await page.request.get(href!)).text();
+  expect(css).toContain('.skeleton-shimmer');
+  expect(css).toContain('rgb(var(--ui-line))');
+  expect(css).not.toContain('.skeleton-circle');
+});
+
+/** 状态色改为语义 tone 映射后，轨道与统计色点必须仍保持原有颜色。 */
+test('Ops Config 状态色由语义 tone 映射', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/ops/configs', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      revision: 7,
+      configs: { 'ops.alpha': 'a-saved' },
+      schema: [
+        { key: 'ops.alpha', description: 'alpha', value_type: 'string' },
+        { key: 'ops.beta', description: 'beta', value_type: 'string' },
+      ],
+    }),
+  }));
+  await page.goto('/ui/ops-config');
+  await page.waitForLoadState('networkidle');
+
+  const rails = page.locator('span[aria-hidden="true"].absolute.left-0.top-0');
+  await expect(rails).toHaveCount(2);
+  expect(await rails.nth(0).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(37, 99, 235)');
+  expect(await rails.nth(1).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(203, 213, 225)');
+
+  const dots = page.locator('div.grid.gap-3 span.h-2.w-2.rounded-full');
+  await expect(dots).toHaveCount(4);
+  expect(await dots.evaluateAll(els => els.map(e => getComputedStyle(e).backgroundColor))).toEqual([
+    'rgb(34, 197, 94)', 'rgb(37, 99, 235)', 'rgb(245, 158, 11)', 'rgb(203, 213, 225)',
+  ]);
+
+  await page.getByRole('textbox', { name: 'Value for ops.beta' }).fill('b-draft');
+  expect(await rails.nth(1).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(245, 158, 11)');
+});
+
+/** allSettled 的失败必须显式交给 catch，503 则仍作为「扩展未启用」处理。 */
+test('Storage 可选接口失败可见且 503 仍进入不可用态', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/admin/health**', route =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-health"}' }));
+  await page.goto('/ui/storage');
+
+  const banner = page.locator('[role="alert"]').filter({ hasText: 'boom-health' });
+  await expect(banner).toBeVisible();
+  await banner.getByRole('button', { name: '关闭' }).click();
+  await expect(banner).toHaveCount(0);
+
+  await page.unroute('**/api/v2/observability/admin/health**');
+  await page.route('**/api/v2/observability/admin/status**', route =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' }));
+  await page.reload();
+  await expect(page.getByText('存储管理不可用')).toBeVisible();
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+});
+
+/** 手写分段控件替换为共享 Tabs 后，样式、图标、受控切换与深链都要保持。 */
+test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ui/metrics');
+  await page.waitForLoadState('networkidle');
+
+  const list = page.locator('[role="tablist"][aria-label="Metrics views"]');
+  await expect(list).toBeVisible();
+  expect(await list.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, radius: s.borderRadius, margin: s.marginBottom };
+  })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '24px' });
+
+  const tabs = list.getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  expect(await tabs.nth(0).evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, color: s.color, radius: s.borderRadius, icon: el.querySelector('i')?.className };
+  })).toEqual({ bg: 'rgb(255, 255, 255)', color: 'rgb(29, 78, 216)', radius: '6px', icon: 'fas fa-terminal mr-2' });
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+
+  await tabs.nth(1).click();
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
+
+  await page.goto('/ui/metrics?tab=red');
+  await expect(page.locator('[role="tablist"][aria-label="Metrics views"] [aria-selected="true"]')).toContainText('RED Dashboard');
+});
+
+/** underline 是 Tabs 的默认形态，Tenants 模态框应保持改动前计算样式。 */
+test('Tenants 的 underline Tabs 保持样式与受控行为', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/tenants**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ tenants: [
+      { id: 't-alpha', name: 'Alpha', status: 'active', created_at: '2026-01-01T00:00:00Z' },
+    ], total: 1 }),
+  }));
+  await page.goto('/ui/tenants');
+  await page.waitForLoadState('networkidle');
+  await page.getByRole('button', { name: 'Edit' }).click();
+
+  const list = page.locator('[role="tablist"][aria-label="Tenant settings sections"]');
+  await expect(list).toBeVisible();
+  expect(await list.evaluate(el => getComputedStyle(el).borderBottomColor)).toBe('rgb(226, 232, 240)');
+  const tabs = list.getByRole('tab');
+  await expect(tabs).toHaveCount(3);
+  expect(await tabs.nth(0).evaluate(el => {
+    const s = getComputedStyle(el);
+    return { color: s.color, border: s.borderBottomColor };
+  })).toEqual({ color: 'rgb(29, 78, 216)', border: 'rgb(37, 99, 235)' });
+
+  await tabs.nth(1).click();
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
+});
+
+test('SearchableSelect 的 default 变体仍保持浅色面板', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ui/instances');
+  await page.waitForLoadState('networkidle');
+  const trigger = page.locator('main [data-slot="select-trigger"]').first();
+  await trigger.click();
+  await expect(page.locator('main [data-slot="select-panel"]').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});

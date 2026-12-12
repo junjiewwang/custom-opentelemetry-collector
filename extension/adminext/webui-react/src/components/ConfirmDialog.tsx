@@ -82,8 +82,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   } = options;
 
   const confirmBtnClass = variant === 'danger'
-    ? 'bg-red-600 hover:bg-red-700 text-white'
-    : 'bg-blue-600 hover:bg-blue-700 text-white';
+    ? 'bg-danger-600 hover:bg-danger-500 text-white'
+    : 'bg-primary-600 hover:bg-primary-700 text-white';
 
   return (
     <ConfirmContext.Provider value={confirm}>
@@ -93,23 +93,23 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {open && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center">
           {/* 遮罩层 */}
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={handleCancel} />
+          <div className="fixed inset-0 bg-ink/60 backdrop-blur-sm" onClick={handleCancel} />
 
           {/* 弹窗卡片 */}
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 z-10 fade-in">
+          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10 fade-in">
             {/* 图标 */}
             <div className="flex items-start gap-4">
               <div className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
-                variant === 'danger' ? 'bg-red-100' : 'bg-blue-100'
+                variant === 'danger' ? 'bg-danger-50' : 'bg-primary-50'
               }`}>
                 <i className={`fas ${
-                  variant === 'danger' ? 'fa-exclamation-triangle text-red-600' : 'fa-question-circle text-blue-600'
+                  variant === 'danger' ? 'fa-exclamation-triangle text-danger-600' : 'fa-question-circle text-primary-600'
                 }`} />
               </div>
 
               <div className="flex-1 min-w-0">
-                <h3 className="text-lg font-bold text-gray-800">{title}</h3>
-                <p className="mt-2 text-sm text-gray-600 whitespace-pre-line">{message}</p>
+                <h3 className="text-lg font-bold text-ink">{title}</h3>
+                <p className="mt-2 text-sm text-ink-soft whitespace-pre-line">{message}</p>
               </div>
             </div>
 
@@ -117,7 +117,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <div className="flex gap-3 mt-6">
               <button
                 onClick={handleCancel}
-                className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition text-sm font-medium"
+                className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition text-sm font-medium"
               >
                 {cancelText}
               </button>

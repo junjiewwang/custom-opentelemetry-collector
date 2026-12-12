@@ -99,9 +99,12 @@ export const FILL_OPTIONS = [
 
 /** Time range quick preset option */
 export interface TimeRangePreset {
+  /** Short label used by compact selectors, e.g. "15m" */
   label: string;
   value: string;
   seconds: number;
+  /** Localized label used by wider pickers, e.g. "近 15 分钟" */
+  zhLabel?: string;
 }
 
 /** Chart series data (derived from MetricSeries for rendering) */

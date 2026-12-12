@@ -16,9 +16,9 @@ const SIGNAL_ICONS: Record<string, string> = {
   log: 'fa-file-lines',
 };
 const SIGNAL_COLORS: Record<string, string> = {
-  trace: 'text-purple-600 dark:text-purple-400',
-  metric: 'text-emerald-600 dark:text-emerald-400',
-  log: 'text-blue-600 dark:text-blue-400',
+  trace: 'text-purple-600',
+  metric: 'text-emerald-600',
+  log: 'text-blue-600',
 };
 
 interface Props {
@@ -51,30 +51,30 @@ export default function AppRetentionRow({ appId, signal, data, onChange }: Props
     <>
       <div
         onClick={() => setModalOpen(true)}
-        className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800 ${
-          isFromApp ? 'border-sky-200 dark:border-sky-800 bg-sky-50/30 dark:bg-sky-900/10' : 'border-slate-200 dark:border-slate-700'
+        className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer transition-colors hover:bg-canvas ${
+          isFromApp ? 'border-sky-200 bg-sky-50/30' : 'border-line'
         }`}
       >
         <i className={`fas ${SIGNAL_ICONS[signal]} ${SIGNAL_COLORS[signal]} text-sm`} />
-        <span className="text-sm font-medium text-slate-700 dark:text-slate-300 capitalize">{signal}</span>
+        <span className="text-sm font-medium text-ink-soft capitalize">{signal}</span>
         <span className="flex-1 text-right text-sm">
           {isFromApp && currentDays != null ? (
-            <b className="text-slate-800 dark:text-slate-100 mr-1">{currentDays}d</b>
+            <b className="text-ink mr-1">{currentDays}d</b>
           ) : (
-            <span className="text-slate-400 dark:text-slate-500 mr-1">{parseDays(data?.platform_default ?? '')}d</span>
+            <span className="text-ink-faint mr-1">{parseDays(data?.platform_default ?? '')}d</span>
           )}
         </span>
         {/* Status tag */}
         {isFromApp && !isPreset && (
-          <span className="text-[10px] px-1.5 py-0.5 bg-purple-100 text-purple-600 dark:bg-purple-900/30 dark:text-purple-300 rounded">自定义</span>
+          <span className="text-[10px] px-1.5 py-0.5 bg-purple-100 text-purple-600 rounded">自定义</span>
         )}
         {!isFromApp && (
-          <span className="text-[10px] text-slate-400 dark:text-slate-500">默认</span>
+          <span className="text-[10px] text-ink-faint">默认</span>
         )}
         {/* Reset (stop propagation so it doesn't open modal) */}
         {isFromApp && (
           <button onClick={e => { e.stopPropagation(); handleReset(); }}
-            className="text-[10px] text-slate-300 hover:text-red-400 dark:text-slate-600 dark:hover:text-red-400 cursor-pointer ml-1">
+            className="text-[10px] text-ink-faint hover:text-red-400 cursor-pointer ml-1">
             <i className="fas fa-undo" />
           </button>
         )}

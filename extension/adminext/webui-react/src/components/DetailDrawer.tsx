@@ -169,7 +169,7 @@ export default function DetailDrawer({
       {/* 抽屉面板 */}
       <div
         ref={drawerRef}
-        className={`fixed right-0 top-0 h-full w-full ${widthClass} bg-white shadow-2xl flex flex-col z-10 ${panelAnimationClass} ${className}`}
+        className={`fixed right-0 top-0 h-full w-full ${widthClass} bg-surface shadow-2xl flex flex-col z-10 ${panelAnimationClass} ${className}`}
         style={{ animationDuration: `${DRAWER_ANIMATION_MS}ms` }}
       >
         {/* 头部 */}
@@ -177,15 +177,15 @@ export default function DetailDrawer({
           <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0">
             <div className="min-w-0 flex-1">
               {title && (
-                <h3 className="text-lg font-bold text-gray-800 truncate">{title}</h3>
+                <h3 className="text-lg font-bold text-ink truncate">{title}</h3>
               )}
               {subtitle && (
-                <p className="text-sm text-gray-400 font-mono truncate mt-0.5">{subtitle}</p>
+                <p className="text-sm text-ink-faint font-mono truncate mt-0.5">{subtitle}</p>
               )}
             </div>
             <button
               onClick={onClose}
-              className="ml-4 p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition flex-shrink-0"
+              className="ml-4 p-2 text-ink-faint hover:text-ink hover:bg-canvas rounded-lg transition flex-shrink-0"
               title="Close"
             >
               <i className="fas fa-times" />
@@ -200,7 +200,7 @@ export default function DetailDrawer({
 
         {/* 页脚（可选） */}
         {footer && (
-          <div className="flex-shrink-0 px-6 py-4 border-t border-gray-100 bg-gray-50">
+          <div className="flex-shrink-0 px-6 py-4 border-t border-gray-100 bg-canvas">
             {footer}
           </div>
         )}
@@ -219,7 +219,7 @@ export function DrawerSection({ title, children, className = '' }: {
 }) {
   return (
     <div className={`mb-6 ${className}`}>
-      <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">{title}</h4>
+      <h4 className="text-sm font-semibold text-ink-muted uppercase tracking-wider mb-3">{title}</h4>
       {children}
     </div>
   );
@@ -240,14 +240,14 @@ export function DrawerInfoRow({ label, value, mono = false, copyable = false }: 
 
   return (
     <div className="flex items-start py-2 border-b border-gray-50 last:border-b-0">
-      <span className="text-sm text-gray-500 w-36 flex-shrink-0">{label}</span>
-      <span className={`text-sm text-gray-800 flex-1 break-all ${mono ? 'font-mono text-xs' : ''}`}>
-        {value || <span className="text-gray-300">-</span>}
+      <span className="text-sm text-ink-muted w-36 flex-shrink-0">{label}</span>
+      <span className={`text-sm text-ink flex-1 break-all ${mono ? 'font-mono text-xs' : ''}`}>
+        {value || <span className="text-ink-faint">-</span>}
       </span>
       {copyable && typeof value === 'string' && value && (
         <button
           onClick={handleCopy}
-          className="ml-2 text-gray-300 hover:text-gray-500 transition flex-shrink-0"
+          className="ml-2 text-ink-faint hover:text-ink-muted transition flex-shrink-0"
           title="Copy"
         >
           <i className="fas fa-copy text-xs" />

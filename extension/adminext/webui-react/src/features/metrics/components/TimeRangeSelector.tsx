@@ -10,7 +10,7 @@
  */
 
 import { useState, useRef, useEffect } from 'react';
-import { TIME_RANGE_PRESETS } from '@/utils/metric';
+import { TIME_RANGE_PRESETS, encodeCustomRange } from '@/utils/metric';
 import { REFRESH_OPTIONS } from '@/features/metrics/hooks/useAutoRefresh';
 import type { RefreshInterval } from '@/features/metrics/hooks/useAutoRefresh';
 
@@ -51,9 +51,7 @@ export default function TimeRangeSelector({
       const from = new Date(customFrom).getTime();
       const to = new Date(customTo).getTime();
       if (to > from) {
-        const diffSec = Math.round((to - from) / 1000);
-        onChange(`custom_${diffSec}`); // encoded seconds as range identifier
-        // Update getTimeParams in useTimeRange to handle this custom prefix
+        onChange(encodeCustomRange(from, to));
       }
     }
     setShowCustom(false);
@@ -64,7 +62,7 @@ export default function TimeRangeSelector({
 
   return (
     <div className="flex items-center gap-3">
-      <span className="text-sm text-gray-500 flex-shrink-0">
+      <span className="text-sm text-ink-muted flex-shrink-0">
         <i className="fas fa-clock mr-1" />
         Range:
       </span>
@@ -78,7 +76,7 @@ export default function TimeRangeSelector({
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
               value === preset.value
                 ? 'bg-primary-600 text-white shadow-sm'
-                : 'bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-gray-700'
+                : 'bg-canvas text-ink-muted hover:bg-line-strong hover:text-ink'
             }`}
           >
             {preset.label}
@@ -92,7 +90,7 @@ export default function TimeRangeSelector({
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
               value.startsWith('custom_')
                 ? 'bg-primary-600 text-white shadow-sm'
-                : 'bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-gray-700'
+                : 'bg-canvas text-ink-muted hover:bg-line-strong hover:text-ink'
             }`}
           >
             <i className="fas fa-calendar-alt mr-1" />
@@ -101,24 +99,24 @@ export default function TimeRangeSelector({
 
           {/* Custom Range Popover */}
           {showCustom && (
-            <div className="absolute top-full left-0 mt-2 bg-white border border-gray-200 rounded-lg shadow-lg p-4 z-50 w-72">
+            <div className="absolute top-full left-0 mt-2 bg-surface border border-line rounded-lg shadow-lg p-4 z-50 w-72">
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">From</label>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">From</label>
                   <input
                     type="datetime-local"
                     value={customFrom}
                     onChange={(e) => setCustomFrom(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-200 rounded text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                    className="w-full px-3 py-1.5 border border-line rounded text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">To</label>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">To</label>
                   <input
                     type="datetime-local"
                     value={customTo}
                     onChange={(e) => setCustomTo(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-gray-200 rounded text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                    className="w-full px-3 py-1.5 border border-line rounded text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   />
                 </div>
                 <div className="flex gap-2">
@@ -131,7 +129,7 @@ export default function TimeRangeSelector({
                   </button>
                   <button
                     onClick={() => setShowCustom(false)}
-                    className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded text-xs hover:bg-gray-200 transition"
+                    className="px-3 py-1.5 bg-canvas text-ink-soft rounded text-xs hover:bg-line-strong transition"
                   >
                     Cancel
                   </button>
@@ -146,7 +144,7 @@ export default function TimeRangeSelector({
       {onRefreshChange && (
         <div className="flex items-center gap-2 ml-auto">
           {isRefreshing && (
-            <span className="text-xs text-gray-400">
+            <span className="text-xs text-ink-faint">
               <i className="fas fa-sync-alt fa-spin mr-1 text-primary-500" />
               {refreshInterval}
             </span>
@@ -154,7 +152,7 @@ export default function TimeRangeSelector({
           <select
             value={refreshInterval}
             onChange={(e) => onRefreshChange(e.target.value as RefreshInterval)}
-            className="px-2 py-1.5 bg-gray-100 border border-gray-200 rounded-md text-xs text-gray-600 focus:ring-2 focus:ring-primary-500"
+            className="px-2 py-1.5 bg-canvas border border-line rounded-md text-xs text-ink-soft focus:ring-2 focus:ring-primary-500"
           >
             {REFRESH_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>

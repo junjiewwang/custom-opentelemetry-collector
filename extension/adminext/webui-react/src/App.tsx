@@ -11,6 +11,8 @@ import { SidebarProvider } from '@/contexts/SidebarContext';
 import { ShellChromeProvider } from '@/contexts/ShellChromeContext';
 import MainLayout from '@/layouts/MainLayout';
 import LazyLoadFallback from '@/components/LazyLoadFallback';
+import ErrorBoundary from '@/components/ErrorBoundary';
+import { ThemeProvider } from '@/hooks/useTheme';
 import LoginPage from '@/pages/LoginPage';
 import DashboardPage from '@/pages/DashboardPage';
 import AppsPage from '@/pages/AppsPage';
@@ -79,19 +81,24 @@ function ProtectedRoutes() {
 }
 
 export default function App() {
+  // 主题状态在根节点生效，页面头与语义令牌由同一套显式主题驱动。
   return (
-    <BrowserRouter basename="/ui">
-      <AuthProvider>
-        <ToastProvider>
-          <ConfirmProvider>
-            <ShellChromeProvider>
-              <SidebarProvider>
-                <ProtectedRoutes />
-              </SidebarProvider>
-            </ShellChromeProvider>
-          </ConfirmProvider>
-        </ToastProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    <ThemeProvider>
+    <ErrorBoundary>
+      <BrowserRouter basename="/ui">
+        <AuthProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <ShellChromeProvider>
+                <SidebarProvider>
+                  <ProtectedRoutes />
+                </SidebarProvider>
+              </ShellChromeProvider>
+            </ConfirmProvider>
+          </ToastProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
+    </ThemeProvider>
   );
 }

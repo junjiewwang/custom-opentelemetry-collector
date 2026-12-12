@@ -17,6 +17,7 @@ import (
 type middlewareOptions struct {
 	preferBearer bool
 	mcpErrors    bool
+	errorWriter  func(http.ResponseWriter, int)
 }
 
 // Option customizes the middleware for a consumer's existing HTTP contract.
@@ -33,6 +34,13 @@ func WithBearerPriority() Option {
 // invalid keys (a missing key remains 401).
 func WithMCPErrorResponses() Option {
 	return func(o *middlewareOptions) { o.mcpErrors = true }
+}
+
+// WithErrorWriter lets a consumer use its own error envelope for auth failures
+// (e.g. the admin API's JSON code/request_id contract) without changing the
+// default plain-text behaviour or MCP's JSON bodies.
+func WithErrorWriter(fn func(http.ResponseWriter, int)) Option {
+	return func(o *middlewareOptions) { o.errorWriter = fn }
 }
 
 const (
@@ -67,7 +75,7 @@ func New(staticKeys []string, validator Validator, logger *zap.Logger, opts ...O
 			}
 			key := extractAPIKey(r, options.preferBearer)
 			if key == "" {
-				writeAuthError(w, http.StatusUnauthorized, mcpMissingKeyBody, options.mcpErrors)
+				writeAuthError(w, http.StatusUnauthorized, mcpMissingKeyBody, options)
 				return
 			}
 			id, ok := authenticate(r, key, staticKeys, validator, logger)
@@ -76,7 +84,7 @@ func New(staticKeys []string, validator Validator, logger *zap.Logger, opts ...O
 				if options.mcpErrors {
 					status = http.StatusForbidden
 				}
-				writeAuthError(w, status, mcpInvalidKeyBody, options.mcpErrors)
+				writeAuthError(w, status, mcpInvalidKeyBody, options)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
@@ -84,11 +92,15 @@ func New(staticKeys []string, validator Validator, logger *zap.Logger, opts ...O
 	}
 }
 
-func writeAuthError(w http.ResponseWriter, status int, mcpBody string, mcpErrors bool) {
-	if mcpErrors {
+func writeAuthError(w http.ResponseWriter, status int, mcpBody string, options middlewareOptions) {
+	if options.mcpErrors {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(mcpBody))
+		return
+	}
+	if options.errorWriter != nil {
+		options.errorWriter(w, status)
 		return
 	}
 	http.Error(w, "Unauthorized", status)

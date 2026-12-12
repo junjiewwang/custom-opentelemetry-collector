@@ -180,8 +180,8 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
   // 空状态
   if (!trace.spans || trace.spans.length === 0 || !option) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
           <i className="fas fa-project-diagram text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -190,14 +190,14 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
   }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
       {/* 标题 */}
       <div className="flex items-center justify-between mb-3">
-        <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+        <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-1.5">
           <i className="fas fa-project-diagram text-indigo-400" />
           Service Dependency Graph
         </h4>
-        <span className="text-xs text-gray-400">
+        <span className="text-xs text-ink-faint">
           {nodes.length} services · {edges.length} dependencies
         </span>
       </div>
@@ -219,9 +219,9 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
               className="w-3 h-3 rounded-full flex-shrink-0"
               style={{ backgroundColor: getServiceColor(node.name) }}
             />
-            <span className="text-gray-500">
+            <span className="text-ink-muted">
               {node.name}
-              <span className="text-gray-400 ml-1">({node.spanCount})</span>
+              <span className="text-ink-faint ml-1">({node.spanCount})</span>
             </span>
           </span>
         ))}

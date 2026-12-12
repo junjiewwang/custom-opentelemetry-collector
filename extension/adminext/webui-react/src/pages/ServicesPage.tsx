@@ -14,11 +14,13 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
+import PageHeader from '@/components/PageHeader';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import ServiceInfoTab from '@/components/ServiceInfoTab';
 import ServiceInstancesTab from '@/components/ServiceInstancesTab';
 import ServiceConfigTab from '@/components/ServiceConfigTab';
 import type { ServiceDetail, App, ApiError } from '@/types/api';
+import { Skeleton } from '@/components/ui/skeleton';
 
 // ── 常量 & 类型 ──────────────────────────────────────
 
@@ -218,59 +220,57 @@ export default function ServicesPage() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* ═══ 顶部栏：标题 + App 筛选 + 统计 + 刷新 ═══ */}
-      <div className="flex-shrink-0 flex items-center gap-4 pb-2">
-        <h2 className="text-base font-bold text-gray-800 whitespace-nowrap">Services</h2>
-
-        <div className="w-px h-5 bg-gray-200 flex-shrink-0" />
-
-        {/* App 筛选 */}
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <SearchableSelect
-            options={appOptions}
-            value={selectedAppId}
-            onChange={handleAppChange}
-            placeholder="All Apps"
-            searchKeys={['label', 'description']}
-            loading={appsLoading}
-            className="w-48"
-          />
-        </div>
-
-        <div className="flex-1" />
-
-        {/* 计数 */}
-        <span className="text-[11px] text-gray-400 tabular-nums whitespace-nowrap">
-          <span className="font-bold text-gray-600">{filteredServices.length}</span> services
-        </span>
-
-        {/* 刷新 */}
-        <button
-          onClick={() => {
-            loadApps();
-            loadServices(selectedAppId);
-          }}
-          className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition"
-          title="Refresh"
-        >
-          <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
-        </button>
-      </div>
+      {/* ═══ 顶部栏：PageHeader 统一操作区（单行） ═══ */}
+      <PageHeader
+        compact
+        title="Services"
+        icon="fas fa-sitemap"
+        className="flex-shrink-0 pb-2"
+        actions={
+          <>
+            <div className="w-px h-5 bg-line flex-shrink-0" />
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <SearchableSelect
+                options={appOptions}
+                value={selectedAppId}
+                onChange={handleAppChange}
+                placeholder="All Apps"
+                searchKeys={['label', 'description']}
+                loading={appsLoading}
+                className="w-48"
+              />
+            </div>
+            <span className="text-[11px] text-ink-faint tabular-nums whitespace-nowrap">
+              <span className="font-bold text-ink-soft">{filteredServices.length}</span> services
+            </span>
+            <button
+              onClick={() => {
+                loadApps();
+                loadServices(selectedAppId);
+              }}
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+              title="Refresh"
+            >
+              <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
+            </button>
+          </>
+        }
+      />
 
       {/* ═══ 主体：左右两栏 ═══ */}
       <div className="flex-1 flex gap-2.5 min-h-0">
         {/* ── 左侧：服务列表 ── */}
-        <div className="w-64 flex-shrink-0 flex flex-col bg-white border border-gray-200/80 rounded-xl overflow-hidden">
+        <div className="w-64 flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
           {/* 搜索框 */}
           <div className="flex-shrink-0 p-2.5 border-b border-gray-100">
             <div className="relative">
-              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-300 text-[10px]" />
+              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint text-[10px]" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search name, app, desc..."
-                className="w-full pl-7 pr-3 py-1.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-gray-50/50 placeholder:text-gray-300 transition"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-faint transition"
               />
             </div>
           </div>
@@ -287,7 +287,7 @@ export default function ServicesPage() {
                   key={item.filter}
                   onClick={() => setInstanceFilter(item.filter)}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
-                    isActive ? `${item.activeColor} ring-1` : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
+                    isActive ? `${item.activeColor} ring-1` : 'text-ink-faint hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${item.label}: ${count}`}
                 >
@@ -304,10 +304,10 @@ export default function ServicesPage() {
               <div className="p-2 space-y-1">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-50" style={{ animationDelay: `${i * 80}ms` }}>
-                    <div className="w-6 h-6 rounded-md skeleton-shimmer flex-shrink-0" />
+                    <Skeleton className="w-6 h-6 rounded-md flex-shrink-0" />
                     <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="h-3 skeleton-shimmer rounded w-3/4" />
-                      <div className="h-2 skeleton-shimmer rounded w-1/2" />
+                      <Skeleton className="h-3 rounded w-3/4" />
+                      <Skeleton className="h-2 rounded w-1/2" />
                     </div>
                   </div>
                 ))}
@@ -317,24 +317,24 @@ export default function ServicesPage() {
                 <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-cube text-blue-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">No Apps Registered</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">Deploy your services first.<br/>Services will appear automatically.</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">No Apps Registered</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">Deploy your services first.<br/>Services will appear automatically.</p>
               </div>
             ) : emptyReason === 'no_services' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-sitemap text-amber-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">No Services Found</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">Services will appear here<br/>once instances start reporting.</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">No Services Found</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">Services will appear here<br/>once instances start reporting.</p>
               </div>
             ) : emptyReason === 'search_empty' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-purple-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-search text-purple-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">No Matching Services</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">Try adjusting your search or filter.</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">No Matching Services</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">Try adjusting your search or filter.</p>
                 <div className="mt-2 flex items-center justify-center gap-2">
                   {search && (
                     <button
@@ -366,27 +366,27 @@ export default function ServicesPage() {
                       className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-gray-50 ${
                         isSelected
                           ? 'bg-blue-50/80 border-l-[3px] border-l-blue-500'
-                          : 'hover:bg-gray-50/80 border-l-[3px] border-l-transparent'
+                          : 'hover:bg-canvas/80 border-l-[3px] border-l-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2">
                         {/* 图标 */}
                         <div className={`w-6 h-6 rounded-md flex items-center justify-center text-[9px] flex-shrink-0 ${
-                          hasInstances ? 'bg-green-50 text-green-500' : 'bg-gray-50 text-gray-300'
+                          hasInstances ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
                         }`}>
                           <i className="fas fa-sitemap" />
                         </div>
                         {/* 信息 */}
                         <div className="overflow-hidden flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-gray-700'}`}>
+                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-ink-soft'}`}>
                               {svc.service_name === '_unknown_' ? 'Unknown Service' : svc.service_name}
                             </span>
                           </div>
                           <div className="flex items-center gap-1 mt-0.5">
-                            <span className="text-[9px] text-gray-400 truncate">{svc.app_name || svc.app_id}</span>
+                            <span className="text-[9px] text-ink-faint truncate">{svc.app_name || svc.app_id}</span>
                             <span className="text-[8px] text-gray-200">·</span>
-                            <span className={`text-[9px] ${hasInstances ? 'text-green-500' : 'text-gray-300'}`}>
+                            <span className={`text-[9px] ${hasInstances ? 'text-green-500' : 'text-ink-faint'}`}>
                               {svc.online_count}/{svc.instance_count} inst
                             </span>
                           </div>
@@ -401,7 +401,7 @@ export default function ServicesPage() {
         </div>
 
         {/* ── 右侧：详情面板 ── */}
-        <div className="flex-1 flex flex-col bg-white border border-gray-200/80 rounded-xl overflow-hidden min-w-0">
+        <div className="flex-1 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden min-w-0">
           {selectedService ? (
             <>
               {/* 紧凑头部 */}
@@ -416,19 +416,19 @@ export default function ServicesPage() {
                       }`} />
                     </div>
                     {/* 服务名 */}
-                    <h3 className="text-sm font-bold text-gray-800 truncate">
+                    <h3 className="text-sm font-bold text-ink truncate">
                       {selectedService.service_name === '_unknown_' ? 'Unknown Service' : selectedService.service_name}
                     </h3>
                     {/* 实例数标签 */}
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold flex-shrink-0 ${
                       selectedService.instance_count > 0
                         ? 'bg-green-50 text-green-600'
-                        : 'bg-gray-100 text-gray-400'
+                        : 'bg-canvas text-ink-faint'
                     }`}>
                       {selectedService.online_count}/{selectedService.instance_count} instances
                     </span>
                     {/* App name */}
-                    <span className="text-[10px] text-gray-400 flex-shrink-0 truncate">
+                    <span className="text-[10px] text-ink-faint flex-shrink-0 truncate">
                       {selectedService.app_name || selectedService.app_id}
                     </span>
                   </div>
@@ -446,7 +446,7 @@ export default function ServicesPage() {
                     <button
                       onClick={() => handleDeleteService(selectedService)}
                       disabled={selectedService.instance_count > 0}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
                       title={selectedService.instance_count > 0
                         ? 'Cannot delete: has active instances'
                         : 'Delete service record'
@@ -470,7 +470,7 @@ export default function ServicesPage() {
                       className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
                         activeTab === tab.id
                           ? 'border-blue-500 text-blue-600'
-                          : 'border-transparent text-gray-400 hover:text-gray-600'
+                          : 'border-transparent text-ink-faint hover:text-ink'
                       }`}
                     >
                       <i className={`${tab.icon} mr-1 text-[9px]`} />
@@ -519,21 +519,21 @@ export default function ServicesPage() {
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-rocket text-blue-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">Welcome to Services</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">No applications registered yet. Deploy your services to get started.</p>
-                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-gray-300">
+                  <p className="text-sm font-semibold text-ink-soft mb-1">Welcome to Services</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">No applications registered yet. Deploy your services to get started.</p>
+                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-faint">
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
                       <span>Deploy</span>
                     </div>
                     <i className="fas fa-chevron-right text-[6px]" />
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-heartbeat text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-heartbeat text-[8px]" /></span>
                       <span>Register</span>
                     </div>
                     <i className="fas fa-chevron-right text-[6px]" />
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-cog text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cog text-[8px]" /></span>
                       <span>Manage</span>
                     </div>
                   </div>
@@ -543,24 +543,24 @@ export default function ServicesPage() {
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-sitemap text-amber-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">No Services Found</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">Services will appear automatically once instances start reporting.</p>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">No Services Found</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">Services will appear automatically once instances start reporting.</p>
                 </div>
               ) : emptyReason === 'search_empty' ? (
                 <div className="text-center max-w-xs">
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-50 to-fuchsia-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-search text-purple-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">No Matching Services</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">Try adjusting your search or filter criteria.</p>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">No Matching Services</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">Try adjusting your search or filter criteria.</p>
                 </div>
               ) : (
                 <div className="text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-gray-50 flex items-center justify-center mx-auto mb-3">
-                    <i className="fas fa-mouse-pointer text-gray-300 text-lg" />
+                  <div className="w-12 h-12 rounded-2xl bg-canvas flex items-center justify-center mx-auto mb-3">
+                    <i className="fas fa-mouse-pointer text-ink-faint text-lg" />
                   </div>
-                  <p className="text-sm text-gray-400 font-medium">Select a Service</p>
-                  <p className="text-[10px] text-gray-300 mt-1">View details, manage metadata, check instances</p>
+                  <p className="text-sm text-ink-faint font-medium">Select a Service</p>
+                  <p className="text-[10px] text-ink-faint mt-1">View details, manage metadata, check instances</p>
                 </div>
               )}
             </div>

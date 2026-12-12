@@ -12,10 +12,12 @@ import { useSearchParams } from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
+import { timeRangeMs } from '@/utils/metric';
 import type { OTelTrace, TraceListItem, TraceSearchParams } from '@/types/trace';
 import TraceDetail from '@/components/TraceDetail';
 import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
+import PageHeader from '@/components/PageHeader';
 import TimeRangePicker from '@/components/TimeRangePicker';
 
 // ============================================================================
@@ -24,20 +26,8 @@ import TimeRangePicker from '@/components/TimeRangePicker';
 
 type SortOrder = 'most-recent' | 'longest' | 'shortest' | 'most-spans' | 'least-spans';
 
-const LOOKBACK_MS: Record<string, number> = {
-  '15m': 15 * 60 * 1000,
-  '30m': 30 * 60 * 1000,
-  '1h': 60 * 60 * 1000,
-  '3h': 3 * 60 * 60 * 1000,
-  '6h': 6 * 60 * 60 * 1000,
-  '12h': 12 * 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '2d': 2 * 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-};
-
 function lookbackMs(lookback: string): number {
-  return LOOKBACK_MS[lookback] ?? 60 * 60 * 1000;
+  return timeRangeMs(lookback);
 }
 
 function formatDateTime(date: Date): string {
@@ -81,7 +71,7 @@ export default function TracesPage() {
   // 例如: /traces?service=my-svc&lookback=1h
   // ========================================================================
 
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   // 是否已从 URL 参数初始化过（防止重复触发搜索）
   const initializedFromURL = useRef(false);
@@ -177,9 +167,9 @@ export default function TracesPage() {
     // 标记需要在 services 加载完成后自动执行搜索
     pendingAutoSearch.current = true;
 
-    // 清除 URL 参数，避免刷新页面重复触发
-    setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+    // 保留 URL 参数：initializedFromURL 保证本次会话只初始化一次，
+    // 同时让深链可分享、刷新后筛选条件不丢失。
+  }, [searchParams]);
 
   // ========================================================================
   // 加载 Operations（当 Service 变更时）
@@ -374,41 +364,39 @@ export default function TracesPage() {
   return (
     <div className="fade-in">
       {/* Page Header + Time Range + Refresh */}
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-3">
-            <i className="fas fa-route text-primary-600" />
-            Traces
-          </h2>
-          <p className="text-gray-500 mt-1 text-sm">Search and explore distributed tracing data</p>
-        </div>
-        <div className="flex items-center gap-3 pt-1">
-          <div className="w-56">
-            <TimeRangePicker start={timeStart} end={timeEnd} onChange={(s, e) => { setTimeStart(s); setTimeEnd(e); }} />
-          </div>
-          <button
-            onClick={() => { loadServices(); if (selectedService) loadOperations(selectedService); }}
-            className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <i className="fas fa-sync-alt text-gray-500 text-xs" />
-            刷新
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Traces"
+        icon="fas fa-route"
+        description="Search and explore distributed tracing data"
+        actions={
+          <>
+            <div className="w-56">
+              <TimeRangePicker start={timeStart} end={timeEnd} onChange={(s, e) => { setTimeStart(s); setTimeEnd(e); }} />
+            </div>
+            <button
+              onClick={() => { loadServices(); if (selectedService) loadOperations(selectedService); }}
+              className="px-3 py-2 text-sm border border-line rounded-lg hover:bg-canvas transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <i className="fas fa-sync-alt text-ink-muted text-xs" />
+              刷新
+            </button>
+          </>
+        }
+      />
 
       {/* Search Panel */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Service */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Service</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
             <select
               value={selectedService}
               onChange={(e) => {
                 setSelectedService(e.target.value);
                 setSelectedOperation('');
               }}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             >
               <option value="">Select a service...</option>
               {services.map(s => (
@@ -419,12 +407,12 @@ export default function TracesPage() {
 
           {/* Operation */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Operation</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Operation</label>
             <select
               value={selectedOperation}
               onChange={(e) => setSelectedOperation(e.target.value)}
               disabled={!selectedService}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:bg-gray-50"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:bg-canvas"
             >
               <option value="">All operations</option>
               {operations.map(op => (
@@ -435,11 +423,11 @@ export default function TracesPage() {
 
           {/* Limit */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Limit</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Limit</label>
             <select
               value={limit}
               onChange={(e) => setLimit(Number(e.target.value))}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             >
               <option value={10}>10</option>
               <option value={20}>20</option>
@@ -453,39 +441,39 @@ export default function TracesPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
           {/* Tags (占 2 列) */}
           <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Tags <span className="text-gray-400 font-normal">(JSON)</span>
+            <label className="block text-sm font-medium text-ink-soft mb-1">
+              Tags <span className="text-ink-faint font-normal">(JSON)</span>
             </label>
             <input
               type="text"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
               placeholder='{"http.status_code":"500"}'
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             />
           </div>
 
           {/* Min Duration */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Min Duration</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Min Duration</label>
             <input
               type="text"
               value={minDuration}
               onChange={(e) => setMinDuration(e.target.value)}
               placeholder="e.g. 100ms, 1.5s"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             />
           </div>
 
           {/* Max Duration */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Max Duration</label>
+            <label className="block text-sm font-medium text-ink-soft mb-1">Max Duration</label>
             <input
               type="text"
               value={maxDuration}
               onChange={(e) => setMaxDuration(e.target.value)}
               placeholder="e.g. 5s, 10s"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             />
           </div>
         </div>
@@ -513,7 +501,7 @@ export default function TracesPage() {
 
       {/* Scatter Plot（搜索到结果后显示） */}
       {scatterOption && traces.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-6">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-4 mb-6">
           <ReactECharts
             option={scatterOption}
             style={{ height: 200 }}
@@ -526,7 +514,7 @@ export default function TracesPage() {
       {/* Sort Toolbar */}
       {traces.length > 0 && (
         <div className="flex items-center justify-between mb-4">
-          <span className="text-sm font-medium text-gray-600">
+          <span className="text-sm font-medium text-ink-soft">
             Found {traces.length} trace{traces.length !== 1 ? 's' : ''}
           </span>
 
@@ -534,7 +522,7 @@ export default function TracesPage() {
             {/* Download JSON */}
             <button
               onClick={downloadJSON}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-600 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-ink-soft bg-surface border border-line rounded-lg hover:bg-canvas transition"
               title="Download traces as JSON"
             >
               <i className="fas fa-download text-xs" />
@@ -545,7 +533,7 @@ export default function TracesPage() {
             <select
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-              className="px-3 py-1.5 text-sm border border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              className="px-3 py-1.5 text-sm border border-line rounded-lg bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             >
               {SORT_OPTIONS.map(opt => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -562,7 +550,7 @@ export default function TracesPage() {
         width="wide"
         hideHeader
         suppressShellFloatingUI
-        bodyClassName="p-0 overflow-hidden bg-slate-50"
+        bodyClassName="p-0 overflow-hidden bg-canvas"
       >
         {selectedTrace && (
           <TraceDetail
@@ -590,7 +578,7 @@ export default function TracesPage() {
 
       {/* Empty State */}
       {!loading && traces.length === 0 && selectedService && !error && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+        <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-search"
             title="No Traces Found"
@@ -602,7 +590,7 @@ export default function TracesPage() {
 
       {/* Initial State */}
       {!selectedService && services.length === 0 && !loading && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+        <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-exclamation-triangle"
             iconColor="text-yellow-500"
@@ -610,7 +598,7 @@ export default function TracesPage() {
             title="Trace Storage Not Available"
             description={
               <span>
-                Please configure <code className="bg-gray-100 px-1 rounded">observability_storage</code> extension to enable Trace querying.
+                Please configure <code className="bg-canvas px-1 rounded">observability_storage</code> extension to enable Trace querying.
               </span>
             }
             size="lg"
@@ -635,8 +623,8 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
   return (
     <div
       onClick={onClick}
-      className={`bg-white rounded-xl shadow-sm border cursor-pointer transition-all hover:shadow-md ${
-        isSelected ? 'border-primary-400 ring-2 ring-primary-100' : 'border-gray-200 hover:border-gray-300'
+      className={`bg-surface rounded-xl shadow-sm border cursor-pointer transition-all hover:shadow-md ${
+        isSelected ? 'border-primary-400 ring-2 ring-primary-100' : 'border-line hover:border-line'
       }`}
     >
       <div className="p-4">
@@ -648,9 +636,9 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
               style={{ backgroundColor: getServiceColor(item.rootServiceName) }}
             />
             <div className="min-w-0">
-              <span className="font-semibold text-gray-800">{item.rootServiceName}</span>
-              <span className="text-gray-400 mx-2">::</span>
-              <span className="text-gray-600 truncate">{item.rootSpanName}</span>
+              <span className="font-semibold text-ink">{item.rootServiceName}</span>
+              <span className="text-ink-faint mx-2">::</span>
+              <span className="text-ink-soft truncate">{item.rootSpanName}</span>
             </div>
           </div>
 
@@ -661,16 +649,16 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
                 Error
               </span>
             )}
-            <span className="text-lg font-bold text-gray-800">
+            <span className="text-lg font-bold text-ink">
               {formatDuration(item.durationUs * 1000)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-sm text-gray-500">
+        <div className="flex items-center justify-between text-sm text-ink-muted">
           <div className="flex items-center gap-4">
             {/* Trace ID */}
-            <span className="font-mono text-xs text-gray-400" title={item.traceId}>
+            <span className="font-mono text-xs text-ink-faint" title={item.traceId}>
               {item.traceId.substring(0, 8)}...
             </span>
             {/* Timestamp */}
@@ -694,7 +682,7 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
               </span>
             ))}
             {item.services.length > 5 && (
-              <span className="text-xs text-gray-400">
+              <span className="text-xs text-ink-faint">
                 +{item.services.length - 5} more
               </span>
             )}

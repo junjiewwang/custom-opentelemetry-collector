@@ -59,14 +59,14 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
       <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-sm transition-opacity" onClick={onClose} />
 
       {/* Drawer */}
-      <div className="fixed top-0 right-0 z-40 h-full w-full max-w-md bg-white dark:bg-slate-900 shadow-2xl transform transition-transform duration-300 ease-out overflow-y-auto">
+      <div className="fixed top-0 right-0 z-40 h-full w-full max-w-md bg-surface shadow-2xl transform transition-transform duration-300 ease-out overflow-y-auto">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+        <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 border-b border-line bg-surface">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">{app.name || app.id}</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">{app.id}</p>
+            <h2 className="text-lg font-bold text-ink">{app.name || app.id}</h2>
+            <p className="text-xs text-ink-muted font-mono">{app.id}</p>
           </div>
-          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-slate-400 hover:text-slate-600 dark:hover:text-slate-300">
+          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-canvas cursor-pointer text-ink-faint hover:text-ink-soft">
             <i className="fas fa-times" />
           </button>
         </div>
@@ -74,10 +74,10 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
         <div className="px-5 py-4 space-y-5">
           {/* Retention Section */}
           <div>
-            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-3">Retention Policy</h3>
+            <h3 className="text-sm font-semibold text-ink-soft mb-3">Retention Policy</h3>
             {loading ? (
               <div className="space-y-3">
-                {signals.map(s => (<div key={s} className="h-20 bg-slate-100 dark:bg-slate-800 rounded-lg animate-pulse" />))}
+                {signals.map(s => (<div key={s} className="h-20 bg-canvas rounded-lg animate-pulse" />))}
               </div>
             ) : (
               <div className="space-y-3">
@@ -95,13 +95,13 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
           </div>
 
           {/* Divider */}
-          <hr className="border-slate-200 dark:border-slate-700" />
+          <hr className="border-line" />
 
           {/* Token Section */}
           <div>
-            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-3">Token</h3>
+            <h3 className="text-sm font-semibold text-ink-soft mb-3">Token</h3>
             <div className="flex items-center gap-2">
-              <code className={`flex-1 px-3 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 ${showToken ? '' : 'blur-sm select-none'}`}>
+              <code className={`flex-1 px-3 py-2 text-xs rounded-md border border-line bg-canvas text-ink-soft ${showToken ? '' : 'blur-sm select-none'}`}>
                 {app.token}
               </code>
               <button
@@ -110,27 +110,27 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
                     showToast(ok ? 'Token copied' : 'Failed to copy', ok ? 'success' : 'error');
                   });
                 }}
-                className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 cursor-pointer text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-faint hover:text-sky-600 cursor-pointer text-sm"
                 title="Copy Token"
               >
                 <i className="far fa-copy" />
               </button>
               <button
                 onClick={() => setShowToken(s => !s)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-faint hover:text-ink-soft cursor-pointer text-sm"
                 title={showToken ? 'Hide' : 'Show'}
               >
                 <i className={`fas ${showToken ? 'fa-eye-slash' : 'fa-eye'}`} />
               </button>
             </div>
-            <p className="text-xs text-slate-400 mt-1">用于 Agent 连接认证，请妥善保管</p>
+            <p className="text-xs text-ink-faint mt-1">用于 Agent 连接认证，请妥善保管</p>
           </div>
 
           {/* Delete */}
           {onDelete && (
             <button
               onClick={() => { onDelete(app.id); onClose(); }}
-              className="w-full py-2 text-sm text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 cursor-pointer"
+              className="w-full py-2 text-sm text-red-600 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
             >
               删除应用
             </button>

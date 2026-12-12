@@ -200,22 +200,22 @@ export default function InstrumentationRuleEditor({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Rule Name</span>
+            <span className="text-xs font-semibold text-ink-soft">Rule Name</span>
             <input
               type="text"
               value={form.name}
               onChange={e => updateField('name', e.target.value)}
               placeholder="留空则自动生成"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Instrument Type</span>
+            <span className="text-xs font-semibold text-ink-soft">Instrument Type</span>
             <select
               value={form.instrument_type}
               onChange={e => updateField('instrument_type', e.target.value as InstrumentationInstrumentType)}
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none bg-white"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none bg-surface"
             >
               <option value="trace">trace</option>
               <option value="metric">metric</option>
@@ -224,66 +224,66 @@ export default function InstrumentationRuleEditor({
           </label>
 
           <label className="block md:col-span-2">
-            <span className="text-xs font-semibold text-gray-600">Description</span>
+            <span className="text-xs font-semibold text-ink-soft">Description</span>
             <textarea
               value={form.description}
               onChange={e => updateField('description', e.target.value)}
               rows={3}
               placeholder="说明此规则的目的、适用场景和验证方式"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Class Name *</span>
+            <span className="text-xs font-semibold text-ink-soft">Class Name *</span>
             <input
               type="text"
               value={form.class_name}
               onChange={e => updateField('class_name', e.target.value)}
               placeholder="com.example.OrderService"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Method Name *</span>
+            <span className="text-xs font-semibold text-ink-soft">Method Name *</span>
             <input
               type="text"
               value={form.method_name}
               onChange={e => updateField('method_name', e.target.value)}
               placeholder="createOrder"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Parameter Types</span>
+            <span className="text-xs font-semibold text-ink-soft">Parameter Types</span>
             <input
               type="text"
               value={form.parameter_types}
               onChange={e => updateField('parameter_types', e.target.value)}
               placeholder="java.lang.String,int"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Method Descriptor</span>
+            <span className="text-xs font-semibold text-ink-soft">Method Descriptor</span>
             <input
               type="text"
               value={form.method_descriptor}
               onChange={e => updateField('method_descriptor', e.target.value)}
               placeholder="(Ljava/lang/String;)V"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Scope</span>
+            <span className="text-xs font-semibold text-ink-soft">Scope</span>
             <select
               value={form.scope_type}
               onChange={e => updateField('scope_type', e.target.value as InstrumentationScopeType)}
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none bg-white"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none bg-surface"
             >
               <option value="service">service</option>
               <option value="instance">instance</option>
@@ -291,71 +291,71 @@ export default function InstrumentationRuleEditor({
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Span Name</span>
+            <span className="text-xs font-semibold text-ink-soft">Span Name</span>
             <input
               type="text"
               value={form.span_name}
               onChange={e => updateField('span_name', e.target.value)}
               placeholder="可选，自定义 span 名称"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Capture Args</span>
+            <span className="text-xs font-semibold text-ink-soft">Capture Args</span>
             <input
               type="text"
               value={form.capture_args}
               onChange={e => updateField('capture_args', e.target.value)}
               placeholder="arg0,arg1 或自定义表达式"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Capture Return</span>
+            <span className="text-xs font-semibold text-ink-soft">Capture Return</span>
             <input
               type="text"
               value={form.capture_return}
               onChange={e => updateField('capture_return', e.target.value)}
               placeholder="return 或自定义表达式"
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-600">Capture Max Length</span>
+            <span className="text-xs font-semibold text-ink-soft">Capture Max Length</span>
             <input
               type="number"
               min={1}
               value={form.capture_max_length}
               onChange={e => updateField('capture_max_length', Number(e.target.value) || 256)}
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
             />
           </label>
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex items-center gap-2 text-sm text-ink-soft">
           <input
             type="checkbox"
             checked={form.force}
             onChange={e => updateField('force', e.target.checked)}
-            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500/20"
+            className="rounded border-line text-blue-600 focus:ring-blue-500/20"
           />
           Force apply even when previous instrumentation exists
         </label>
 
         {form.scope_type === 'instance' && (
-          <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
+          <div className="rounded-xl border border-line bg-canvas/70 p-4">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>
-                <h4 className="text-sm font-semibold text-gray-700">Target Instances</h4>
-                <p className="text-xs text-gray-500 mt-1">选择当前服务下需要下发该规则的实例。</p>
+                <h4 className="text-sm font-semibold text-ink-soft">Target Instances</h4>
+                <p className="text-xs text-ink-muted mt-1">选择当前服务下需要下发该规则的实例。</p>
               </div>
-              <span className="text-xs font-medium text-gray-400">{form.target_agent_ids.length} selected</span>
+              <span className="text-xs font-medium text-ink-faint">{form.target_agent_ids.length} selected</span>
             </div>
             {sortedAgents.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-gray-300 bg-white px-4 py-6 text-sm text-gray-500 text-center">
+              <div className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-ink-muted text-center">
                 当前服务下没有可选实例，请先确认实例已注册。
               </div>
             ) : (
@@ -367,21 +367,21 @@ export default function InstrumentationRuleEditor({
                     <label
                       key={agent.agent_id}
                       className={`rounded-lg border px-3 py-2.5 flex items-start gap-3 cursor-pointer transition ${
-                        checked ? 'border-blue-300 bg-blue-50' : 'border-gray-200 bg-white hover:border-gray-300'
+                        checked ? 'border-blue-300 bg-blue-50' : 'border-line bg-surface hover:border-line'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleAgent(agent.agent_id)}
-                        className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500/20"
+                        className="mt-0.5 rounded border-line text-blue-600 focus:ring-blue-500/20"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-700 break-all">{agent.agent_id}</div>
-                        <div className="mt-1 text-xs text-gray-500 flex flex-wrap gap-x-2 gap-y-1">
+                        <div className="text-sm font-medium text-ink-soft break-all">{agent.agent_id}</div>
+                        <div className="mt-1 text-xs text-ink-muted flex flex-wrap gap-x-2 gap-y-1">
                           <span>{agent.hostname || '-'}</span>
                           <span>{agent.ip || '-'}</span>
-                          <span className={online ? 'text-green-600' : 'text-gray-400'}>{online ? 'online' : agent.status?.state || 'unknown'}</span>
+                          <span className={online ? 'text-green-600' : 'text-ink-faint'}>{online ? 'online' : agent.status?.state || 'unknown'}</span>
                         </div>
                       </div>
                     </label>
@@ -396,7 +396,7 @@ export default function InstrumentationRuleEditor({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 transition"
+            className="px-4 py-2 rounded-lg border border-line text-sm text-ink-soft hover:bg-canvas transition"
           >
             Cancel
           </button>

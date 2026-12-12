@@ -20,21 +20,21 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-900 to-gray-800">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 slide-in">
+      <div className="bg-surface rounded-2xl shadow-2xl w-full max-w-md p-8 slide-in">
         {/* Logo & Title */}
         <div className="text-center mb-8">
           <div className="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-4">
             <i className="fas fa-satellite-dish text-primary-600 text-2xl" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-800">OTel Admin</h1>
-          <p className="text-gray-500 mt-1">Control Plane Dashboard</p>
+          <h1 className="text-2xl font-bold text-ink">OTel Admin</h1>
+          <p className="text-ink-muted mt-1">Control Plane Dashboard</p>
         </div>
 
         {/* Login Form */}
         <form onSubmit={handleSubmit}>
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
+              <label className="block text-sm font-medium text-ink-soft mb-2">
                 API Key
               </label>
               <div className="relative">
@@ -43,13 +43,13 @@ export default function LoginPage() {
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
                   required
-                  className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 pr-12"
+                  className="w-full px-4 py-3 border border-line rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 pr-12"
                   placeholder="Enter your API Key"
                 />
                 <button
                   type="button"
                   onClick={() => setShowApiKey(!showApiKey)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"
                 >
                   <i className={showApiKey ? 'fas fa-eye-slash' : 'fas fa-eye'} />
                 </button>
@@ -62,9 +62,9 @@ export default function LoginPage() {
                 id="rememberKey"
                 checked={rememberApiKey}
                 onChange={(e) => setRememberApiKey(e.target.checked)}
-                className="w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
+                className="w-4 h-4 text-primary-600 border-line rounded focus:ring-primary-500"
               />
-              <label htmlFor="rememberKey" className="text-sm text-gray-600">
+              <label htmlFor="rememberKey" className="text-sm text-ink-soft">
                 Remember API Key
               </label>
             </div>
@@ -84,7 +84,7 @@ export default function LoginPage() {
           )}
         </form>
 
-        <p className="mt-6 text-xs text-gray-400 text-center">
+        <p className="mt-6 text-xs text-ink-faint text-center">
           API Key is configured in the collector config file
         </p>
       </div>

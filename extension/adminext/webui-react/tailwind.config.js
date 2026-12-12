@@ -1,5 +1,8 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  // 主题由 useTheme 显式写 html.dark 控制，不跟随系统 prefers-color-scheme，
+  // 避免「浅色 canvas + dark: 变体浅色文字」这类不可控组合。
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
@@ -20,38 +23,36 @@ export default {
           800: '#1e40af',
           900: '#1e3a8a',
         },
+        // 完整色阶：暗色主题需要 800/900 作底色、200/300 作前景。
         success: {
-          50: '#f0fdf4',
-          100: '#dcfce7',
-          500: '#22c55e',
-          600: '#16a34a',
+          50: '#f0fdf4', 100: '#dcfce7', 200: '#bbf7d0', 300: '#86efac',
+          400: '#4ade80', 500: '#22c55e', 600: '#16a34a', 700: '#15803d',
+          800: '#166534', 900: '#14532d',
         },
         warning: {
-          50: '#fffbeb',
-          100: '#fef3c7',
-          500: '#f59e0b',
-          600: '#d97706',
-          700: '#b45309',
+          50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d',
+          400: '#fbbf24', 500: '#f59e0b', 600: '#d97706', 700: '#b45309',
+          800: '#92400e', 900: '#78350f',
         },
         danger: {
-          50: '#fef2f2',
-          100: '#fee2e2',
-          500: '#ef4444',
-          600: '#dc2626',
+          50: '#fef2f2', 100: '#fee2e2', 200: '#fecaca', 300: '#fca5a5',
+          400: '#f87171', 500: '#ef4444', 600: '#dc2626', 700: '#b91c1c',
+          800: '#991b1b', 900: '#7f1d1d',
         },
         // Semantic tokens for the redesigned config surfaces. The blue
         // `primary` scale above is kept as the single accent (no new palette).
-        canvas: '#f8fafc',
-        surface: '#ffffff',
+        // 主题感知：引用 index.css 的 CSS 变量，<alpha-value> 支持 bg-canvas/60 等写法。
+        canvas: 'rgb(var(--ui-canvas) / <alpha-value>)',
+        surface: 'rgb(var(--ui-surface) / <alpha-value>)',
         ink: {
-          DEFAULT: '#0f172a',
-          soft: '#334155',
-          muted: '#64748b',
-          faint: '#94a3b8',
+          DEFAULT: 'rgb(var(--ui-ink) / <alpha-value>)',
+          soft: 'rgb(var(--ui-ink-soft) / <alpha-value>)',
+          muted: 'rgb(var(--ui-ink-muted) / <alpha-value>)',
+          faint: 'rgb(var(--ui-ink-faint) / <alpha-value>)',
         },
         line: {
-          DEFAULT: '#e2e8f0',
-          strong: '#cbd5e1',
+          DEFAULT: 'rgb(var(--ui-line) / <alpha-value>)',
+          strong: 'rgb(var(--ui-line-strong) / <alpha-value>)',
         },
       },
       borderRadius: {

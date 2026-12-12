@@ -19,12 +19,12 @@ export default function MainLayout() {
   const mainMargin = isMobile ? '' : collapsed ? 'lg:ml-16' : 'lg:ml-64';
 
   return (
-    <div className="h-screen flex flex-col bg-gray-50 overflow-hidden">
+    <div className="h-screen flex flex-col bg-canvas overflow-hidden">
       <Sidebar />
 
       {/* 移动端顶部导航栏 */}
       {isMobile && (
-        <header className="fixed top-0 left-0 right-0 h-14 bg-gray-900 text-white flex items-center px-4 z-40 shadow-lg">
+        <header className="fixed top-0 left-0 right-0 h-14 bg-ink text-white flex items-center px-4 z-40 shadow-lg">
           <button
             onClick={toggleMobile}
             className="p-2 -ml-1 rounded-lg hover:bg-gray-800 transition-colors"
@@ -43,7 +43,7 @@ export default function MainLayout() {
       {!isMobile && !floatingUIHidden && (
         <button
           onClick={toggleCollapsed}
-          className={`fixed top-5 z-[51] w-6 h-6 bg-gray-700 hover:bg-gray-600 text-gray-300 hover:text-white rounded-full flex items-center justify-center transition-all duration-300 shadow-md ${
+          className={`fixed top-5 z-[51] w-6 h-6 bg-gray-700 hover:bg-gray-600 text-ink-faint hover:text-white rounded-full flex items-center justify-center transition-all duration-300 shadow-md ${
             collapsed ? 'left-[52px]' : 'left-[244px]'
           }`}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}

@@ -45,9 +45,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <div className="fixed bottom-6 right-6 z-50 animate-slide-up">
           <div
             className={`px-6 py-3 rounded-lg shadow-lg flex items-center gap-3 text-white ${
-              toast.type === 'success' ? 'bg-green-600' :
-              toast.type === 'error' ? 'bg-red-600' :
-              'bg-blue-600'
+              toast.type === 'success' ? 'bg-success-600' :
+              toast.type === 'error' ? 'bg-danger-600' :
+              'bg-primary-600'
             }`}
           >
             <i className={`fas ${

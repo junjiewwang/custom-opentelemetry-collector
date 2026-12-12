@@ -35,6 +35,8 @@ import type {
   DependencyLink,
 } from '@/types/trace';
 
+import type { OpsConfigView, AuditEntry } from '@/types/opsConfig';
+
 import type {
   MetricResult,
   MetricRangeResult,
@@ -91,12 +93,29 @@ export interface AuthMe {
   impersonating?: boolean;
 }
 
+const DEFAULT_TIMEOUT_MS = 30000;
+
+/** 前端生成 request id，服务端 NewRequestIDMiddleware 会复用并回显。 */
+function newRequestId(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 class ApiClient {
   private apiKey: string = '';
   private impersonateTenant: string = '';
+  private timeoutMs = DEFAULT_TIMEOUT_MS;
+  private unauthorizedHandler: (() => void) | null = null;
+  /** 只读请求的在途去重表：key 为 method + path + body。 */
+  private inflight = new Map<string, Promise<unknown>>();
 
   setApiKey(key: string): void {
     this.apiKey = key;
+    // key 变化后旧请求的去重结果不再可信。
+    this.inflight.clear();
   }
 
   getApiKey(): string {
@@ -106,49 +125,99 @@ class ApiClient {
   /** Set the tenant to impersonate (admin "view as tenant"). Empty clears it. */
   setImpersonateTenant(tenantID: string): void {
     this.impersonateTenant = tenantID;
+    this.inflight.clear();
   }
 
   clearImpersonateTenant(): void {
     this.impersonateTenant = '';
+    this.inflight.clear();
+  }
+
+  /** 注册 401 全局回调（由 AuthProvider 注入登出逻辑）；传 null 取消。 */
+  setUnauthorizedHandler(handler: (() => void) | null): void {
+    this.unauthorizedHandler = handler;
+  }
+
+  /** 配置请求超时（毫秒）；0 表示不启用超时。 */
+  setTimeoutMs(ms: number): void {
+    this.timeoutMs = ms;
   }
 
   /**
-   * 通用请求方法
+   * 通用请求入口：相同 GET 在途请求复用同一个 Promise；
+   * 任何写操作发起时清空在途缓存，保证写后读不拿到写前发出的旧响应。
    */
-  async request<T>(method: string, path: string, data?: unknown): Promise<T> {
+  request<T>(method: string, path: string, data?: unknown): Promise<T> {
+    const key = `${method} ${path} ${data === undefined ? '' : JSON.stringify(data)}`;
+    if (method !== 'GET') {
+      this.inflight.clear();
+    } else {
+      const existing = this.inflight.get(key);
+      if (existing) return existing as Promise<T>;
+    }
+
+    const promise = this.doRequest<T>(method, path, data);
+    if (method === 'GET') {
+      this.inflight.set(key, promise);
+      // 用 then 而非 finally，避免产生额外的未处理 rejection。
+      const cleanup = () => {
+        if (this.inflight.get(key) === promise) this.inflight.delete(key);
+      };
+      promise.then(cleanup, cleanup);
+    }
+    return promise;
+  }
+
+  private async doRequest<T>(method: string, path: string, data?: unknown): Promise<T> {
+    const controller = new AbortController();
+    const timer = this.timeoutMs > 0
+      ? window.setTimeout(() => controller.abort(), this.timeoutMs)
+      : undefined;
+    const requestId = newRequestId();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-API-Key': this.apiKey,
+      'X-Request-Id': requestId,
     };
     if (this.impersonateTenant) {
       headers['X-Tenant-Id'] = this.impersonateTenant;
     }
-    const options: RequestInit = {
-      method,
-      headers,
-    };
-
+    const options: RequestInit = { method, headers, signal: controller.signal };
     if (data) {
       options.body = JSON.stringify(data);
     }
 
-    const res = await fetch(`/api/v2${path}`, options);
+    try {
+      const res = await fetch(`/api/v2${path}`, options);
+      const responseRequestId = res.headers.get('X-Request-Id') || requestId;
 
-    if (res.status === 401) {
-      const err: ApiError = { status: 401, message: 'Unauthorized' };
-      throw err;
+      if (res.status === 401) {
+        this.unauthorizedHandler?.();
+        const err: ApiError = { status: 401, message: 'Unauthorized', requestId: responseRequestId };
+        throw err;
+      }
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({})) as Record<string, string>;
+        const err: ApiError = {
+          status: res.status,
+          message: errBody.error || 'Request failed',
+          code: errBody.code,
+          requestId: errBody.request_id || responseRequestId,
+        };
+        throw err;
+      }
+
+      return res.json() as Promise<T>;
+    } catch (e) {
+      if (controller.signal.aborted) {
+        const err: ApiError = { status: 0, message: 'Request timeout', requestId };
+        throw err;
+      }
+      throw e;
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
     }
-
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      const err: ApiError = {
-        status: res.status,
-        message: (errBody as Record<string, string>).error || 'Request failed',
-      };
-      throw err;
-    }
-
-    return res.json() as Promise<T>;
   }
 
   // ========================================================================
@@ -701,6 +770,32 @@ class ApiClient {
 
   revokeTenantKey(id: string, keyId: string): Promise<{ revoked: boolean }> {
     return this.request<{ revoked: boolean }>('DELETE', `/tenants/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyId)}`);
+  }
+
+  // ========================================================================
+  // Ops Config
+  // ========================================================================
+
+  getOpsConfigs(): Promise<OpsConfigView> {
+    return this.request<OpsConfigView>('GET', '/ops/configs');
+  }
+
+  getOpsConfigAudit(): Promise<AuditEntry[]> {
+    return this.request<{ entries: AuditEntry[] }>('GET', '/ops/configs/audit')
+      .then(res => res.entries || []);
+  }
+
+  getOpsInstances(): Promise<Record<string, unknown>[]> {
+    return this.request<{ instances: Record<string, unknown>[] }>('GET', '/instances?status=all')
+      .then(res => res.instances || []);
+  }
+
+  putOpsConfig(key: string, value: string): Promise<unknown> {
+    return this.request<unknown>('PUT', `/ops/configs/${encodeURIComponent(key)}`, { value });
+  }
+
+  deleteOpsConfig(key: string): Promise<unknown> {
+    return this.request<unknown>('DELETE', `/ops/configs/${encodeURIComponent(key)}`);
   }
 }
 

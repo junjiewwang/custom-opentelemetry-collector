@@ -255,20 +255,20 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
     : `${flattenedSpans.length} spans`;
 
   return (
-    <div className="h-full flex flex-col bg-slate-50 text-slate-900">
+    <div className="h-full flex flex-col bg-canvas text-ink">
       {/* 顶部摘要 + 操作 */}
-      <div className="flex-shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-sm shadow-sm">
+      <div className="flex-shrink-0 border-b border-line bg-surface/95 backdrop-blur-sm shadow-sm">
         <div className="px-5 lg:px-6 pt-5 pb-4 flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">
               <i className="fas fa-wave-square text-primary-500" />
               Trace Detail
             </div>
             <div className="mt-2 flex items-center gap-2 flex-wrap min-w-0">
-              <h3 className="text-lg lg:text-xl font-semibold text-slate-900 truncate max-w-full">
+              <h3 className="text-lg lg:text-xl font-semibold text-ink truncate max-w-full">
                 {rootServiceName}
-                <span className="mx-2 text-slate-300">/</span>
-                <span className="text-slate-600">{rootOperationName}</span>
+                <span className="mx-2 text-ink-faint">/</span>
+                <span className="text-ink-soft">{rootOperationName}</span>
               </h3>
               <span className="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-700">
                 {formatDuration(traceDurationNano)}
@@ -280,20 +280,20 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
                 </span>
               )}
             </div>
-            <div className="mt-2 flex items-center gap-2 flex-wrap text-xs text-slate-500">
-              <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-600 max-w-full truncate">
+            <div className="mt-2 flex items-center gap-2 flex-wrap text-xs text-ink-muted">
+              <span className="inline-flex items-center rounded-lg border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-soft max-w-full truncate">
                 {trace.traceId}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1">
-                <i className="fas fa-bolt text-[10px] text-slate-400" />
+              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+                <i className="fas fa-bolt text-[10px] text-ink-faint" />
                 {trace.spans.length} spans
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1">
-                <i className="fas fa-cubes text-[10px] text-slate-400" />
+              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+                <i className="fas fa-cubes text-[10px] text-ink-faint" />
                 {serviceStats.length} services
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1">
-                <i className="fas fa-clock text-[10px] text-slate-400" />
+              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+                <i className="fas fa-clock text-[10px] text-ink-faint" />
                 {formatTimestamp(traceStartNano)}
               </span>
             </div>
@@ -302,18 +302,18 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
                 {serviceStats.slice(0, 6).map(svc => (
                   <span
                     key={svc.name}
-                    className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-600 shadow-sm"
+                    className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-ink-soft shadow-sm"
                   >
                     <span
                       className="w-2 h-2 rounded-full flex-shrink-0"
                       style={{ backgroundColor: getServiceColor(svc.name) }}
                     />
                     <span className="truncate max-w-[180px]">{svc.name}</span>
-                    <span className="text-slate-400">{svc.count}</span>
+                    <span className="text-ink-faint">{svc.count}</span>
                   </span>
                 ))}
                 {serviceStats.length > 6 && (
-                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center rounded-full bg-canvas px-2.5 py-1 text-[11px] text-ink-muted">
                     +{serviceStats.length - 6} more services
                   </span>
                 )}
@@ -334,7 +334,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
             )}
             <button
               onClick={() => navigate(`/traces?service=${encodeURIComponent(rootServiceName)}&lookback=1h`)}
-              className="px-3 py-2 text-xs bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-xl transition flex items-center gap-1.5"
+              className="px-3 py-2 text-xs bg-canvas text-ink-soft hover:bg-line rounded-xl transition flex items-center gap-1.5"
               title="Search more Traces for this Service"
             >
               <i className="fas fa-search" />
@@ -342,7 +342,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
             </button>
             <button
               onClick={onClose}
-              className="w-10 h-10 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+              className="w-10 h-10 inline-flex items-center justify-center rounded-xl text-ink-faint hover:text-ink-soft hover:bg-canvas transition"
               title="Close trace detail"
               aria-label="Close trace detail"
             >
@@ -353,15 +353,15 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
 
         {/* 工具栏：Tabs + Timeline 搜索 */}
         <div className="px-5 lg:px-6 pb-4 flex items-center justify-between gap-3 flex-wrap">
-          <div className="inline-flex items-center rounded-2xl border border-slate-200 bg-slate-100/80 p-1 shadow-sm overflow-x-auto">
+          <div className="inline-flex items-center rounded-2xl border border-line bg-canvas/80 p-1 shadow-sm overflow-x-auto">
             {VIEW_TABS.map(tab => (
               <button
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key)}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition-all ${
                   activeTab === tab.key
-                    ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-100'
-                    : 'text-slate-500 hover:text-slate-700'
+                    ? 'bg-surface text-primary-700 shadow-sm ring-1 ring-primary-100'
+                    : 'text-ink-muted hover:text-ink-soft'
                 }`}
               >
                 <i className={`fas ${tab.icon} text-[11px]`} />
@@ -373,22 +373,22 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
           {activeTab === 'timeline' ? (
             <div className="flex items-center gap-2 flex-1 min-w-[300px] max-w-[640px] ml-auto">
               <div className="relative flex-1">
-                <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-300 text-xs" />
+                <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint text-xs" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={e => handleSearchChange(e.target.value)}
                   placeholder="Search service, operation, attributes..."
-                  className="w-full pl-8 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition bg-white"
+                  className="w-full pl-8 pr-3 py-2 text-sm border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition bg-surface"
                 />
               </div>
-              <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap min-w-[64px] text-right">
+              <span className="text-xs text-ink-muted tabular-nums whitespace-nowrap min-w-[64px] text-right">
                 {searchSummary}
               </span>
               <button
                 onClick={() => navigateMatch('prev')}
                 disabled={matchedIndices.length === 0}
-                className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-700 hover:bg-slate-50 disabled:opacity-35 transition"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted hover:text-ink-soft hover:bg-canvas disabled:opacity-35 transition"
                 title="Previous match"
                 aria-label="Previous match"
               >
@@ -397,7 +397,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
               <button
                 onClick={() => navigateMatch('next')}
                 disabled={matchedIndices.length === 0}
-                className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-700 hover:bg-slate-50 disabled:opacity-35 transition"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted hover:text-ink-soft hover:bg-canvas disabled:opacity-35 transition"
                 title="Next match"
                 aria-label="Next match"
               >
@@ -406,7 +406,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
               {searchQuery.trim() && (
                 <button
                   onClick={() => { setSearchQuery(''); setCurrentMatchIndex(0); }}
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface text-ink-faint hover:text-ink-soft hover:bg-canvas transition"
                   title="Clear search"
                   aria-label="Clear search"
                 >
@@ -415,7 +415,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
               )}
             </div>
           ) : (
-            <div className="text-xs text-slate-500 ml-auto">
+            <div className="text-xs text-ink-muted ml-auto">
               Explore the selected trace using a different analytical view.
             </div>
           )}
@@ -425,9 +425,9 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
       {/* Tab 内容区 */}
       {activeTab === 'timeline' ? (
         <div className="flex-1 min-h-0 p-4 lg:p-5">
-          <div className="h-full min-h-0 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col">
+          <div className="h-full min-h-0 rounded-2xl border border-line bg-surface shadow-sm overflow-hidden flex flex-col">
             {/* Timeline Header */}
-            <div className="flex-shrink-0 border-b border-slate-200 bg-slate-50/85 px-4 lg:px-5 py-3 flex items-center text-[11px] font-medium text-slate-500">
+            <div className="flex-shrink-0 border-b border-line bg-canvas/85 px-4 lg:px-5 py-3 flex items-center text-[11px] font-medium text-ink-muted">
               <div className="w-[340px] xl:w-[380px] flex-shrink-0 pr-4">Service / Operation</div>
               <div className="flex-1 grid grid-cols-5 items-center text-right">
                 <span className="text-left">0</span>
@@ -489,25 +489,25 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
         </div>
       ) : activeTab === 'statistics' ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceStatisticsView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'table' ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceSpanTableView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'flamegraph' ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceFlamegraphView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'graph' ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceGraphView trace={trace} />
           </div>
         </div>
@@ -565,7 +565,7 @@ function VirtualSpanRow({
   const showDurationLabel = widthPercent >= 8;
 
   // 构建行背景色
-  let rowBgClass = 'bg-white';
+  let rowBgClass = 'bg-surface';
   if (isFocused) {
     rowBgClass = 'bg-amber-50';
   } else if (isMatched) {
@@ -578,7 +578,7 @@ function VirtualSpanRow({
     <>
       {/* Span Bar Row */}
       <div
-        className={`flex items-center border-b border-slate-100 hover:bg-slate-50/80 cursor-pointer transition-colors ${rowBgClass}`}
+        className={`flex items-center border-b border-slate-100 hover:bg-canvas/80 cursor-pointer transition-colors ${rowBgClass}`}
         onClick={() => onToggleDetail(span.spanId)}
       >
         {/* Left: Service / Operation */}
@@ -592,7 +592,7 @@ function VirtualSpanRow({
                 e.stopPropagation();
                 onToggleCollapse(span.spanId);
               }}
-              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex-shrink-0 transition"
+              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-ink-faint hover:text-ink-soft hover:bg-canvas flex-shrink-0 transition"
               aria-label={isCollapsed ? 'Expand span children' : 'Collapse span children'}
             >
               <i className={`fas fa-chevron-${isCollapsed ? 'right' : 'down'} text-[10px]`} />
@@ -605,11 +605,11 @@ function VirtualSpanRow({
             style={{ backgroundColor: serviceColor }}
           />
           <div className="min-w-0 flex items-center gap-1.5 truncate">
-            <span className="font-semibold text-slate-700 truncate max-w-[140px]" title={span.serviceName}>
+            <span className="font-semibold text-ink-soft truncate max-w-[140px]" title={span.serviceName}>
               {span.serviceName}
             </span>
-            <span className="text-slate-300">/</span>
-            <span className="text-slate-500 truncate" title={span.name}>
+            <span className="text-ink-faint">/</span>
+            <span className="text-ink-muted truncate" title={span.name}>
               {span.name}
             </span>
           </div>
@@ -621,7 +621,7 @@ function VirtualSpanRow({
         {/* Right: Timeline Bar */}
         <div className="flex-1 px-4 py-2.5 h-10">
           <div className="relative h-full">
-            <div className="absolute inset-y-1 left-0 right-0 rounded-md bg-slate-100" />
+            <div className="absolute inset-y-1 left-0 right-0 rounded-md bg-canvas" />
             <div className="absolute inset-y-1 left-0 right-0 bg-[linear-gradient(to_right,transparent_0%,transparent_calc(25%-1px),rgba(148,163,184,0.18)_calc(25%-1px),rgba(148,163,184,0.18)_25%,transparent_25%,transparent_calc(50%-1px),rgba(148,163,184,0.18)_calc(50%-1px),rgba(148,163,184,0.18)_50%,transparent_50%,transparent_calc(75%-1px),rgba(148,163,184,0.18)_calc(75%-1px),rgba(148,163,184,0.18)_75%,transparent_75%)] rounded-md pointer-events-none" />
             <div
               className="absolute top-1/2 -translate-y-1/2 rounded-md h-5 min-w-[4px] flex items-center justify-end px-1.5 shadow-sm ring-1 ring-black/5"
@@ -646,7 +646,7 @@ function VirtualSpanRow({
 
       {/* Expanded Detail */}
       {isDetailExpanded && (
-        <div className="border-b border-slate-200 bg-slate-50/70 px-4 lg:px-6 py-4">
+        <div className="border-b border-line bg-canvas/70 px-4 lg:px-6 py-4">
           <SpanDetail span={span} traceStartNano={traceStartNano} />
         </div>
       )}
@@ -683,10 +683,10 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
     <div className="space-y-3">
       {/* 顶部颜色条 + Overview */}
       <div
-        className="rounded-lg border border-gray-200 overflow-hidden"
+        className="rounded-lg border border-line overflow-hidden"
         style={{ borderTopWidth: '3px', borderTopColor: serviceColor }}
       >
-        <div className="px-4 py-3 bg-white">
+        <div className="px-4 py-3 bg-surface">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-x-6 gap-y-2">
             <OverviewItem label="Service" value={span.serviceName} />
             <OverviewItem label="Duration" value={formatDuration(spanDurationNano)} bold />
@@ -700,18 +700,18 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
       {/* Status */}
       {span.status && (
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-gray-500 font-medium">Status:</span>
+          <span className="text-ink-muted font-medium">Status:</span>
           <span className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
             span.status.code === 'STATUS_CODE_ERROR'
               ? 'bg-red-100 text-red-700'
               : span.status.code === 'STATUS_CODE_OK'
                 ? 'bg-green-100 text-green-700'
-                : 'bg-gray-100 text-gray-600'
+                : 'bg-canvas text-ink-soft'
           }`}>
             {span.status.code.replace('STATUS_CODE_', '')}
           </span>
           {span.status.message && (
-            <span className="text-gray-500 truncate">{span.status.message}</span>
+            <span className="text-ink-muted truncate">{span.status.message}</span>
           )}
         </div>
       )}
@@ -770,11 +770,11 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-200">
                     LINK
                   </span>
-                  <span className="font-mono text-gray-500 truncate" title={`trace:${link.traceId} span:${link.spanId}`}>
+                  <span className="font-mono text-ink-muted truncate" title={`trace:${link.traceId} span:${link.spanId}`}>
                     {link.traceId.substring(0, 8)}...:{link.spanId.substring(0, 8)}...
                   </span>
                   {link.attributes && link.attributes.length > 0 && (
-                    <span className="text-gray-400 text-[10px]">
+                    <span className="text-ink-faint text-[10px]">
                       ({link.attributes.length} attrs)
                     </span>
                   )}
@@ -787,13 +787,13 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
 
       {/* Footer - Debug Info */}
       <div className="flex items-center justify-between px-1 pt-1">
-        <div className="text-xs text-gray-400 flex items-center gap-1.5 min-w-0">
-          <span className="text-gray-500 font-medium flex-shrink-0">SpanID:</span>
+        <div className="text-xs text-ink-faint flex items-center gap-1.5 min-w-0">
+          <span className="text-ink-muted font-medium flex-shrink-0">SpanID:</span>
           <span className="font-mono truncate" title={span.spanId}>{span.spanId}</span>
           {span.parentSpanId && (
             <>
-              <span className="text-gray-300 mx-1">|</span>
-              <span className="text-gray-500 font-medium flex-shrink-0">Parent:</span>
+              <span className="text-ink-faint mx-1">|</span>
+              <span className="text-ink-muted font-medium flex-shrink-0">Parent:</span>
               <span className="font-mono truncate" title={span.parentSpanId}>{span.parentSpanId.substring(0, 8)}...</span>
             </>
           )}
@@ -801,7 +801,7 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
         <div className="flex items-center gap-1.5 flex-shrink-0 ml-3">
           <button
             onClick={(e) => { e.stopPropagation(); copyToClipboard(span.spanId); }}
-            className="px-2.5 py-1 text-[11px] text-gray-500 hover:text-gray-700 bg-white border border-gray-200 hover:border-gray-300 rounded-md transition flex items-center gap-1.5"
+            className="px-2.5 py-1 text-[11px] text-ink-muted hover:text-ink bg-surface border border-line hover:border-line rounded-md transition flex items-center gap-1.5"
             title="Copy Span ID"
           >
             <i className="fas fa-copy text-[10px]" />
@@ -813,7 +813,7 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
               const deepLink = `${window.location.origin}${window.location.pathname}?uiFind=${span.spanId}`;
               copyToClipboard(deepLink);
             }}
-            className="px-2.5 py-1 text-[11px] text-gray-500 hover:text-gray-700 bg-white border border-gray-200 hover:border-gray-300 rounded-md transition flex items-center gap-1.5"
+            className="px-2.5 py-1 text-[11px] text-ink-muted hover:text-ink bg-surface border border-line hover:border-line rounded-md transition flex items-center gap-1.5"
             title="Copy deep link to this span"
           >
             <i className="fas fa-link text-[10px]" />
@@ -842,10 +842,10 @@ function OverviewItem({
 }) {
   return (
     <div>
-      <div className="text-[10px] text-gray-400 uppercase tracking-wider mb-0.5">{label}</div>
+      <div className="text-[10px] text-ink-faint uppercase tracking-wider mb-0.5">{label}</div>
       <div
         className={`${small ? 'text-xs' : 'text-sm'} ${
-          bold ? 'font-bold text-gray-800' : 'text-gray-600'
+          bold ? 'font-bold text-ink' : 'text-ink-soft'
         } font-mono`}
       >
         {value}
@@ -881,12 +881,12 @@ function AccordionSection({
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
   const isWarning = variant === 'warning';
-  const borderColor = isWarning ? 'border-amber-200' : 'border-gray-200';
+  const borderColor = isWarning ? 'border-amber-200' : 'border-line';
   const headerBg = isWarning
     ? 'bg-amber-50/80 hover:bg-amber-50'
-    : 'bg-gray-50/50 hover:bg-gray-100/60';
-  const iconColor = isWarning ? 'text-amber-500' : 'text-gray-400';
-  const titleColor = isWarning ? 'text-amber-700' : 'text-gray-700';
+    : 'bg-canvas/50 hover:bg-canvas/60';
+  const iconColor = isWarning ? 'text-amber-500' : 'text-ink-faint';
+  const titleColor = isWarning ? 'text-amber-700' : 'text-ink-soft';
 
   return (
     <div className={`border rounded-xl overflow-hidden ${borderColor}`}>
@@ -896,7 +896,7 @@ function AccordionSection({
         className={`w-full flex items-center gap-2 px-3 py-2.5 text-xs font-medium transition-colors ${headerBg}`}
       >
         <span className={`w-4 h-4 rounded-md inline-flex items-center justify-center flex-shrink-0 ${
-          isWarning ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-500'
+          isWarning ? 'bg-amber-100 text-amber-600' : 'bg-canvas text-ink-muted'
         }`}>
           <i className={`fas ${isOpen ? 'fa-minus' : 'fa-plus'} text-[9px]`} />
         </span>
@@ -907,7 +907,7 @@ function AccordionSection({
             className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
               isWarning
                 ? 'bg-amber-100 text-amber-600'
-                : 'bg-gray-100 text-gray-500'
+                : 'bg-canvas text-ink-muted'
             }`}
           >
             {count}
@@ -917,14 +917,14 @@ function AccordionSection({
 
       {/* 折叠时的摘要 */}
       {!isOpen && summary && (
-        <div className="px-3 py-1.5 border-t border-gray-100 bg-white">
+        <div className="px-3 py-1.5 border-t border-gray-100 bg-surface">
           {summary}
         </div>
       )}
 
       {/* 展开内容 */}
       {isOpen && (
-        <div className="px-3 py-2.5 border-t border-gray-100 bg-white">
+        <div className="px-3 py-2.5 border-t border-gray-100 bg-surface">
           {children}
         </div>
       )}
@@ -953,17 +953,17 @@ function AttributesSummary({
         return (
           <span
             key={i}
-            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-gray-100 text-gray-600 font-mono max-w-[200px] truncate"
+            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-canvas text-ink-soft font-mono max-w-[200px] truncate"
             title={`${attr.key}=${displayVal}`}
           >
-            <span className="text-gray-400">{attr.key}</span>
-            <span className="text-gray-300 mx-0.5">=</span>
+            <span className="text-ink-faint">{attr.key}</span>
+            <span className="text-ink-faint mx-0.5">=</span>
             <span className="truncate">{displayVal}</span>
           </span>
         );
       })}
       {remaining > 0 && (
-        <span className="text-[10px] text-gray-400 self-center">
+        <span className="text-[10px] text-ink-faint self-center">
           +{remaining} more
         </span>
       )}
@@ -985,7 +985,7 @@ function KeyValueTable({ items }: { items: KeyValue[] }) {
   }, []);
 
   return (
-    <div className="rounded border border-gray-200 overflow-hidden">
+    <div className="rounded border border-line overflow-hidden">
       <table className="w-full text-xs">
         <tbody>
           {items.map((attr, i) => {
@@ -993,19 +993,19 @@ function KeyValueTable({ items }: { items: KeyValue[] }) {
             return (
               <tr
                 key={i}
-                className={`group ${i % 2 === 0 ? 'bg-gray-50/50' : 'bg-white'} hover:bg-blue-50/30 transition-colors`}
+                className={`group ${i % 2 === 0 ? 'bg-canvas/50' : 'bg-surface'} hover:bg-blue-50/30 transition-colors`}
               >
-                <td className="px-2.5 py-1.5 font-mono text-gray-500 w-2/5 align-top">
+                <td className="px-2.5 py-1.5 font-mono text-ink-muted w-2/5 align-top">
                   {attr.key}
                 </td>
-                <td className="px-2.5 py-1.5 text-gray-800 align-top">
+                <td className="px-2.5 py-1.5 text-ink align-top">
                   <div className="flex items-start justify-between gap-1">
                     <span className="break-all">
                       <AttributeValue attr={attr} />
                     </span>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleCopy(displayVal, i); }}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-300 hover:text-gray-500 transition flex-shrink-0"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-faint hover:text-ink-muted transition flex-shrink-0"
                       title="Copy value"
                     >
                       <i className={`fas ${copiedIndex === i ? 'fa-check text-green-500' : 'fa-copy'} text-[9px]`} />
@@ -1049,7 +1049,7 @@ function AttributeValue({ attr }: { attr: KeyValue }) {
 
   // 布尔值
   if (attr.value.boolValue !== undefined) {
-    return <span className={attr.value.boolValue ? 'text-green-600' : 'text-gray-400'}>{strVal}</span>;
+    return <span className={attr.value.boolValue ? 'text-green-600' : 'text-ink-faint'}>{strVal}</span>;
   }
 
   // 长文本尝试格式化
@@ -1121,20 +1121,20 @@ function TraceJsonView({ trace }: TraceDetailProps) {
     <div className="flex-1 min-h-0 flex flex-col p-4 lg:p-5">
       {/* 工具栏 */}
       <div className="flex-shrink-0 flex items-center justify-between mb-3 px-2">
-        <div className="flex items-center gap-3 text-xs text-slate-500">
+        <div className="flex items-center gap-3 text-xs text-ink-muted">
           <span className="inline-flex items-center gap-1.5">
-            <i className="fas fa-file-code text-slate-400" />
-            <span className="font-mono text-slate-600">{trace.traceId}</span>
+            <i className="fas fa-file-code text-ink-faint" />
+            <span className="font-mono text-ink-soft">{trace.traceId}</span>
           </span>
-          <span className="text-slate-300">|</span>
+          <span className="text-ink-faint">|</span>
           <span>{trace.spans.length} spans</span>
-          <span className="text-slate-300">|</span>
+          <span className="text-ink-faint">|</span>
           <span>{lineCount} lines</span>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition shadow-sm"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-line bg-surface text-ink-soft hover:bg-canvas hover:border-line transition shadow-sm"
           >
             <i className={`fas ${copied ? 'fa-check text-green-500' : 'fa-copy'} text-[11px]`} />
             {copied ? 'Copied!' : 'Copy'}
@@ -1150,8 +1150,8 @@ function TraceJsonView({ trace }: TraceDetailProps) {
       </div>
 
       {/* JSON 内容区 — 代码风格展示 */}
-      <div className="flex-1 min-h-0 rounded-2xl border border-slate-200 bg-[#1e293b] shadow-sm overflow-hidden">
-        <pre className="h-full overflow-auto p-5 text-[13px] leading-relaxed font-mono text-slate-300 whitespace-pre">
+      <div className="flex-1 min-h-0 rounded-2xl border border-line bg-[#1e293b] shadow-sm overflow-hidden">
+        <pre className="h-full overflow-auto p-5 text-[13px] leading-relaxed font-mono text-ink-faint whitespace-pre">
           <code>{jsonText}</code>
         </pre>
       </div>
@@ -1194,26 +1194,26 @@ function EventsList({
         return (
           <div
             key={i}
-            className="rounded border border-gray-200 overflow-hidden"
+            className="rounded border border-line overflow-hidden"
           >
             {/* Event Header */}
             <button
               onClick={(e) => { e.stopPropagation(); toggleEvent(i); }}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs bg-gray-50/50 hover:bg-gray-100/60 transition-colors"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs bg-canvas/50 hover:bg-canvas/60 transition-colors"
             >
               <i
-                className={`fas fa-chevron-right text-[8px] text-gray-400 transition-transform duration-150 ${
+                className={`fas fa-chevron-right text-[8px] text-ink-faint transition-transform duration-150 ${
                   isExpanded ? 'rotate-90' : ''
                 }`}
               />
-              <span className="font-mono text-gray-500">
+              <span className="font-mono text-ink-muted">
                 {formatDuration(relativeNano)}
               </span>
-              <span className="text-gray-600 font-medium truncate">
+              <span className="text-ink-soft font-medium truncate">
                 {event.name}
               </span>
               {event.attributes && event.attributes.length > 0 && (
-                <span className="ml-auto text-[10px] text-gray-300 flex-shrink-0">
+                <span className="ml-auto text-[10px] text-ink-faint flex-shrink-0">
                   {event.attributes.length} attr{event.attributes.length !== 1 ? 's' : ''}
                 </span>
               )}
@@ -1221,15 +1221,15 @@ function EventsList({
 
             {/* Event Attributes */}
             {isExpanded && event.attributes && event.attributes.length > 0 && (
-              <div className="border-t border-gray-100 bg-white">
+              <div className="border-t border-gray-100 bg-surface">
                 <table className="w-full text-xs">
                   <tbody>
                     {event.attributes.map((attr, j) => (
-                      <tr key={j} className={j % 2 === 0 ? 'bg-gray-50/30' : ''}>
-                        <td className="px-2.5 py-1 font-mono text-gray-500 w-1/3 align-top">
+                      <tr key={j} className={j % 2 === 0 ? 'bg-canvas/30' : ''}>
+                        <td className="px-2.5 py-1 font-mono text-ink-muted w-1/3 align-top">
                           {attr.key}
                         </td>
-                        <td className="px-2.5 py-1 text-gray-700 break-all align-top">
+                        <td className="px-2.5 py-1 text-ink-soft break-all align-top">
                           {String(anyValueToDisplay(attr.value))}
                         </td>
                       </tr>

@@ -47,11 +47,23 @@ func (e *Extension) newRouter() http.Handler {
 
 	// Global middleware (must be defined before any routes)
 	r.Use(middleware.Recoverer)
+	// Request id must be installed before tracing/logging so downstream layers see it.
+	r.Use(NewRequestIDMiddleware())
 	r.Use(NewTracingMiddleware())
 	r.Use(NewLoggingMiddleware(e.logger))
 	if e.config.CORS.Enabled {
 		r.Use(NewCORSMiddleware(e.config.CORS))
 	}
+
+	// Unified JSON error envelope for unmatched routes, so a missing optional
+	// backend (observability reader, ops config, ...) returns the same contract
+	// as regular /api/v2 errors instead of chi's plain-text "404 page not found".
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeErrorResp(e.logger, w, http.StatusNotFound, "resource not found", CodeNotFound)
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		writeErrorResp(e.logger, w, http.StatusMethodNotAllowed, "method not allowed", CodeInvalidParameter)
+	})
 
 	// Admin API handlers (apps/services/instances/tasks/instrumentation/
 	// notifications/artifact/arthas/retention) — dependency-injected, see admin_deps.go.

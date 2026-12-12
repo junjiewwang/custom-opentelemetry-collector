@@ -5,6 +5,7 @@ package adminext
 
 import (
 	"bufio"
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -21,6 +23,40 @@ import (
 // dependencies it needs (logger, config). This makes middleware unit-testable
 // without spinning up an Extension, and follows dependency inversion — the
 // router injects these at wiring time.
+
+// RequestIDHeader carries the request correlation id in both directions.
+// A client-supplied value is reused (bounded in length); otherwise one is generated.
+const RequestIDHeader = "X-Request-Id"
+
+const maxRequestIDLength = 128
+
+type requestIDContextKey struct{}
+
+// RequestIDFromContext returns the request id installed by NewRequestIDMiddleware.
+func RequestIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
+
+// NewRequestIDMiddleware installs a request id into the context and echoes it in
+// the response header, so handlers, access logs and the browser share one id.
+// Register it before NewLoggingMiddleware so the logger sees the enriched context.
+func NewRequestIDMiddleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id := strings.TrimSpace(r.Header.Get(RequestIDHeader))
+			if len(id) > maxRequestIDLength || strings.ContainsAny(id, "\r\n") {
+				id = ""
+			}
+			if id == "" {
+				id = uuid.NewString()
+			}
+			w.Header().Set(RequestIDHeader, id)
+			ctx := context.WithValue(r.Context(), requestIDContextKey{}, id)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
 
 // NewLoggingMiddleware returns middleware that logs each request at Debug level.
 func NewLoggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
@@ -38,6 +74,7 @@ func NewLoggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
 				zap.Int("status", wrapped.statusCode),
 				zap.Duration("duration", time.Since(start)),
 				zap.String("remote_addr", r.RemoteAddr),
+				zap.String("request_id", RequestIDFromContext(r.Context())),
 			)
 		})
 	}
@@ -122,7 +159,7 @@ func NewAuthMiddleware(cfg AuthConfig, logger *zap.Logger) func(http.Handler) ht
 
 			if !authenticated {
 				w.Header().Set("WWW-Authenticate", `Basic realm="Admin API"`)
-				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				writeErrorResp(logger, w, http.StatusUnauthorized, "Unauthorized", CodeUnauthorized)
 				return
 			}
 

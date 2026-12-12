@@ -24,16 +24,16 @@ import type {
 } from '@/types/storage';
 import { formatBytes, DAILY_RANGES } from '@/types/storage';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import PageHeader from '@/components/PageHeader';
 import type { ChartSeries } from '@/types/metric';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import { Select } from '@/components/ui/select';
+import { PageShell } from '@/components/ui/page-shell';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { StatValue } from '@/components/ui/stat';
 import { cn } from '@/lib/utils';
-
-// 统一的下拉框样式（与 Tenants 弹窗、Ops Config 保持一致）
-const selectClass =
-  'h-9 rounded-ui border border-line bg-surface px-3 text-sm text-ink ' +
-  'focus-visible:border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-100';
 
 // ============================================================================
 // Component
@@ -58,6 +58,7 @@ export default function StorageAdminPage() {
   // Daily usage chart
   const [dailyData, setDailyData] = useState<DailyStorageResponse | null>(null);
   const [dailyLoading, setDailyLoading] = useState(false);
+  const [dailyError, setDailyError] = useState('');
   const [dailyRangeDays, setDailyRangeDays] = useState(7);
 
   // ========================================================================
@@ -69,25 +70,30 @@ export default function StorageAdminPage() {
     setError('');
 
     try {
-      const [statusRes, healthRes, diskRes, appsRes] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         apiClient.getStorageStatus(),
         apiClient.getStorageHealth(),
         apiClient.getStorageDiskUsage(),
         apiClient.getApps(),
       ]);
+      const [statusRes, healthRes, diskRes, appsRes] = results;
 
-      if (statusRes.status === 'fulfilled') setStatus(statusRes.value);
-      else if ((statusRes.reason as { status?: number })?.status === 503) {
+      // 503 表示扩展未启用，是已知状态而非错误；提前返回避免误报。
+      if (statusRes.status === 'rejected' && (statusRes.reason as { status?: number })?.status === 503) {
         setAvailable(false);
-        setLoading(false);
         return;
       }
 
+      // 可选接口失败时仍保留已拿到的数据，但错误必须可见。
+      if (statusRes.status === 'fulfilled') setStatus(statusRes.value);
       if (healthRes.status === 'fulfilled') setHealth(healthRes.value);
       if (diskRes.status === 'fulfilled') setDiskUsage(diskRes.value);
       if (appsRes.status === 'fulfilled') setApps(appsRes.value);
-
       setAvailable(true);
+
+      // allSettled 本身不会 reject，显式把首个失败交给 catch 统一处理，避免静默吞错。
+      const failure = results.find(r => r.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
     } catch (err: unknown) {
       const e = err as { message?: string };
       setError(e.message || 'Failed to load storage status');
@@ -103,6 +109,7 @@ export default function StorageAdminPage() {
   // Load daily usage data when range or app changes
   const loadDailyUsage = useCallback(async () => {
     setDailyLoading(true);
+    setDailyError('');
     try {
       const end = new Date();
       const start = new Date(end.getTime() - dailyRangeDays * 24 * 60 * 60 * 1000);
@@ -112,8 +119,9 @@ export default function StorageAdminPage() {
         appId: selectedAppId || undefined,
       });
       setDailyData(resp);
-    } catch {
-      // Daily API is optional — silently ignore if not available
+    } catch (err: unknown) {
+      // 可选接口失败也要可见，否则图表长期为空且无任何提示。
+      setDailyError((err as { message?: string }).message || 'Failed to load daily storage usage');
     } finally {
       setDailyLoading(false);
     }
@@ -128,6 +136,11 @@ export default function StorageAdminPage() {
   // ========================================================================
   // Handlers
   // ========================================================================
+
+  const handleRefresh = useCallback(() => {
+    void loadData();
+    if (available) void loadDailyUsage();
+  }, [loadData, loadDailyUsage, available]);
 
   // ========================================================================
   // Render: Not Available
@@ -163,43 +176,38 @@ export default function StorageAdminPage() {
   // ========================================================================
 
   return (
-    <div className="min-h-full bg-canvas p-6 lg:p-8">
-      <div className="mx-auto max-w-6xl space-y-5">
+    <PageShell>
       {/* Page Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700">
-            Observability / storage operations
-          </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">存储管理</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">
-            后端健康、磁盘用量与索引分布。保留策略按 App 在应用配置页面管理。
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {apps.length > 0 && (
-            <select
-              aria-label="Filter by app"
-              value={selectedAppId}
-              onChange={e => setSelectedAppId(e.target.value)}
-              className={selectClass}
-            >
-              <option value="">全部 App</option>
-              {apps.map(a => (
-                <option key={a.id} value={a.id}>{a.name || a.id}</option>
-              ))}
-            </select>
-          )}
-          <Button variant="outline" size="sm" className="h-9" onClick={loadData}>刷新</Button>
-        </div>
-      </header>
+      <PageHeader
+        variant="token"
+        eyebrow="Observability / storage operations"
+        title="存储管理"
+        description="后端健康、磁盘用量与索引分布。保留策略按 App 在应用配置页面管理。"
+        actions={
+          <>
+            {apps.length > 0 && (
+              <Select
+                aria-label="Filter by app"
+                value={selectedAppId}
+                onChange={e => setSelectedAppId(e.target.value)}
+              >
+                <option value="">全部 App</option>
+                {apps.map(a => (
+                  <option key={a.id} value={a.id}>{a.name || a.id}</option>
+                ))}
+              </Select>
+            )}
+            <Button variant="outline" size="sm" className="h-9" onClick={handleRefresh}>刷新</Button>
+          </>
+        }
+      />
 
       {/* Error */}
-      {error && (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-ui border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-600">
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" onClick={() => setError('')}>关闭</Button>
-        </div>
+      {error && <ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner>}
+      {dailyError && (
+        <ErrorBanner onDismiss={() => setDailyError('')}>
+          按天用量加载失败：{dailyError}
+        </ErrorBanner>
       )}
 
       {/* Health + Overview Cards */}
@@ -251,12 +259,11 @@ export default function StorageAdminPage() {
           </CardHeader>
           <CardContent className="grid grid-cols-3 gap-4">
             {(['trace', 'metric', 'log'] as SignalType[]).map(signal => (
-              <div key={signal} className="text-center">
-                <div className="text-[11px] uppercase tracking-wide text-ink-muted">{signal}</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink">
-                  {diskUsage.bySignal?.[signal] ? formatBytes(diskUsage.bySignal[signal]) : '—'}
-                </div>
-              </div>
+              <StatValue
+                key={signal}
+                label={signal}
+                value={diskUsage.bySignal?.[signal] ? formatBytes(diskUsage.bySignal[signal]) : '—'}
+              />
             ))}
           </CardContent>
         </Card>
@@ -309,8 +316,7 @@ export default function StorageAdminPage() {
           </CardContent>
         </Card>
       )}
-      </div>
-    </div>
+    </PageShell>
   );
 }
 

@@ -9,35 +9,10 @@
 
 import { useState, useRef, useEffect } from 'react';
 
-const PRESETS: { label: string; value: string }[] = [
-  { label: '近 5 分钟', value: '5m' },
-  { label: '近 15 分钟', value: '15m' },
-  { label: '近 30 分钟', value: '30m' },
-  { label: '近 1 小时', value: '1h' },
-  { label: '近 3 小时', value: '3h' },
-  { label: '近 6 小时', value: '6h' },
-  { label: '近 12 小时', value: '12h' },
-  { label: '近 24 小时', value: '24h' },
-  { label: '近 2 天', value: '2d' },
-  { label: '近 7 天', value: '7d' },
-  { label: '近 15 天', value: '15d' },
-  { label: '近 30 天', value: '30d' },
-];
+import { TIME_RANGE_PRESETS, timeRangeMs } from '@/utils/metric';
 
-const PRESET_MS: Record<string, number> = {
-  '5m': 5 * 60 * 1000,
-  '15m': 15 * 60 * 1000,
-  '30m': 30 * 60 * 1000,
-  '1h': 60 * 60 * 1000,
-  '3h': 3 * 60 * 60 * 1000,
-  '6h': 6 * 60 * 60 * 1000,
-  '12h': 12 * 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '2d': 2 * 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-  '15d': 15 * 24 * 60 * 60 * 1000,
-  '30d': 30 * 24 * 60 * 60 * 1000,
-};
+/** 预设选项统一从 utils/metric 的单一事实源派生。 */
+const PRESETS = TIME_RANGE_PRESETS.map(p => ({ label: p.zhLabel ?? p.label, value: p.value }));
 
 function formatDateTime(d: Date): string {
   // datetime-local expects LOCAL time (no timezone marker).
@@ -54,7 +29,7 @@ function formatDateTime(d: Date): string {
 
 function applyPreset(value: string): { start: string; end: string } {
   const end = new Date();
-  const start = new Date(end.getTime() - (PRESET_MS[value] ?? 60 * 60 * 1000));
+  const start = new Date(end.getTime() - timeRangeMs(value));
   return { start: formatDateTime(start), end: formatDateTime(end) };
 }
 
@@ -113,15 +88,15 @@ export default function TimeRangePicker({ start, end, onChange }: TimeRangePicke
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-left bg-white hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
+        className="w-full px-3 py-2 border border-line rounded-lg text-sm text-left bg-surface hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
       >
         <span>{formatRangeLabel(start, end)}</span>
-        <i className="fas fa-chevron-down text-gray-400 text-xs" />
+        <i className="fas fa-chevron-down text-ink-faint text-xs" />
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 right-0 bg-white rounded-lg shadow-lg border border-gray-200 p-4 w-[420px]">
-          <div className="text-sm font-medium text-gray-700 mb-3">时间选择</div>
+        <div className="absolute z-20 mt-1 right-0 bg-surface rounded-lg shadow-lg border border-line p-4 w-[420px]">
+          <div className="text-sm font-medium text-ink-soft mb-3">时间选择</div>
 
           {/* Preset grid: 4 columns */}
           <div className="grid grid-cols-4 gap-2 mb-3">
@@ -133,7 +108,7 @@ export default function TimeRangePicker({ start, end, onChange }: TimeRangePicke
                 className={`px-2 py-1.5 text-xs border rounded transition-colors ${
                   activePreset === p.value
                     ? 'bg-primary-600 text-white border-primary-600'
-                    : 'border-gray-200 text-gray-700 hover:border-primary-400 hover:bg-primary-50'
+                    : 'border-line text-ink-soft hover:border-primary-400 hover:bg-primary-50'
                 }`}
               >
                 {p.label}
@@ -147,14 +122,14 @@ export default function TimeRangePicker({ start, end, onChange }: TimeRangePicke
               type="datetime-local"
               value={draftStart}
               onChange={e => { setDraftStart(e.target.value); setActivePreset(null); }}
-              className="flex-1 px-2 py-1.5 border border-gray-200 rounded text-sm"
+              className="flex-1 px-2 py-1.5 border border-line rounded text-sm"
             />
-            <span className="text-gray-400">—</span>
+            <span className="text-ink-faint">—</span>
             <input
               type="datetime-local"
               value={draftEnd}
               onChange={e => { setDraftEnd(e.target.value); setActivePreset(null); }}
-              className="flex-1 px-2 py-1.5 border border-gray-200 rounded text-sm"
+              className="flex-1 px-2 py-1.5 border border-line rounded text-sm"
             />
           </div>
           <button

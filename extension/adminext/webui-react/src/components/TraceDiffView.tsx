@@ -212,19 +212,19 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
   );
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div className="bg-surface rounded-xl shadow-sm border border-line overflow-hidden">
       {/* ================================================================ */}
       {/* Diff Header */}
       {/* ================================================================ */}
-      <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+      <div className="px-6 py-4 border-b border-line bg-canvas">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+          <h3 className="text-lg font-bold text-ink flex items-center gap-2">
             <i className="fas fa-columns text-primary-600" />
             Trace Comparison
           </h3>
           <button
             onClick={onClose}
-            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-200 rounded-lg transition"
+            className="p-2 text-ink-faint hover:text-ink hover:bg-line-strong rounded-lg transition"
           >
             <i className="fas fa-times" />
           </button>
@@ -262,12 +262,12 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                 </span>
               )}
               {diffSummary.added === 0 && diffSummary.removed === 0 && diffSummary.changed === 0 && (
-                <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full">
+                <span className="px-2 py-0.5 bg-canvas text-ink-muted rounded-full">
                   No differences
                 </span>
               )}
             </div>
-            <div className={`mt-1 font-semibold ${durationDiffNano < 0 ? 'text-green-600' : durationDiffNano > 0 ? 'text-red-600' : 'text-gray-500'}`}>
+            <div className={`mt-1 font-semibold ${durationDiffNano < 0 ? 'text-green-600' : durationDiffNano > 0 ? 'text-red-600' : 'text-ink-muted'}`}>
               {durationDiffNano < 0 ? '' : durationDiffNano > 0 ? '+' : '±'}{formatDuration(Math.abs(durationDiffNano))}
             </div>
           </div>
@@ -298,7 +298,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                     ? 'bg-red-100 text-red-700'
                     : isOnlyB
                       ? 'bg-green-100 text-green-700'
-                      : 'text-gray-600'
+                      : 'text-ink-soft'
                 }`}
               >
                 <span
@@ -317,7 +317,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       {/* ================================================================ */}
       {/* Dual-Column Span Waterfall */}
       {/* ================================================================ */}
-      <div className="grid grid-cols-2 divide-x divide-gray-200">
+      <div className="grid grid-cols-2 divide-x divide-line">
         {/* Trace A Column */}
         <div>
           <div className="px-4 py-2 bg-blue-50/50 border-b border-gray-100 text-xs font-semibold text-blue-600">
@@ -338,7 +338,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                 />
               ))
             ) : (
-              <div className="p-8 text-center text-gray-400 text-sm">No spans</div>
+              <div className="p-8 text-center text-ink-faint text-sm">No spans</div>
             )}
           </div>
         </div>
@@ -363,7 +363,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                 />
               ))
             ) : (
-              <div className="p-8 text-center text-gray-400 text-sm">No spans</div>
+              <div className="p-8 text-center text-ink-faint text-sm">No spans</div>
             )}
           </div>
         </div>
@@ -372,22 +372,22 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       {/* ================================================================ */}
       {/* Matched Span Pairs Table */}
       {/* ================================================================ */}
-      <div className="border-t border-gray-200">
-        <div className="px-6 py-3 bg-gray-50 border-b border-gray-100">
-          <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-            <i className="fas fa-exchange-alt text-gray-400" />
+      <div className="border-t border-line">
+        <div className="px-6 py-3 bg-canvas border-b border-gray-100">
+          <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-2">
+            <i className="fas fa-exchange-alt text-ink-faint" />
             Span Matching ({matchedPairs.length} pairs)
           </h4>
         </div>
         <div className="max-h-[300px] overflow-y-auto">
           <table className="w-full text-xs">
-            <thead className="bg-gray-50 sticky top-0">
+            <thead className="bg-canvas sticky top-0">
               <tr>
-                <th className="px-4 py-2 text-left text-gray-500 font-medium">Service :: Operation</th>
-                <th className="px-4 py-2 text-right text-gray-500 font-medium">Duration A</th>
-                <th className="px-4 py-2 text-right text-gray-500 font-medium">Duration B</th>
-                <th className="px-4 py-2 text-right text-gray-500 font-medium">Diff</th>
-                <th className="px-4 py-2 text-center text-gray-500 font-medium">Status</th>
+                <th className="px-4 py-2 text-left text-ink-muted font-medium">Service :: Operation</th>
+                <th className="px-4 py-2 text-right text-ink-muted font-medium">Duration A</th>
+                <th className="px-4 py-2 text-right text-ink-muted font-medium">Duration B</th>
+                <th className="px-4 py-2 text-right text-ink-muted font-medium">Diff</th>
+                <th className="px-4 py-2 text-center text-ink-muted font-medium">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -409,25 +409,25 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                             : ''
                     }`}
                   >
-                    <td className="px-4 py-2 text-gray-700">
+                    <td className="px-4 py-2 text-ink-soft">
                       <span className="font-medium">{svc}</span>
-                      <span className="text-gray-400">::</span>
+                      <span className="text-ink-faint">::</span>
                       <span className="truncate">{op}</span>
                     </td>
-                    <td className="px-4 py-2 text-right font-mono text-gray-600">
+                    <td className="px-4 py-2 text-right font-mono text-ink-soft">
                       {pair.spanA ? formatDuration(durationNanoA) : '—'}
                     </td>
-                    <td className="px-4 py-2 text-right font-mono text-gray-600">
+                    <td className="px-4 py-2 text-right font-mono text-ink-soft">
                       {pair.spanB ? formatDuration(durationNanoB) : '—'}
                     </td>
                     <td className={`px-4 py-2 text-right font-mono font-semibold ${
                       pair.status !== 'matched'
-                        ? 'text-gray-400'
+                        ? 'text-ink-faint'
                         : pair.durationDiffNano < 0
                           ? 'text-green-600'
                           : pair.durationDiffNano > 0
                             ? 'text-red-600'
-                            : 'text-gray-400'
+                            : 'text-ink-faint'
                     }`}>
                       {pair.status === 'matched'
                         ? `${pair.durationDiffNano >= 0 ? '+' : ''}${formatDuration(Math.abs(pair.durationDiffNano))}`
@@ -450,7 +450,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                         </span>
                       )}
                       {pair.status === 'matched' && pair.durationDiffNano === 0 && (
-                        <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full text-[10px]">
+                        <span className="px-2 py-0.5 bg-canvas text-ink-muted rounded-full text-[10px]">
                           OK
                         </span>
                       )}
@@ -466,34 +466,34 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       {/* ================================================================ */}
       {/* Statistics Panel */}
       {/* ================================================================ */}
-      <div className="border-t border-gray-200 px-6 py-4 bg-gray-50">
-        <h4 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <i className="fas fa-chart-bar text-gray-400" />
+      <div className="border-t border-line px-6 py-4 bg-canvas">
+        <h4 className="text-sm font-semibold text-ink-soft mb-3 flex items-center gap-2">
+          <i className="fas fa-chart-bar text-ink-faint" />
           Statistics
         </h4>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
           {/* Duration Diff */}
-          <div className="bg-white rounded-lg border border-gray-200 p-4">
-            <div className="text-xs text-gray-500 mb-1">Total Duration Diff</div>
+          <div className="bg-surface rounded-lg border border-line p-4">
+            <div className="text-xs text-ink-muted mb-1">Total Duration Diff</div>
             <div className={`text-xl font-bold ${
-              durationDiffNano < 0 ? 'text-green-600' : durationDiffNano > 0 ? 'text-red-600' : 'text-gray-500'
+              durationDiffNano < 0 ? 'text-green-600' : durationDiffNano > 0 ? 'text-red-600' : 'text-ink-muted'
             }`}>
               {durationDiffNano < 0 ? '' : durationDiffNano > 0 ? '+' : '±'}
               {formatDuration(Math.abs(durationDiffNano))}
             </div>
-            <div className="text-xs text-gray-400 mt-1">
+            <div className="text-xs text-ink-faint mt-1">
               {durationDiffNano < 0 ? 'B is faster' : durationDiffNano > 0 ? 'B is slower' : 'Same duration'}
             </div>
           </div>
 
           {/* Span Count Diff */}
-          <div className="bg-white rounded-lg border border-gray-200 p-4">
-            <div className="text-xs text-gray-500 mb-1">Span Count Diff</div>
-            <div className="text-xl font-bold text-gray-800">
+          <div className="bg-surface rounded-lg border border-line p-4">
+            <div className="text-xs text-ink-muted mb-1">Span Count Diff</div>
+            <div className="text-xl font-bold text-ink">
               {traceA.spans.length} → {traceB.spans.length}
             </div>
-            <div className="text-xs text-gray-400 mt-1">
+            <div className="text-xs text-ink-faint mt-1">
               {traceB.spans.length - traceA.spans.length > 0
                 ? `+${traceB.spans.length - traceA.spans.length}`
                 : traceB.spans.length - traceA.spans.length < 0
@@ -504,14 +504,14 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
           </div>
 
           {/* Service Count Diff */}
-          <div className="bg-white rounded-lg border border-gray-200 p-4">
-            <div className="text-xs text-gray-500 mb-1">Service Count Diff</div>
-            <div className="text-xl font-bold text-gray-800">
+          <div className="bg-surface rounded-lg border border-line p-4">
+            <div className="text-xs text-ink-muted mb-1">Service Count Diff</div>
+            <div className="text-xl font-bold text-ink">
               {new Set(traceA.spans.map(s => s.serviceName || 'unknown')).size}
               {' → '}
               {new Set(traceB.spans.map(s => s.serviceName || 'unknown')).size}
             </div>
-            <div className="text-xs text-gray-400 mt-1">
+            <div className="text-xs text-ink-faint mt-1">
               {servicesOnlyB.size > 0 && <span className="text-green-600">+{servicesOnlyB.size} new </span>}
               {servicesOnlyA.size > 0 && <span className="text-red-600">-{servicesOnlyA.size} removed</span>}
               {servicesOnlyA.size === 0 && servicesOnlyB.size === 0 && <span>Same services</span>}
@@ -520,8 +520,8 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
         </div>
 
         {/* Per-Service Duration Comparison Bar Chart */}
-        <div className="bg-white rounded-lg border border-gray-200 p-4">
-          <div className="text-xs text-gray-500 font-semibold mb-3">Per-Service Duration Comparison</div>
+        <div className="bg-surface rounded-lg border border-line p-4">
+          <div className="text-xs text-ink-muted font-semibold mb-3">Per-Service Duration Comparison</div>
           <div className="space-y-2">
             {serviceDiffStats.map(svc => {
               const maxDuration = Math.max(
@@ -533,7 +533,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
 
               return (
                 <div key={svc.serviceName} className="flex items-center gap-3">
-                  <div className="w-28 text-xs text-gray-600 truncate flex-shrink-0 flex items-center gap-1">
+                  <div className="w-28 text-xs text-ink-soft truncate flex-shrink-0 flex items-center gap-1">
                     <span
                       className="w-2 h-2 rounded-sm flex-shrink-0"
                       style={{ backgroundColor: getServiceColor(svc.serviceName) }}
@@ -544,26 +544,26 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                     {/* A bar */}
                     <div className="flex items-center gap-1">
                       <span className="text-[10px] text-blue-500 w-4 flex-shrink-0">A</span>
-                      <div className="flex-1 bg-gray-100 rounded-full h-2.5 overflow-hidden">
+                      <div className="flex-1 bg-canvas rounded-full h-2.5 overflow-hidden">
                         <div
                           className="h-full bg-blue-400 rounded-full transition-all"
                           style={{ width: `${Math.max(widthA, 0.5)}%` }}
                         />
                       </div>
-                      <span className="text-[10px] text-gray-500 w-16 text-right flex-shrink-0">
+                      <span className="text-[10px] text-ink-muted w-16 text-right flex-shrink-0">
                         {formatDuration(svc.durationNanoA)}
                       </span>
                     </div>
                     {/* B bar */}
                     <div className="flex items-center gap-1">
                       <span className="text-[10px] text-purple-500 w-4 flex-shrink-0">B</span>
-                      <div className="flex-1 bg-gray-100 rounded-full h-2.5 overflow-hidden">
+                      <div className="flex-1 bg-canvas rounded-full h-2.5 overflow-hidden">
                         <div
                           className="h-full bg-purple-400 rounded-full transition-all"
                           style={{ width: `${Math.max(widthB, 0.5)}%` }}
                         />
                       </div>
-                      <span className="text-[10px] text-gray-500 w-16 text-right flex-shrink-0">
+                      <span className="text-[10px] text-ink-muted w-16 text-right flex-shrink-0">
                         {formatDuration(svc.durationNanoB)}
                       </span>
                     </div>
@@ -634,7 +634,7 @@ function DiffSpanRow({
 
   return (
     <>
-      <div className={`flex items-center border-b border-gray-50 hover:bg-gray-50/50 text-xs ${bgClass}`}>
+      <div className={`flex items-center border-b border-gray-50 hover:bg-canvas/50 text-xs ${bgClass}`}>
         {/* Service :: Operation */}
         <div
           className="w-2/5 flex-shrink-0 px-3 py-1.5 flex items-center gap-1 truncate"
@@ -644,9 +644,9 @@ function DiffSpanRow({
             className="w-2 h-2 rounded-full flex-shrink-0"
             style={{ backgroundColor: serviceColor }}
           />
-          <span className="truncate text-gray-600" title={`${serviceName}::${span.name}`}>
+          <span className="truncate text-ink-soft" title={`${serviceName}::${span.name}`}>
             <span className="font-medium">{serviceName}</span>
-            <span className="text-gray-300">::</span>
+            <span className="text-ink-faint">::</span>
             {span.name}
           </span>
         </div>
@@ -665,7 +665,7 @@ function DiffSpanRow({
         </div>
 
         {/* Duration + Diff */}
-        <div className="w-20 flex-shrink-0 px-2 py-1.5 text-right text-gray-600">
+        <div className="w-20 flex-shrink-0 px-2 py-1.5 text-right text-ink-soft">
           {formatDuration(spanDurationNano)}
           {pair?.status === 'matched' && pair.durationDiffNano !== 0 && (
             <div className={`text-[9px] ${pair.durationDiffNano < 0 ? 'text-green-600' : 'text-red-500'}`}>

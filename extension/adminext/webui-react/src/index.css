@@ -6,12 +6,28 @@
 /* 全局基础样式 */
 /* ========================================================================== */
 
-/* 语义令牌：保留蓝色 primary 作为唯一强调色，其余表面/文字/描边统一治理 */
+/* 语义令牌：以空格分隔的 RGB 分量存储，供 Tailwind 的 <alpha-value> 使用。
+   html.dark 覆盖同一组变量即可让全部语义色类名自动主题感知。 */
 :root {
-  --ui-canvas: #f8fafc;
-  --ui-surface: #ffffff;
-  --ui-ink: #0f172a;
-  --ui-line: #e2e8f0;
+  --ui-canvas: 248 250 252;
+  --ui-surface: 255 255 255;
+  --ui-ink: 15 23 42;
+  --ui-ink-soft: 51 65 85;
+  --ui-ink-muted: 100 116 139;
+  --ui-ink-faint: 148 163 184;
+  --ui-line: 226 232 240;
+  --ui-line-strong: 203 213 225;
+}
+
+html.dark {
+  --ui-canvas: 15 23 42;
+  --ui-surface: 30 41 59;
+  --ui-ink: 241 245 249;
+  --ui-ink-soft: 203 213 225;
+  --ui-ink-muted: 148 163 184;
+  --ui-ink-faint: 100 116 139;
+  --ui-line: 51 65 85;
+  --ui-line-strong: 71 85 105;
 }
 
 body {
@@ -88,37 +104,24 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-300 rounded-full;
+  @apply bg-line-strong rounded-full;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-gray-400;
+  @apply bg-ink-faint;
 }
 
 /* ========================================================================== */
 /* 骨架屏加载动画 */
 /* ========================================================================== */
 
-/* 骨架屏闪光条 — 用于 loading 占位 */
+/* 骨架屏闪光：line / line-strong 随 html.dark 翻转，两种主题都有合适的低对比占位。 */
 .skeleton-shimmer {
   background: linear-gradient(
     90deg,
-    theme('colors.gray.100') 25%,
-    theme('colors.gray.200') 37%,
-    theme('colors.gray.100') 63%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
-}
-
-/* 骨架屏圆形闪光 */
-.skeleton-circle {
-  @apply rounded-full;
-  background: linear-gradient(
-    90deg,
-    theme('colors.gray.100') 25%,
-    theme('colors.gray.200') 37%,
-    theme('colors.gray.100') 63%
+    rgb(var(--ui-line)) 25%,
+    rgb(var(--ui-line-strong)) 37%,
+    rgb(var(--ui-line)) 63%
   );
   background-size: 200% 100%;
   animation: shimmer 1.5s ease-in-out infinite;

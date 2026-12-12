@@ -8,19 +8,19 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
+import PageHeader from '@/components/PageHeader';
+import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import type { DashboardOverview } from '@/types/api';
-
-/** 自动刷新间隔（毫秒） */
-const AUTO_REFRESH_INTERVAL = 30000;
+import { Skeleton } from '@/components/ui/skeleton';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
   { label: 'Applications', icon: 'fas fa-cube', path: '/apps', color: 'bg-blue-600 hover:bg-blue-700 text-white' },
-  { label: 'Instances', icon: 'fas fa-server', path: '/instances', color: 'bg-gray-100 text-gray-700 hover:bg-gray-200' },
-  { label: 'Tasks', icon: 'fas fa-tasks', path: '/tasks', color: 'bg-gray-100 text-gray-700 hover:bg-gray-200' },
-  { label: 'Traces', icon: 'fas fa-route', path: '/traces', color: 'bg-gray-100 text-gray-700 hover:bg-gray-200' },
-  { label: 'Metrics', icon: 'fas fa-chart-line', path: '/metrics', color: 'bg-gray-100 text-gray-700 hover:bg-gray-200' },
-  { label: 'Service Map', icon: 'fas fa-project-diagram', path: '/service-map', color: 'bg-gray-100 text-gray-700 hover:bg-gray-200' },
+  { label: 'Instances', icon: 'fas fa-server', path: '/instances', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
+  { label: 'Instrumentation', icon: 'fas fa-wave-square', path: '/instrumentation', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
+  { label: 'Traces', icon: 'fas fa-route', path: '/traces', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
+  { label: 'Metrics', icon: 'fas fa-chart-line', path: '/metrics', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
+  { label: 'Storage', icon: 'fas fa-database', path: '/storage', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
 ];
 
 export default function DashboardPage() {
@@ -44,19 +44,16 @@ export default function DashboardPage() {
     }
   }, [loading, showToast]);
 
-  // 初始加载 + 自动刷新
+  // 初始加载；自动刷新统一走 useAutoRefresh（与 Metrics 等页面同一套语义）
   useEffect(() => {
     loadDashboard();
-    const timer = setInterval(() => {
-      loadDashboard();
-    }, AUTO_REFRESH_INTERVAL);
-    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useAutoRefresh(loadDashboard, '30s');
 
   return (
     <div>
-      <h2 className="text-2xl font-bold text-gray-800 mb-6">Dashboard Overview</h2>
+      <PageHeader title="Dashboard Overview" icon="fas fa-chart-pie" />
 
       {/* 统计卡片 */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
@@ -64,13 +61,13 @@ export default function DashboardPage() {
           /* 骨架屏占位 */
           <>
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+              <div key={i} className="bg-surface rounded-xl shadow-sm p-6 border border-line">
                 <div className="flex items-center justify-between">
                   <div className="space-y-3 flex-1">
-                    <div className="h-3.5 skeleton-shimmer rounded w-24" />
-                    <div className="h-8 skeleton-shimmer rounded w-16" />
+                    <Skeleton className="h-3.5 rounded w-24" />
+                    <Skeleton className="h-8 rounded w-16" />
                   </div>
-                  <div className="w-12 h-12 rounded-lg skeleton-shimmer flex-shrink-0" />
+                  <Skeleton className="w-12 h-12 rounded-lg flex-shrink-0" />
                 </div>
               </div>
             ))}
@@ -78,11 +75,11 @@ export default function DashboardPage() {
         ) : (
         <>
         {/* Total Apps */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/apps')}>
+        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/apps')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-500 text-sm">Total Apps</p>
-              <p className="text-3xl font-bold text-gray-800">
+              <p className="text-ink-muted text-sm">Total Apps</p>
+              <p className="text-3xl font-bold text-ink">
                 {dashboard?.total_apps ?? 0}
               </p>
             </div>
@@ -93,10 +90,10 @@ export default function DashboardPage() {
         </div>
 
         {/* Online Instances */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/instances')}>
+        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/instances')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-500 text-sm">Online Instances</p>
+              <p className="text-ink-muted text-sm">Online Instances</p>
               <p className="text-3xl font-bold text-green-600">
                 {dashboard?.online_instances ?? 0}
               </p>
@@ -106,8 +103,8 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="mt-3 flex gap-4 text-sm">
-            <span className="text-gray-500">
-              Total: <span className="text-gray-700">{dashboard?.total_instances ?? 0}</span>
+            <span className="text-ink-muted">
+              Total: <span className="text-ink-soft">{dashboard?.total_instances ?? 0}</span>
             </span>
             <span className="text-red-500">
               Offline: {(dashboard?.total_instances ?? 0) - (dashboard?.online_instances ?? 0)}
@@ -116,11 +113,11 @@ export default function DashboardPage() {
         </div>
 
         {/* Total Services */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/services')}>
+        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/services')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-500 text-sm">Total Services</p>
-              <p className="text-3xl font-bold text-gray-800">
+              <p className="text-ink-muted text-sm">Total Services</p>
+              <p className="text-3xl font-bold text-ink">
                 {dashboard?.total_services ?? 0}
               </p>
             </div>
@@ -130,11 +127,11 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Pending Tasks */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/tasks')}>
+        {/* Pending Tasks — 跳到实例页的任务 Tab（无独立 /tasks 路由） */}
+        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/instances')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-500 text-sm">Pending Tasks</p>
+              <p className="text-ink-muted text-sm">Pending Tasks</p>
               <p className="text-3xl font-bold text-yellow-500">
                 {dashboard?.pending_tasks ?? 0}
               </p>
@@ -156,8 +153,8 @@ export default function DashboardPage() {
       {/* 下半部分：Quick Actions + 系统信息 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Quick Actions — 占 2 列 */}
-        <div className="lg:col-span-2 bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+        <div className="lg:col-span-2 bg-surface rounded-xl shadow-sm p-6 border border-line">
+          <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
             <i className="fas fa-bolt text-yellow-500" />
             Quick Actions
           </h3>
@@ -176,67 +173,67 @@ export default function DashboardPage() {
         </div>
 
         {/* 系统信息 — 占 1 列 */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line">
+          <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
             <i className="fas fa-info-circle text-blue-500" />
             System Info
           </h3>
           <div className="space-y-3">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Status</span>
+              <span className="text-ink-muted">Status</span>
               <span className="flex items-center gap-1.5 text-green-600 font-medium">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
                 Healthy
               </span>
             </div>
-            <div className="border-t border-gray-100" />
+            <div className="border-t border-line" />
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Apps</span>
-              <span className="text-gray-700 font-medium">{dashboard?.total_apps ?? 0}</span>
+              <span className="text-ink-muted">Apps</span>
+              <span className="text-ink-soft font-medium">{dashboard?.total_apps ?? 0}</span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Instances</span>
-              <span className="text-gray-700 font-medium">
+              <span className="text-ink-muted">Instances</span>
+              <span className="text-ink-soft font-medium">
                 <span className="text-green-600">{dashboard?.online_instances ?? 0}</span>
-                <span className="text-gray-400 mx-1">/</span>
+                <span className="text-ink-faint mx-1">/</span>
                 {dashboard?.total_instances ?? 0}
               </span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Services</span>
-              <span className="text-gray-700 font-medium">{dashboard?.total_services ?? 0}</span>
+              <span className="text-ink-muted">Services</span>
+              <span className="text-ink-soft font-medium">{dashboard?.total_services ?? 0}</span>
             </div>
-            <div className="border-t border-gray-100" />
+            <div className="border-t border-line" />
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Auto Refresh</span>
-              <span className="text-gray-700 font-medium">30s</span>
+              <span className="text-ink-muted">Auto Refresh</span>
+              <span className="text-ink-soft font-medium">30s</span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Version</span>
-              <span className="text-gray-400 font-mono text-xs">v1.0.0</span>
+              <span className="text-ink-muted">Version</span>
+              <span className="text-ink-faint font-mono text-xs">v1.0.0</span>
             </div>
           </div>
         </div>
       </div>
 
       {/* 健康度概览 */}
-      <div className="mt-6 bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-        <h3 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+      <div className="mt-6 bg-surface rounded-xl shadow-sm p-6 border border-line">
+        <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
           <i className="fas fa-heartbeat text-red-500" />
           Health Overview
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Instance 健康度 */}
-          <div className="bg-gray-50 rounded-lg p-4">
+          <div className="bg-canvas rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-700">Instance Health</span>
+              <span className="text-sm font-medium text-ink-soft">Instance Health</span>
               <span className="text-sm font-bold text-green-600">
                 {dashboard?.total_instances
                   ? Math.round(((dashboard?.online_instances ?? 0) / dashboard.total_instances) * 100)
                   : 0}%
               </span>
             </div>
-            <div className="w-full bg-gray-200 rounded-full h-2">
+            <div className="w-full bg-line rounded-full h-2">
               <div
                 className="bg-green-500 h-2 rounded-full transition-all duration-500"
                 style={{
@@ -248,15 +245,15 @@ export default function DashboardPage() {
                 }}
               />
             </div>
-            <p className="text-xs text-gray-500 mt-1.5">
+            <p className="text-xs text-ink-muted mt-1.5">
               {dashboard?.online_instances ?? 0} online / {dashboard?.total_instances ?? 0} total
             </p>
           </div>
 
           {/* Task 成功率 */}
-          <div className="bg-gray-50 rounded-lg p-4">
+          <div className="bg-canvas rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-700">Task Queue</span>
+              <span className="text-sm font-medium text-ink-soft">Task Queue</span>
               <span className="text-sm font-bold text-yellow-600">
                 {dashboard?.pending_tasks ?? 0} pending
               </span>
@@ -284,25 +281,25 @@ export default function DashboardPage() {
           </div>
 
           {/* Observability 状态 */}
-          <div className="bg-gray-50 rounded-lg p-4">
+          <div className="bg-canvas rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-700">Observability</span>
+              <span className="text-sm font-medium text-ink-soft">Observability</span>
             </div>
             <div className="space-y-1.5">
-              <button onClick={() => navigate('/traces')} className="w-full flex items-center gap-2 text-xs text-gray-600 hover:text-primary-600 transition-colors">
+              <button onClick={() => navigate('/traces')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-route w-4 text-center" />
                 <span>Traces — Distributed Tracing</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-gray-400" />
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
               </button>
-              <button onClick={() => navigate('/metrics')} className="w-full flex items-center gap-2 text-xs text-gray-600 hover:text-primary-600 transition-colors">
+              <button onClick={() => navigate('/metrics')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-chart-line w-4 text-center" />
                 <span>Metrics — RED Dashboard</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-gray-400" />
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
               </button>
-              <button onClick={() => navigate('/service-map')} className="w-full flex items-center gap-2 text-xs text-gray-600 hover:text-primary-600 transition-colors">
+              <button onClick={() => navigate('/services')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-project-diagram w-4 text-center" />
-                <span>Service Map — Topology</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-gray-400" />
+                <span>Services — Registry &amp; Config</span>
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
               </button>
             </div>
           </div>

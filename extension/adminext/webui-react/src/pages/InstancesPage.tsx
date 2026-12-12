@@ -14,10 +14,12 @@ import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense } fro
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
+import PageHeader from '@/components/PageHeader';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
 import type { Instance, App, AppService, ApiError } from '@/types/api';
+import { Skeleton } from '@/components/ui/skeleton';
 
 // 懒加载终端面板（包含 xterm.js，约 200KB）
 const TerminalPanel = lazy(() => import('@/components/Terminal/TerminalPanel'));
@@ -30,7 +32,7 @@ type DetailTab = 'overview' | 'tasks';
 const STAT_ITEMS: { label: string; filter: StatusFilter; icon: string; activeColor: string; dotColor: string }[] = [
   { label: 'All',     filter: 'all',              icon: 'fas fa-layer-group', activeColor: 'text-blue-600 bg-blue-50 ring-blue-200',     dotColor: 'bg-gray-400' },
   { label: 'Online',  filter: 'online',           icon: 'fas fa-circle',      activeColor: 'text-green-600 bg-green-50 ring-green-200',  dotColor: 'bg-green-500' },
-  { label: 'Offline', filter: 'offline',          icon: 'fas fa-circle',      activeColor: 'text-gray-600 bg-gray-100 ring-gray-300',    dotColor: 'bg-gray-300' },
+  { label: 'Offline', filter: 'offline',          icon: 'fas fa-circle',      activeColor: 'text-ink-soft bg-canvas ring-line-strong',    dotColor: 'bg-gray-300' },
   { label: 'Arthas',  filter: 'arthas_ready',     icon: 'fas fa-bug',         activeColor: 'text-purple-600 bg-purple-50 ring-purple-200', dotColor: 'bg-purple-500' },
   { label: 'N/A',     filter: 'arthas_not_ready', icon: 'fas fa-unlink',      activeColor: 'text-orange-600 bg-orange-50 ring-orange-200', dotColor: 'bg-orange-400' },
   { label: 'Local -D', filter: 'local_override',   icon: 'fas fa-file-code',   activeColor: 'text-amber-700 bg-amber-50 ring-amber-200',  dotColor: 'bg-amber-500' },
@@ -338,73 +340,68 @@ export default function InstancesPage() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* ═══ 顶部栏：标题 + 级联筛选 + 统计 + 刷新（单行） ═══ */}
-      <div className="flex-shrink-0 flex items-center gap-4 pb-2">
-        {/* 标题 */}
-        <h2 className="text-base font-bold text-gray-800 whitespace-nowrap">Instances</h2>
-
-        {/* 分隔线 */}
-        <div className="w-px h-5 bg-gray-200 flex-shrink-0" />
-
-        {/* 级联筛选 */}
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <SearchableSelect
-            options={appOptions}
-            value={selectedAppId}
-            onChange={handleAppChange}
-            placeholder="App..."
-            searchKeys={['label', 'description']}
-            loading={appsLoading}
-            className="w-44"
-          />
-          <i className="fas fa-chevron-right text-gray-300 text-[8px] flex-shrink-0" />
-          <SearchableSelect
-            options={serviceOptions}
-            value={selectedServiceName}
-            onChange={handleServiceChange}
-            placeholder="Service..."
-            searchKeys={['label', 'description']}
-            loading={servicesLoading}
-            disabled={!selectedAppId}
-            className="w-56"
-          />
-        </div>
-
-        {/* 弹性空间 */}
-        <div className="flex-1" />
-
-        {/* 实例计数 */}
-        <span className="text-[11px] text-gray-400 tabular-nums whitespace-nowrap">
-          <span className="font-bold text-gray-600">{filteredInstances.length}</span> instances
-        </span>
-
-        {/* 刷新按钮 */}
-        <button
-          onClick={() => {
-            loadApps(false);
-            refreshCurrentSelection();
-          }}
-          className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition"
-          title="Refresh"
-        >
-          <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
-        </button>
-      </div>
+      {/* ═══ 顶部栏：PageHeader 统一操作区（单行） ═══ */}
+      <PageHeader
+        compact
+        title="Instances"
+        icon="fas fa-server"
+        className="flex-shrink-0 pb-2"
+        actions={
+          <>
+            <div className="w-px h-5 bg-line flex-shrink-0" />
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <SearchableSelect
+                options={appOptions}
+                value={selectedAppId}
+                onChange={handleAppChange}
+                placeholder="App..."
+                searchKeys={['label', 'description']}
+                loading={appsLoading}
+                className="w-44"
+              />
+              <i className="fas fa-chevron-right text-ink-faint text-[8px] flex-shrink-0" />
+              <SearchableSelect
+                options={serviceOptions}
+                value={selectedServiceName}
+                onChange={handleServiceChange}
+                placeholder="Service..."
+                searchKeys={['label', 'description']}
+                loading={servicesLoading}
+                disabled={!selectedAppId}
+                className="w-56"
+              />
+            </div>
+            <span className="text-[11px] text-ink-faint tabular-nums whitespace-nowrap">
+              <span className="font-bold text-ink-soft">{filteredInstances.length}</span> instances
+            </span>
+            <button
+              onClick={() => {
+                loadApps(false);
+                refreshCurrentSelection();
+              }}
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+              title="Refresh"
+            >
+              <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
+            </button>
+          </>
+        }
+      />
 
       {/* ═══ 主体：左右两栏 ═══ */}
       <div className="flex-1 flex gap-2.5 min-h-0">
         {/* ── 左侧：实例列表面板 ── */}
-        <div className="w-64 flex-shrink-0 flex flex-col bg-white border border-gray-200/80 rounded-xl overflow-hidden">
+        <div className="w-64 flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
           {/* 搜索框 */}
           <div className="flex-shrink-0 p-2.5 border-b border-gray-100">
             <div className="relative">
-              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-300 text-[10px]" />
+              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint text-[10px]" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search ID, Host, IP..."
-                className="w-full pl-7 pr-3 py-1.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-gray-50/50 placeholder:text-gray-300 transition"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-faint transition"
               />
             </div>
           </div>
@@ -423,7 +420,7 @@ export default function InstancesPage() {
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
                     isActive
                       ? `${stat.activeColor} ring-1`
-                      : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
+                      : 'text-ink-faint hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${stat.label}: ${count}`}
                 >
@@ -440,10 +437,10 @@ export default function InstancesPage() {
               <div className="p-2 space-y-1">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-50" style={{ animationDelay: `${i * 80}ms` }}>
-                    <div className="w-6 h-6 rounded-md skeleton-shimmer flex-shrink-0" />
+                    <Skeleton className="w-6 h-6 rounded-md flex-shrink-0" />
                     <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="h-3 skeleton-shimmer rounded w-3/4" />
-                      <div className="h-2 skeleton-shimmer rounded w-1/2" />
+                      <Skeleton className="h-3 rounded w-3/4" />
+                      <Skeleton className="h-2 rounded w-1/2" />
                     </div>
                   </div>
                 ))}
@@ -453,32 +450,32 @@ export default function InstancesPage() {
                 <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-cube text-blue-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">暂无应用</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">还没有注册任何应用<br/>实例上线后将自动注册</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">暂无应用</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">还没有注册任何应用<br/>实例上线后将自动注册</p>
               </div>
             ) : emptyReason === 'no_services' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-sitemap text-amber-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">该应用下暂无服务</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">请选择其他应用<br/>或等待服务注册</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">该应用下暂无服务</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">请选择其他应用<br/>或等待服务注册</p>
               </div>
             ) : emptyReason === 'no_instances' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-green-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-server text-green-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">该服务下暂无实例</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">实例上线后将自动出现</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">该服务下暂无实例</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">实例上线后将自动出现</p>
               </div>
             ) : emptyReason === 'search_empty' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-purple-50 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-search text-purple-300 text-xl" />
                 </div>
-                <p className="text-xs font-semibold text-gray-500 mb-1">没有匹配的实例</p>
-                <p className="text-[10px] text-gray-400 leading-relaxed">尝试调整搜索条件或筛选状态</p>
+                <p className="text-xs font-semibold text-ink-muted mb-1">没有匹配的实例</p>
+                <p className="text-[10px] text-ink-faint leading-relaxed">尝试调整搜索条件或筛选状态</p>
                 {search && (
                   <button
                     onClick={() => setSearch('')}
@@ -508,14 +505,14 @@ export default function InstancesPage() {
                       className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-gray-50 ${
                         isSelected
                           ? 'bg-blue-50/80 border-l-[3px] border-l-blue-500'
-                          : 'hover:bg-gray-50/80 border-l-[3px] border-l-transparent'
+                          : 'hover:bg-canvas/80 border-l-[3px] border-l-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2">
                         {/* 状态指示器 */}
                         <div className="relative flex-shrink-0">
                           <div className={`w-6 h-6 rounded-md flex items-center justify-center text-[9px] ${
-                            isOnline ? 'bg-green-50 text-green-500' : 'bg-gray-50 text-gray-300'
+                            isOnline ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
                           }`}>
                             <i className="fas fa-server" />
                           </div>
@@ -526,7 +523,7 @@ export default function InstancesPage() {
                         {/* 信息 */}
                         <div className="overflow-hidden flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-gray-700'}`}>
+                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-ink-soft'}`}>
                               {inst.hostname || inst.agent_id.substring(0, 12)}
                             </span>
                             <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
@@ -534,11 +531,11 @@ export default function InstancesPage() {
                             }`} />
                           </div>
                           <div className="flex items-center gap-1 mt-0.5">
-                            <span className="text-[9px] text-gray-400 font-mono truncate">
+                            <span className="text-[9px] text-ink-faint font-mono truncate">
                               {inst.ip || '0.0.0.0'}
                             </span>
                             <span className="text-[8px] text-gray-200">·</span>
-                            <span className="text-[9px] text-gray-400 truncate">
+                            <span className="text-[9px] text-ink-faint truncate">
                               {formatRelativeTime(inst.last_heartbeat)}
                             </span>
                           </div>
@@ -553,7 +550,7 @@ export default function InstancesPage() {
         </div>
 
         {/* ── 右侧：详情面板 ── */}
-        <div className="flex-1 flex flex-col bg-white border border-gray-200/80 rounded-xl overflow-hidden min-w-0">
+        <div className="flex-1 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden min-w-0">
           {selectedInstance ? (
             <>
               {/* 紧凑头部：实例摘要 + Tab + 操作按钮 */}
@@ -571,24 +568,24 @@ export default function InstancesPage() {
                       )}
                     </div>
                     {/* 名称 + 标签 */}
-                    <h3 className="text-sm font-bold text-gray-800 truncate">
+                    <h3 className="text-sm font-bold text-ink truncate">
                       {selectedInstance.hostname || selectedInstance.agent_id.substring(0, 16)}
                     </h3>
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase flex-shrink-0 ${
                       selectedInstance.status?.state === 'online'
                         ? 'bg-green-50 text-green-600'
-                        : 'bg-gray-100 text-gray-400'
+                        : 'bg-canvas text-ink-faint'
                     }`}>
                       {selectedInstance.status?.state === 'online' ? 'online' : 'offline'}
                     </span>
                     {!!selectedInstance.arthas_tunnel_agent_id && (
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-600 flex-shrink-0">arthas</span>
                     )}
-                    <span className="text-[10px] text-gray-400 flex-shrink-0">v{selectedInstance.version || '?'}</span>
+                    <span className="text-[10px] text-ink-faint flex-shrink-0">v{selectedInstance.version || '?'}</span>
                     {/* Agent ID（可复制） */}
                     <div className="flex items-center gap-1 overflow-hidden ml-1">
-                      <code className="text-[9px] font-mono text-gray-300 truncate">{selectedInstance.agent_id}</code>
-                      <button onClick={() => copyToClipboard(selectedInstance.agent_id)} className="text-gray-300 hover:text-blue-500 transition flex-shrink-0">
+                      <code className="text-[9px] font-mono text-ink-faint truncate">{selectedInstance.agent_id}</code>
+                      <button onClick={() => copyToClipboard(selectedInstance.agent_id)} className="text-ink-faint hover:text-blue-500 transition flex-shrink-0">
                         <i className="fas fa-copy text-[8px]" />
                       </button>
                     </div>
@@ -612,7 +609,7 @@ export default function InstancesPage() {
                     <button
                       onClick={() => handleUnregister(selectedInstance)}
                       disabled={selectedInstance.status?.state === 'online'}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-gray-300 hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
                       title="Remove instance"
                     >
                       <i className="fas fa-trash-alt text-[10px]" />
@@ -632,7 +629,7 @@ export default function InstancesPage() {
                       className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
                         activeTab === tab.id
                           ? 'border-blue-500 text-blue-600'
-                          : 'border-transparent text-gray-400 hover:text-gray-600'
+                          : 'border-transparent text-ink-faint hover:text-ink'
                       }`}
                     >
                       <i className={`${tab.icon} mr-1 text-[9px]`} />
@@ -664,21 +661,21 @@ export default function InstancesPage() {
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-rocket text-blue-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">欢迎使用实例管理</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">当前还没有注册任何应用，请先部署并启动您的服务实例，系统将自动完成注册。</p>
-                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-gray-300">
+                  <p className="text-sm font-semibold text-ink-soft mb-1">欢迎使用实例管理</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">当前还没有注册任何应用，请先部署并启动您的服务实例，系统将自动完成注册。</p>
+                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-faint">
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
                       <span>部署应用</span>
                     </div>
                     <i className="fas fa-chevron-right text-[6px]" />
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-heartbeat text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-heartbeat text-[8px]" /></span>
                       <span>自动注册</span>
                     </div>
                     <i className="fas fa-chevron-right text-[6px]" />
                     <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-md bg-gray-50 flex items-center justify-center"><i className="fas fa-cog text-[8px]" /></span>
+                      <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cog text-[8px]" /></span>
                       <span>开始管理</span>
                     </div>
                   </div>
@@ -688,32 +685,32 @@ export default function InstancesPage() {
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-sitemap text-amber-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">该应用下暂无服务</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">应用 <span className="font-semibold text-gray-500">{apps.find(a => a.id === selectedAppId)?.name || selectedAppId}</span> 下还没有注册任何服务，请尝试选择其他应用或等待服务上线。</p>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">该应用下暂无服务</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">应用 <span className="font-semibold text-ink-muted">{apps.find(a => a.id === selectedAppId)?.name || selectedAppId}</span> 下还没有注册任何服务，请尝试选择其他应用或等待服务上线。</p>
                 </div>
               ) : emptyReason === 'no_instances' ? (
                 <div className="text-center max-w-xs">
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-green-50 to-emerald-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-server text-green-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">该服务下暂无实例</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">服务 <span className="font-semibold text-gray-500">{selectedServiceName}</span> 下目前没有在线实例，实例启动后将自动出现在列表中。</p>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">该服务下暂无实例</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">服务 <span className="font-semibold text-ink-muted">{selectedServiceName}</span> 下目前没有在线实例，实例启动后将自动出现在列表中。</p>
                 </div>
               ) : emptyReason === 'search_empty' ? (
                 <div className="text-center max-w-xs">
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-50 to-fuchsia-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
                     <i className="fas fa-search text-purple-400 text-2xl" />
                   </div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">没有匹配的实例</p>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">当前筛选条件下没有找到实例，请尝试调整搜索关键词或重置筛选条件。</p>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">没有匹配的实例</p>
+                  <p className="text-[11px] text-ink-faint leading-relaxed">当前筛选条件下没有找到实例，请尝试调整搜索关键词或重置筛选条件。</p>
                 </div>
               ) : (
                 <div className="text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-gray-50 flex items-center justify-center mx-auto mb-3">
-                    <i className="fas fa-mouse-pointer text-gray-300 text-lg" />
+                  <div className="w-12 h-12 rounded-2xl bg-canvas flex items-center justify-center mx-auto mb-3">
+                    <i className="fas fa-mouse-pointer text-ink-faint text-lg" />
                   </div>
-                  <p className="text-sm text-gray-400 font-medium">选择一个实例</p>
-                  <p className="text-[10px] text-gray-300 mt-1">查看详情、管理任务等</p>
+                  <p className="text-sm text-ink-faint font-medium">选择一个实例</p>
+                  <p className="text-[10px] text-ink-faint mt-1">查看详情、管理任务等</p>
                 </div>
               )}
             </div>
@@ -725,7 +722,7 @@ export default function InstancesPage() {
       {terminalInstance && (
         <Suspense fallback={
           <div className="fixed inset-4 z-[80] bg-gray-900 rounded-xl shadow-2xl flex items-center justify-center">
-            <div className="text-gray-400 flex items-center gap-3">
+            <div className="text-ink-faint flex items-center gap-3">
               <i className="fas fa-spinner fa-spin text-xl" />
               <span className="text-sm">Loading terminal...</span>
             </div>
@@ -767,11 +764,11 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
         <div className={`p-3 rounded-lg border ${
           !!instance.arthas_tunnel_agent_id
             ? 'bg-purple-50/50 border-purple-200/60'
-            : 'bg-gray-50 border-gray-100'
+            : 'bg-canvas border-gray-100'
         }`}>
           <div className="flex items-center gap-2.5">
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-              !!instance.arthas_tunnel_agent_id ? 'bg-purple-100 text-purple-600' : 'bg-gray-100 text-gray-400'
+              !!instance.arthas_tunnel_agent_id ? 'bg-purple-100 text-purple-600' : 'bg-canvas text-ink-faint'
             }`}>
               <i className="fas fa-bug text-xs" />
             </div>
@@ -781,7 +778,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
                   !!instance.arthas_tunnel_agent_id ? 'bg-purple-500' : 'bg-gray-300'
                 }`} />
                 <span className={`text-[11px] font-semibold ${
-                  !!instance.arthas_tunnel_agent_id ? 'text-purple-700' : 'text-gray-500'
+                  !!instance.arthas_tunnel_agent_id ? 'text-purple-700' : 'text-ink-muted'
                 }`}>
                   {!!instance.arthas_tunnel_agent_id ? 'Tunnel Connected' : 'Tunnel Not Connected'}
                 </span>
@@ -793,14 +790,14 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
                         ? 'bg-primary-50 text-primary-700'
                         : instance.arthas_tunnel_source === 'derived'
                           ? 'bg-success-50 text-success-600'
-                          : 'bg-gray-100 text-gray-600'
+                          : 'bg-canvas text-ink-soft'
                   }`}>
                     {instance.arthas_tunnel_source === 'local' ? 'local -D' : instance.arthas_tunnel_source}
                   </span>
                 )}
               </div>
               {instance.ops_revision_applied && (
-                <div className="mt-1 text-[10px] text-gray-400">
+                <div className="mt-1 text-[10px] text-ink-faint">
                   Ops revision: {instance.ops_revision_applied}
                 </div>
               )}
@@ -815,14 +812,14 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
         {Object.keys(instance.labels || {}).length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
             {Object.entries(instance.labels || {}).map(([key, val]) => (
-              <div key={key} className="p-2 bg-gray-50 rounded-lg border border-gray-100 overflow-hidden">
-                <div className="text-[9px] text-gray-400 font-mono truncate">{key}</div>
-                <div className="text-[11px] font-medium text-gray-700 mt-0.5 truncate">{val}</div>
+              <div key={key} className="p-2 bg-canvas rounded-lg border border-gray-100 overflow-hidden">
+                <div className="text-[9px] text-ink-faint font-mono truncate">{key}</div>
+                <div className="text-[11px] font-medium text-ink-soft mt-0.5 truncate">{val}</div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-gray-400 bg-gray-50 border border-gray-100 rounded-lg p-3 text-center">
+          <div className="text-[11px] text-ink-faint bg-canvas border border-gray-100 rounded-lg p-3 text-center">
             <i className="fas fa-inbox text-gray-200 text-sm block mb-1" />
             No metadata
           </div>
@@ -833,24 +830,24 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
       <section>
         <SectionTitle icon="fas fa-clock" title="Lifecycle" />
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Start Time</p>
-            <p className="text-[11px] text-gray-700">{formatTimestamp(instance.start_time)}</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Start Time</p>
+            <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.start_time)}</p>
             {instance.start_time > 0 && (
               <p className="text-[10px] text-blue-600 mt-0.5 font-medium">up {formatUptime(instance.start_time)}</p>
             )}
           </div>
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Registered At</p>
-            <p className="text-[11px] text-gray-700">{formatTimestamp(instance.registered_at)}</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Registered At</p>
+            <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.registered_at)}</p>
           </div>
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Last Heartbeat</p>
-            <p className="text-[11px] text-gray-700">{formatTimestamp(instance.last_heartbeat)}</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Last Heartbeat</p>
+            <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.last_heartbeat)}</p>
             <p className="text-[10px] text-green-600 mt-0.5 font-medium">{formatRelativeTime(instance.last_heartbeat)}</p>
           </div>
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Status</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Status</p>
             <div className="flex items-center gap-1.5 mt-1">
               <div className="relative flex h-2 w-2">
                 {instance.status?.state === 'online' && (
@@ -861,7 +858,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
                 }`} />
               </div>
               <span className={`text-[11px] font-bold ${
-                instance.status?.state === 'online' ? 'text-green-600' : 'text-gray-500'
+                instance.status?.state === 'online' ? 'text-green-600' : 'text-ink-muted'
               }`}>
                 {instance.status?.state === 'online' ? 'Online' : 'Offline'}
               </span>
@@ -877,7 +874,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
 
 function SectionTitle({ icon, title }: { icon: string; title: string }) {
   return (
-    <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
+    <h4 className="text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2 flex items-center gap-1.5">
       <i className={`${icon} text-[8px]`} /> {title}
     </h4>
   );
@@ -887,16 +884,16 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
 
 function InfoCard({ label, value, mono = false, onCopy }: { label: string; value: string; mono?: boolean; onCopy?: () => void }) {
   return (
-    <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100 group">
+    <div className="bg-canvas p-2.5 rounded-lg border border-gray-100 group">
       <div className="flex items-center justify-between">
-        <p className="text-[9px] font-bold text-gray-400 uppercase">{label}</p>
+        <p className="text-[9px] font-bold text-ink-faint uppercase">{label}</p>
         {onCopy && (
-          <button onClick={onCopy} className="text-gray-300 hover:text-blue-500 transition opacity-0 group-hover:opacity-100">
+          <button onClick={onCopy} className="text-ink-faint hover:text-blue-500 transition opacity-0 group-hover:opacity-100">
             <i className="fas fa-copy text-[8px]" />
           </button>
         )}
       </div>
-      <p className={`text-gray-700 break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>{value}</p>
+      <p className={`text-ink-soft break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>{value}</p>
     </div>
   );
 }

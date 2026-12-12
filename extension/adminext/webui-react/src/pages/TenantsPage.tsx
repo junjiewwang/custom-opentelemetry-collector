@@ -8,12 +8,15 @@ import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
+import PageHeader from '@/components/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Tabs } from '@/components/ui/tabs';
+import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import type { Tenant, TenantAPIKey, TenantObservabilityQueryConfig } from '@/types/api';
 
@@ -275,29 +278,25 @@ export default function TenantsPage() {
 
   return (
     <div className="p-6">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">Tenants</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Multi-tenancy isolation: group apps into tenants and manage read-path API keys.
-          </p>
-        </div>
-        <button
-          onClick={openCreate}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
-        >
-          + New Tenant
-        </button>
-      </div>
+      <PageHeader
+        title="Tenants"
+        icon="fas fa-users"
+        description="Multi-tenancy isolation: group apps into tenants and manage read-path API keys."
+        spacing="none"
+        className="mb-4"
+        actions={
+          <Button onClick={openCreate}>+ New Tenant</Button>
+        }
+      />
 
       {loading ? (
-        <div className="text-gray-500 text-sm">Loading tenants…</div>
+        <div className="text-ink-muted text-sm">Loading tenants…</div>
       ) : tenants.length === 0 ? (
         <EmptyState title="No tenants" description="Create a tenant to start grouping apps for isolation." />
       ) : (
-        <div className="bg-white rounded-lg shadow overflow-x-auto">
+        <div className="bg-surface rounded-lg shadow overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead className="bg-gray-50 text-gray-600 text-left">
+            <thead className="bg-canvas text-ink-soft text-left">
               <tr>
                 <th className="px-4 py-3 font-medium">Name</th>
                 <th className="px-4 py-3 font-medium">ID</th>
@@ -309,44 +308,37 @@ export default function TenantsPage() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {tenants.map(t => (
-                <tr key={t.id} className="hover:bg-gray-50">
+                <tr key={t.id} className="hover:bg-canvas">
                   <td className="px-4 py-3">
-                    <div className="font-medium text-gray-800">{t.name}</div>
-                    <div className="text-xs text-gray-400">{t.description || '—'}</div>
+                    <div className="font-medium text-ink">{t.name}</div>
+                    <div className="text-xs text-ink-faint">{t.description || '—'}</div>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-gray-500">{t.id}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-ink-muted">{t.id}</td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs ${
-                        t.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'
-                      }`}
-                    >
+                    <Badge tone={t.status === 'active' ? 'green' : 'neutral'} className="text-xs">
                       {t.status}
-                    </span>
+                    </Badge>
                   </td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs ${
-                        t.capabilities?.dynamic_instrumentation === undefined
-                          ? 'bg-blue-100 text-blue-700'
-                          : t.capabilities.dynamic_instrumentation
-                            ? 'bg-green-100 text-green-700'
-                            : 'bg-gray-200 text-gray-600'
-                      }`}
+                    <Badge
+                      tone={t.capabilities?.dynamic_instrumentation === undefined
+                        ? 'blue'
+                        : t.capabilities.dynamic_instrumentation ? 'green' : 'neutral'}
+                      className="text-xs"
                     >
                       {t.capabilities?.dynamic_instrumentation === undefined
                         ? 'inherited'
                         : t.capabilities.dynamic_instrumentation
                           ? 'enabled'
                           : 'disabled'}
-                    </span>
+                    </Badge>
                   </td>
-                  <td className="px-4 py-3 text-gray-500">{formatDate(t.created_at)}</td>
+                  <td className="px-4 py-3 text-ink-muted">{formatDate(t.created_at)}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     <button onClick={() => openKeys(t)} className="text-blue-600 hover:underline mr-3">
                       Keys
                     </button>
-                    <button onClick={() => openEdit(t)} className="text-gray-600 hover:underline mr-3">
+                    <button onClick={() => openEdit(t)} className="text-ink-soft hover:underline mr-3">
                       Edit
                     </button>
                     <button onClick={() => deleteTenant(t)} className="text-red-600 hover:underline">
@@ -363,11 +355,11 @@ export default function TenantsPage() {
       {/* ── 创建 / 编辑模态框 ── */}
       {(showCreateModal || editTenant) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div
+          <Card
             role="dialog"
             aria-modal="true"
             aria-label={editTenant ? 'Edit tenant' : 'New tenant'}
-            className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-ui border border-line bg-surface shadow-ui"
+            className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden"
           >
             <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
               <div>
@@ -408,6 +400,7 @@ export default function TenantsPage() {
                   ]}
                   value={editTab}
                   onChange={(id) => setEditTab(id as 'basic' | 'capabilities' | 'query')}
+                  ariaLabel="Tenant settings sections"
                 />
               </div>
             )}
@@ -433,15 +426,15 @@ export default function TenantsPage() {
                   </Field>
                   {editTenant && (
                     <Field label="Status" htmlFor="tenant-status" hint="Disabled tenants cannot authenticate.">
-                      <select
+                      <Select
                         id="tenant-status"
                         value={formStatus}
                         onChange={e => setFormStatus(e.target.value as 'active' | 'disabled')}
-                        className="h-10 w-full rounded-ui border border-line bg-surface px-3 text-sm text-ink focus-visible:border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-100"
+                        className="h-10 w-full"
                       >
                         <option value="active">active</option>
                         <option value="disabled">disabled</option>
-                      </select>
+                      </Select>
                     </Field>
                   )}
                 </div>
@@ -538,19 +531,19 @@ export default function TenantsPage() {
                 </Button>
               </div>
             </footer>
-          </div>
+          </Card>
         </div>
       )}
 
       {/* ── Key 管理模态框 ── */}
       {keysTenant && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl w-[560px] p-6">
+          <div className="bg-surface rounded-lg shadow-xl w-[560px] p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">
                 API Keys — <span className="text-blue-600">{keysTenant.name}</span>
               </h2>
-              <button onClick={() => setKeysTenant(null)} className="text-gray-500 hover:text-gray-700 text-xl">
+              <button onClick={() => setKeysTenant(null)} className="text-ink-muted hover:text-ink text-xl">
                 ×
               </button>
             </div>
@@ -558,7 +551,7 @@ export default function TenantsPage() {
             {/* 新建 key */}
             <div className="flex items-end gap-2 mb-4 pb-4 border-b">
               <div className="flex-1">
-                <label className="block text-xs text-gray-600 mb-1">Key name</label>
+                <label className="block text-xs text-ink-soft mb-1">Key name</label>
                 <input
                   value={keyName}
                   onChange={e => setKeyName(e.target.value)}
@@ -567,7 +560,7 @@ export default function TenantsPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-gray-600 mb-1">Type</label>
+                <label className="block text-xs text-ink-soft mb-1">Type</label>
                 <select
                   value={keyType}
                   onChange={e => setKeyType(e.target.value as 'tk' | 'ok')}
@@ -577,17 +570,12 @@ export default function TenantsPage() {
                   <option value="ok">ok (operator)</option>
                 </select>
               </div>
-              <button
-                onClick={createKey}
-                className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
-              >
-                Create
-              </button>
+              <Button size="sm" onClick={createKey} className="text-sm h-auto">Create</Button>
             </div>
 
             {/* Scopes —— tk_ keys need explicit read scopes for query tools */}
             <div className="mb-4 -mt-1">
-              <div className="text-xs text-gray-600 mb-1">
+              <div className="text-xs text-ink-soft mb-1">
                 Scopes (tk_ keys only; super / ok_ keys are unrestricted)
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -597,7 +585,7 @@ export default function TenantsPage() {
                   ['trace:read', keyTraceRead, setKeyTraceRead],
                   ['log:read', keyLogRead, setKeyLogRead],
                 ] as const).map(([label, checked, setter]) => (
-                  <label key={label} className="flex items-center gap-1.5 text-xs text-gray-600">
+                  <label key={label} className="flex items-center gap-1.5 text-xs text-ink-soft">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -614,18 +602,18 @@ export default function TenantsPage() {
             {newPlainKey && (
               <div className="mb-4 p-3 bg-yellow-50 border border-yellow-300 rounded text-sm">
                 <div className="font-medium text-yellow-800 mb-1">Copy this key now — it won't be shown again:</div>
-                <code className="block font-mono text-xs break-all bg-white p-2 rounded">{newPlainKey}</code>
+                <code className="block font-mono text-xs break-all bg-surface p-2 rounded">{newPlainKey}</code>
               </div>
             )}
 
             {/* key 列表 */}
             {keysLoading ? (
-              <div className="text-sm text-gray-500">Loading keys…</div>
+              <div className="text-sm text-ink-muted">Loading keys…</div>
             ) : keys.length === 0 ? (
-              <div className="text-sm text-gray-400">No API keys yet.</div>
+              <div className="text-sm text-ink-faint">No API keys yet.</div>
             ) : (
               <table className="w-full text-sm">
-                <thead className="text-left text-gray-500 text-xs">
+                <thead className="text-left text-ink-muted text-xs">
                   <tr>
                     <th className="py-2">Name</th>
                     <th className="py-2">Type</th>
@@ -639,17 +627,13 @@ export default function TenantsPage() {
                     <tr key={k.id}>
                       <td className="py-2">{k.name}</td>
                       <td className="py-2">
-                        <span className="font-mono text-xs bg-gray-100 px-1.5 py-0.5 rounded">{k.key_type}</span>
+                        <span className="font-mono text-xs bg-canvas px-1.5 py-0.5 rounded">{k.key_type}</span>
                       </td>
-                      <td className="py-2 font-mono text-xs text-gray-500">{k.key_prefix}…</td>
+                      <td className="py-2 font-mono text-xs text-ink-muted">{k.key_prefix}…</td>
                       <td className="py-2">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-xs ${
-                            k.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'
-                          }`}
-                        >
+                        <Badge tone={k.status === 'active' ? 'green' : 'red'} className="text-xs">
                           {k.status}
-                        </span>
+                        </Badge>
                       </td>
                       <td className="py-2 text-right">
                         {k.status === 'active' && (

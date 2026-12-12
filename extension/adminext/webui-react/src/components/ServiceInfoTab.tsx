@@ -50,7 +50,7 @@ function formatRelativeTime(ts: string | undefined): string {
 
 function SectionTitle({ icon, title }: { icon: string; title: string }) {
   return (
-    <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
+    <h4 className="text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2 flex items-center gap-1.5">
       <i className={`${icon} text-[8px]`} /> {title}
     </h4>
   );
@@ -58,9 +58,9 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
 
 function InfoCard({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-      <p className="text-[9px] font-bold text-gray-400 uppercase">{label}</p>
-      <p className={`text-gray-700 break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>
+    <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+      <p className="text-[9px] font-bold text-ink-faint uppercase">{label}</p>
+      <p className={`text-ink-soft break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>
         {value || '-'}
       </p>
     </div>
@@ -182,7 +182,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
               value={descDraft}
               onChange={e => setDescDraft(e.target.value)}
               rows={3}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-gray-50/50 transition resize-none"
+              className="w-full px-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 transition resize-none"
               placeholder="Enter service description..."
               autoFocus
             />
@@ -197,16 +197,16 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
               <button
                 onClick={() => setEditingDesc(false)}
                 disabled={savingDesc}
-                className="px-3 py-1 bg-gray-100 text-gray-600 rounded-lg text-[11px] font-medium hover:bg-gray-200 transition"
+                className="px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition"
               >
                 Cancel
               </button>
             </div>
           </div>
         ) : (
-          <div className="bg-gray-50 border border-gray-100 rounded-lg p-3">
-            <p className="text-[11px] text-gray-600 whitespace-pre-wrap">
-              {service.description || <span className="text-gray-300 italic">No description</span>}
+          <div className="bg-canvas border border-gray-100 rounded-lg p-3">
+            <p className="text-[11px] text-ink-soft whitespace-pre-wrap">
+              {service.description || <span className="text-ink-faint italic">No description</span>}
             </p>
           </div>
         )}
@@ -231,11 +231,11 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
               value={tagsDraft}
               onChange={e => setTagsDraft(e.target.value)}
               rows={Math.max(3, Object.keys(tags).length + 1)}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs font-mono bg-gray-50/50 transition resize-none"
+              className="w-full px-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs font-mono bg-canvas/50 transition resize-none"
               placeholder="key=value (one per line)"
               autoFocus
             />
-            <p className="text-[9px] text-gray-400">One tag per line, format: <code className="bg-gray-100 px-1 rounded">key=value</code></p>
+            <p className="text-[9px] text-ink-faint">One tag per line, format: <code className="bg-canvas px-1 rounded">key=value</code></p>
             <div className="flex items-center gap-2">
               <button
                 onClick={saveTags}
@@ -247,7 +247,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
               <button
                 onClick={() => setEditingTags(false)}
                 disabled={savingTags}
-                className="px-3 py-1 bg-gray-100 text-gray-600 rounded-lg text-[11px] font-medium hover:bg-gray-200 transition"
+                className="px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition"
               >
                 Cancel
               </button>
@@ -256,14 +256,14 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
         ) : Object.keys(tags).length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
             {Object.entries(tags).map(([key, val]) => (
-              <div key={key} className="p-2 bg-gray-50 rounded-lg border border-gray-100 overflow-hidden">
-                <div className="text-[9px] text-gray-400 font-mono truncate">{key}</div>
-                <div className="text-[11px] font-medium text-gray-700 mt-0.5 truncate">{val}</div>
+              <div key={key} className="p-2 bg-canvas rounded-lg border border-gray-100 overflow-hidden">
+                <div className="text-[9px] text-ink-faint font-mono truncate">{key}</div>
+                <div className="text-[11px] font-medium text-ink-soft mt-0.5 truncate">{val}</div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-gray-400 bg-gray-50 border border-gray-100 rounded-lg p-3 text-center">
+          <div className="text-[11px] text-ink-faint bg-canvas border border-gray-100 rounded-lg p-3 text-center">
             <i className="fas fa-inbox text-gray-200 text-sm block mb-1" />
             No tags
           </div>
@@ -274,17 +274,17 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       <section>
         <SectionTitle icon="fas fa-clock" title="Lifecycle" />
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Created At</p>
-            <p className="text-[11px] text-gray-700">{formatTimestamp(service.created_at)}</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Created At</p>
+            <p className="text-[11px] text-ink-soft">{formatTimestamp(service.created_at)}</p>
           </div>
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Updated At</p>
-            <p className="text-[11px] text-gray-700">{formatTimestamp(service.updated_at)}</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Updated At</p>
+            <p className="text-[11px] text-ink-soft">{formatTimestamp(service.updated_at)}</p>
           </div>
-          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100 col-span-2">
-            <p className="text-[9px] font-bold text-gray-400 uppercase mb-0.5">Last Seen</p>
-            <p className="text-[11px] text-gray-700">
+          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100 col-span-2">
+            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Last Seen</p>
+            <p className="text-[11px] text-ink-soft">
               {formatTimestamp(service.last_seen_at)}
               {service.last_seen_at && (
                 <span className="text-[10px] text-green-600 ml-2 font-medium">

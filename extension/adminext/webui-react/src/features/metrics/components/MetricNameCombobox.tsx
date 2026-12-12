@@ -135,14 +135,14 @@ export default function MetricNameCombobox({
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         disabled={disabled}
-        className="w-full px-4 py-2 border border-gray-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+        className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
       />
 
       {/* Dropdown */}
       {isOpen && filtered.length > 0 && (
         <ul
           ref={listRef}
-          className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-50 max-h-60 overflow-y-auto"
+          className="absolute top-full left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg z-50 max-h-60 overflow-y-auto"
         >
           {filtered.map((name, i) => (
             <li
@@ -152,7 +152,7 @@ export default function MetricNameCombobox({
               className={`px-4 py-2 text-sm font-mono cursor-pointer truncate ${
                 i === highlightIndex
                   ? 'bg-primary-50 text-primary-700'
-                  : 'text-gray-700 hover:bg-gray-50'
+                  : 'text-ink-soft hover:bg-canvas'
               }`}
               // eslint-disable-next-line react/no-danger
               dangerouslySetInnerHTML={{ __html: highlightMatch(name, value) }}
@@ -163,7 +163,7 @@ export default function MetricNameCombobox({
 
       {/* No results */}
       {isOpen && value && filtered.length === 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-4 text-center text-sm text-gray-400">
+        <div className="absolute top-full left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg z-50 p-4 text-center text-sm text-ink-faint">
           No matching metrics
         </div>
       )}

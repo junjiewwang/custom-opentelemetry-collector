@@ -65,14 +65,14 @@ export default function RetentionEditModal({ open, signal, currentDays, onSave, 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="fixed inset-0 bg-black/30 backdrop-blur-sm" onClick={handleCancel} />
-      <div className="relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-sm p-6 z-10">
+      <div className="relative bg-surface rounded-xl shadow-2xl w-full max-w-sm p-6 z-10">
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+          <h3 className="text-base font-bold text-ink flex items-center gap-2">
             <i className={`fas ${SIGNAL_ICONS[signal]} ${SIGNAL_COLORS[signal]}`} />
             设置 {signalLabel(signal)} Retention
           </h3>
-          <button onClick={handleCancel} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300">
+          <button onClick={handleCancel} className="text-ink-faint hover:text-ink-soft">
             <i className="fas fa-times" />
           </button>
         </div>
@@ -85,7 +85,7 @@ export default function RetentionEditModal({ open, signal, currentDays, onSave, 
               className={`px-3 py-1.5 text-sm rounded-lg border transition-colors cursor-pointer ${
                 isPresetMatch(p.days)
                   ? 'bg-sky-600 text-white border-sky-600'
-                  : 'border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:border-sky-400'
+                  : 'border-line text-ink-soft hover:border-sky-400'
               }`}>
               {p.label}
             </button>
@@ -95,7 +95,7 @@ export default function RetentionEditModal({ open, signal, currentDays, onSave, 
             className={`px-3 py-1.5 text-sm rounded-lg border transition-colors cursor-pointer ${
               customOpen
                 ? 'bg-sky-600 text-white border-sky-600'
-                : 'border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400 hover:border-slate-400'
+                : 'border-line text-ink-muted hover:border-slate-400'
             }`}>
             自定义
           </button>
@@ -107,15 +107,15 @@ export default function RetentionEditModal({ open, signal, currentDays, onSave, 
             <input type="number" placeholder="30" autoFocus
               value={customVal}
               onChange={e => setCustomVal(e.target.value)}
-              className="w-20 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200" />
-            <span className="text-sm text-slate-500 dark:text-slate-400">天</span>
+              className="w-20 px-3 py-1.5 text-sm border border-line rounded-md bg-surface text-ink" />
+            <span className="text-sm text-ink-muted">天</span>
           </div>
         )}
 
         {/* Actions */}
         <div className="flex gap-2 justify-end">
           <button onClick={handleCancel}
-            className="px-4 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+            className="px-4 py-1.5 text-sm border border-line rounded-lg text-ink-soft hover:bg-canvas cursor-pointer">
             取消
           </button>
           <button onClick={handleConfirm} disabled={saving}

@@ -129,8 +129,8 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
   // 空状态
   if (!trace.spans || trace.spans.length === 0) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+      <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
           <i className="fas fa-table text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -139,35 +139,35 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
   }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
       {/* 搜索框 + 结果计数 */}
       <div className="flex items-center gap-3 mb-4">
         <div className="relative flex-1 max-w-md">
-          <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs" />
+          <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint text-xs" />
           <input
             type="text"
             placeholder="Filter by service, operation, or attribute..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-400 transition"
+            className="w-full pl-9 pr-4 py-2 text-sm border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-400 transition"
           />
           {search && (
             <button
               onClick={() => setSearch('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"
             >
               <i className="fas fa-times text-xs" />
             </button>
           )}
         </div>
-        <span className="text-xs text-gray-400">
+        <span className="text-xs text-ink-faint">
           {filteredSpans.length} / {flatSpans.length} spans
         </span>
       </div>
 
       {/* 表头 */}
-      <div className="border border-gray-200 rounded-lg overflow-hidden">
-        <div className="flex items-center bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-600">
+      <div className="border border-line rounded-lg overflow-hidden">
+        <div className="flex items-center bg-canvas border-b border-line text-xs font-semibold text-ink-soft">
           <div className="w-12 px-3 py-2.5 text-center">#</div>
           <div className="w-[160px] px-3 py-2.5">Service</div>
           <div className="flex-1 px-3 py-2.5">Operation</div>
@@ -211,7 +211,7 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
                       ? 'bg-primary-50 ring-1 ring-inset ring-primary-200'
                       : item.hasError
                         ? 'bg-red-50/40 hover:bg-red-50'
-                        : 'hover:bg-gray-50'
+                        : 'hover:bg-canvas'
                   }`}
                   style={{
                     position: 'absolute',
@@ -228,7 +228,7 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
                   }
                 >
                   {/* # */}
-                  <div className="w-12 px-3 py-2 text-center text-xs text-gray-400 tabular-nums">
+                  <div className="w-12 px-3 py-2 text-center text-xs text-ink-faint tabular-nums">
                     {item.index}
                   </div>
 
@@ -239,22 +239,22 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
                         className="w-2 h-2 rounded-full flex-shrink-0"
                         style={{ backgroundColor: getServiceColor(item.serviceName) }}
                       />
-                      <span className="text-gray-700 font-medium truncate">{item.serviceName}</span>
+                      <span className="text-ink-soft font-medium truncate">{item.serviceName}</span>
                     </span>
                   </div>
 
                   {/* Operation */}
-                  <div className="flex-1 px-3 py-2 truncate text-gray-600 font-mono text-xs">
+                  <div className="flex-1 px-3 py-2 truncate text-ink-soft font-mono text-xs">
                     {item.span.name}
                   </div>
 
                   {/* Duration */}
-                  <div className="w-[110px] px-3 py-2 text-right tabular-nums text-gray-700 font-medium">
+                  <div className="w-[110px] px-3 py-2 text-right tabular-nums text-ink-soft font-medium">
                     {formatDuration(item.durationNano)}
                   </div>
 
                   {/* Start Time */}
-                  <div className="w-[170px] px-3 py-2 text-right text-xs text-gray-500 tabular-nums">
+                  <div className="w-[170px] px-3 py-2 text-right text-xs text-ink-muted tabular-nums">
                     {formatTimestamp(item.startNano)}
                   </div>
 
@@ -279,7 +279,7 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
                         return (
                           <span
                             key={i}
-                            className="inline-block px-1.5 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded truncate max-w-[100px]"
+                            className="inline-block px-1.5 py-0.5 text-[10px] bg-canvas text-ink-soft rounded truncate max-w-[100px]"
                             title={`${attr.key}=${val}`}
                           >
                             {attr.key}={val}
@@ -287,7 +287,7 @@ export default function TraceSpanTableView({ trace }: TraceViewProps) {
                         );
                       })}
                       {attrs.length > 3 && (
-                        <span className="text-[10px] text-gray-400">
+                        <span className="text-[10px] text-ink-faint">
                           +{attrs.length - 3}
                         </span>
                       )}
@@ -335,11 +335,11 @@ function SortHeader({
   const isActive = activeField === field;
   return (
     <div
-      className={`${width} px-3 py-2.5 text-right cursor-pointer select-none hover:bg-gray-100 transition-colors flex items-center justify-end gap-1`}
+      className={`${width} px-3 py-2.5 text-right cursor-pointer select-none hover:bg-canvas transition-colors flex items-center justify-end gap-1`}
       onClick={() => onClick(field)}
     >
       <span>{label}</span>
-      <span className={`text-[10px] ${isActive ? 'text-primary-600' : 'text-gray-300'}`}>
+      <span className={`text-[10px] ${isActive ? 'text-primary-600' : 'text-ink-faint'}`}>
         {isActive ? (order === 'asc' ? '▲' : '▼') : '⇅'}
       </span>
     </div>

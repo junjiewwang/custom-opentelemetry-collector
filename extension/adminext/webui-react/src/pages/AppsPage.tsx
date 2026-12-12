@@ -9,7 +9,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
+import PageHeader from '@/components/PageHeader';
 import AppDetailDrawer from '@/components/AppDetailDrawer';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import type { App } from '@/types/api';
 import { copyText } from '@/utils/clipboard';
 
@@ -150,44 +153,44 @@ export default function AppsPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-gray-800">Applications</h2>
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center gap-2"
-        >
-          <i className="fas fa-plus" /> Create App
-        </button>
-      </div>
+      <PageHeader
+        title="Applications"
+        icon="fas fa-cube"
+        actions={
+          <Button onClick={() => setShowCreateModal(true)}>
+            <i className="fas fa-plus" /> Create App
+          </Button>
+        }
+      />
 
       {/* Apps Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+      <div className="bg-surface rounded-xl shadow-sm border border-gray-100 overflow-hidden">
         <table className="w-full">
-          <thead className="bg-gray-50 border-b border-gray-100">
+          <thead className="bg-canvas border-b border-gray-100">
             <tr>
-              <th className="px-6 py-4 text-left text-sm font-semibold text-gray-600">Name</th>
-              <th className="px-6 py-4 text-left text-sm font-semibold text-gray-600">Token</th>
-              <th className="px-6 py-4 text-left text-sm font-semibold text-gray-600">Status</th>
-              <th className="px-6 py-4 text-left text-sm font-semibold text-gray-600">Created</th>
-              <th className="px-6 py-4 text-right text-sm font-semibold text-gray-600">Actions</th>
+              <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Name</th>
+              <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Token</th>
+              <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Status</th>
+              <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Created</th>
+              <th className="px-6 py-4 text-right text-sm font-semibold text-ink-soft">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {apps.map((app) => (
-              <tr key={app.id} className="hover:bg-gray-50 transition">
+              <tr key={app.id} className="hover:bg-canvas transition">
                 <td className="px-6 py-4">
-                  <div className="font-medium text-gray-800">{app.name}</div>
-                  <div className="text-xs text-gray-400 font-mono">{app.id}</div>
+                  <div className="font-medium text-ink">{app.name}</div>
+                  <div className="text-xs text-ink-faint font-mono">{app.id}</div>
                 </td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2">
-                    <code className="text-sm bg-gray-100 px-2 py-1 rounded">
+                    <code className="text-sm bg-canvas px-2 py-1 rounded">
                       {app.token ? app.token.substring(0, 16) + '...' : '-'}
                     </code>
                     {app.token && (
                       <button
                         onClick={() => copyToClipboard(app.token)}
-                        className="text-gray-400 hover:text-gray-600"
+                        className="text-ink-faint hover:text-ink"
                         title="Copy token"
                       >
                         <i className="fas fa-copy" />
@@ -196,30 +199,28 @@ export default function AppsPage() {
                   </div>
                 </td>
                 <td className="px-6 py-4">
-                  <span className="px-2 py-1 bg-green-100 text-green-700 rounded-full text-sm">
-                    active
-                  </span>
+                  <Badge tone="green" className="px-2 py-1 text-sm">active</Badge>
                 </td>
-                <td className="px-6 py-4 text-sm text-gray-500">{formatDate(app.created_at)}</td>
+                <td className="px-6 py-4 text-sm text-ink-muted">{formatDate(app.created_at)}</td>
                 <td className="px-6 py-4 text-right">
                   <div className="flex items-center justify-end gap-2">
                     <button
                       onClick={() => setDrawerApp(app)}
-                      className="p-2 text-gray-400 hover:text-sky-600 transition"
+                      className="p-2 text-ink-faint hover:text-sky-600 transition"
                       title="Configure"
                     >
                       <i className="fas fa-cog" />
                     </button>
                     <button
                       onClick={() => openTokenModal(app)}
-                      className="p-2 text-gray-400 hover:text-yellow-500 transition"
+                      className="p-2 text-ink-faint hover:text-yellow-500 transition"
                       title="Manage Token"
                     >
                       <i className="fas fa-key" />
                     </button>
                     <button
                       onClick={() => deleteApp(app)}
-                      className="p-2 text-gray-400 hover:text-red-500 transition"
+                      className="p-2 text-ink-faint hover:text-red-500 transition"
                       title="Delete"
                     >
                       <i className="fas fa-trash" />
@@ -237,12 +238,9 @@ export default function AppsPage() {
                     description="Create your first application to start managing services."
                     size="lg"
                     action={
-                      <button
-                        onClick={() => setShowCreateModal(true)}
-                        className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition text-sm flex items-center gap-2"
-                      >
+                      <Button onClick={() => setShowCreateModal(true)}>
                         <i className="fas fa-plus" /> Create App
-                      </button>
+                      </Button>
                     }
                   />
                 </td>
@@ -258,44 +256,39 @@ export default function AppsPage() {
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => setShowCreateModal(false)} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
-            <h3 className="text-lg font-bold text-gray-800 mb-4">Create Application</h3>
+          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
+            <h3 className="text-lg font-bold text-ink mb-4">Create Application</h3>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">App Name *</label>
+                <label className="block text-sm font-medium text-ink-soft mb-1">App Name *</label>
                 <input
                   type="text"
                   value={newAppName}
                   onChange={(e) => setNewAppName(e.target.value)}
                   placeholder="my-service"
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   onKeyDown={(e) => e.key === 'Enter' && createApp()}
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                <label className="block text-sm font-medium text-ink-soft mb-1">Description</label>
                 <input
                   type="text"
                   value={newAppDesc}
                   onChange={(e) => setNewAppDesc(e.target.value)}
                   placeholder="Optional description"
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               </div>
             </div>
             <div className="flex gap-3 mt-6">
               <button
                 onClick={() => setShowCreateModal(false)}
-                className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition"
+                className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition"
               >
                 Cancel
               </button>
-              <button
-                onClick={createApp}
-                className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
-              >
-                Create
-              </button>
+              <Button onClick={createApp} className="flex-1">Create</Button>
             </div>
           </div>
         </div>
@@ -307,22 +300,22 @@ export default function AppsPage() {
       {showTokenModal && tokenApp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => setShowTokenModal(false)} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
-            <h3 className="text-lg font-bold text-gray-800 mb-1">Manage Token</h3>
-            <p className="text-sm text-gray-500 mb-4">{tokenApp.name}</p>
+          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
+            <h3 className="text-lg font-bold text-ink mb-1">Manage Token</h3>
+            <p className="text-sm text-ink-muted mb-4">{tokenApp.name}</p>
 
             <div className="space-y-4">
               {/* 当前 Token 展示 */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Current Token</label>
+                <label className="block text-sm font-medium text-ink-soft mb-1">Current Token</label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 text-xs bg-gray-100 px-3 py-2 rounded-lg font-mono break-all">
+                  <code className="flex-1 text-xs bg-canvas px-3 py-2 rounded-lg font-mono break-all">
                     {tokenApp.token || '-'}
                   </code>
                   {tokenApp.token && (
                     <button
                       onClick={() => copyToClipboard(tokenApp.token)}
-                      className="p-2 text-gray-400 hover:text-gray-600 transition"
+                      className="p-2 text-ink-faint hover:text-ink transition"
                       title="Copy"
                     >
                       <i className="fas fa-copy" />
@@ -333,16 +326,16 @@ export default function AppsPage() {
 
               {/* 自定义 Token */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Set Custom Token</label>
+                <label className="block text-sm font-medium text-ink-soft mb-1">Set Custom Token</label>
                 <input
                   type="text"
                   value={customToken}
                   onChange={(e) => setCustomToken(e.target.value)}
                   placeholder="Enter custom token..."
                   maxLength={MAX_TOKEN_LENGTH}
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
+                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
                 />
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="text-xs text-ink-faint mt-1">
                   {customToken.length}/{MAX_TOKEN_LENGTH} characters
                 </p>
               </div>
@@ -351,7 +344,7 @@ export default function AppsPage() {
             <div className="flex gap-3 mt-6">
               <button
                 onClick={() => setShowTokenModal(false)}
-                className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition"
+                className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition"
               >
                 Cancel
               </button>
