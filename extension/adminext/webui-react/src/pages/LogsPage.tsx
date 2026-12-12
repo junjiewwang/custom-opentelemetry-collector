@@ -8,12 +8,13 @@
  * - 统计面板（Severity 分布、时间直方图）
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
+import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { toTraceDetail, currentReferer } from '@/lib/drilldown';
 import type {
   LogRecord,
@@ -72,7 +73,11 @@ export default function LogsPage() {
   const [stats, setStats] = useState<LogStats | null>(null);
 
   // Available services (from trace services endpoint or log fields)
-  const [services, setServices] = useState<string[]>([]);
+  // 深链里的 service 先作为可选项，避免「筛选 Tag 已选中、下拉框显示全部」的矛盾。
+  const [services, setServices] = useState<string[]>(() => {
+    const fromURL = searchParams.get('service');
+    return fromURL ? [fromURL] : [];
+  });
 
   // Availability check
   const [logsAvailable, setLogsAvailable] = useState<boolean | null>(null);
@@ -88,7 +93,10 @@ export default function LogsPage() {
     apiClient.getTraceServices()
       .then(res => {
         if (res.data) {
-          setServices(res.data.map(s => s.name));
+          // 合并而非覆盖：接口响应可能晚于深链初始化，且不一定包含深链的 service。
+          setServices(prev => Array.from(new Set([
+            ...prev, ...res.data.map(s => s.name),
+          ])).sort());
         }
         setLogsAvailable(true);
       })
@@ -163,6 +171,48 @@ export default function LogsPage() {
       doSearch();
     }
   }, [searchParams, doSearch]);
+
+  // ========================================================================
+  // 筛选条件回显与单删（参考 tapm-web SpanAdvancedSearchNew）
+  // ========================================================================
+
+  const [pendingTagSearch, setPendingTagSearch] = useState(false);
+
+  // 依赖 doSearch（它本身依赖全部筛选 state），保证 state 落位后才发起新查询，
+  // 不用 setTimeout 猜测时序；doSearch 内部会把生效条件写回 URL。
+  useEffect(() => {
+    if (pendingTagSearch) {
+      setPendingTagSearch(false);
+      void doSearch(0);
+    }
+  }, [pendingTagSearch, doSearch]);
+
+  const filterTags: FilterTagItem[] = useMemo(() => {
+    const items: FilterTagItem[] = [];
+    if (queryInput) items.push({ key: 'query', label: '全文搜索', value: queryInput });
+    if (selectedService) items.push({ key: 'service', label: 'Service', value: selectedService });
+    if (selectedSeverities.length) items.push({ key: 'severity', label: 'Severity', value: selectedSeverities.join(', ') });
+    if (traceIdInput) items.push({ key: 'traceId', label: 'Trace ID', value: traceIdInput });
+    return items;
+  }, [queryInput, selectedService, selectedSeverities, traceIdInput]);
+
+  const removeLogFilter = useCallback((key: string) => {
+    switch (key) {
+      case 'query': setQueryInput(''); break;
+      case 'service': setSelectedService(''); break;
+      case 'severity': setSelectedSeverities([]); break;
+      case 'traceId': setTraceIdInput(''); break;
+    }
+    setPendingTagSearch(true);
+  }, []);
+
+  const clearLogFilters = useCallback(() => {
+    setQueryInput('');
+    setSelectedService('');
+    setSelectedSeverities([]);
+    setTraceIdInput('');
+    setPendingTagSearch(true);
+  }, []);
 
   // ========================================================================
   // Severity toggle
@@ -301,6 +351,13 @@ export default function LogsPage() {
             </select>
           </div>
         </div>
+
+        {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
+        <FilterTags
+          tags={filterTags}
+          onRemove={removeLogFilter}
+          onClear={clearLogFilters}
+        />
 
         {/* Search Button */}
         <div className="flex justify-end">

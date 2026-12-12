@@ -1368,4 +1368,91 @@ collector（18088），再执行 `--verify-only` 与 `test:e2e`。`scripts/verif
   referer 只记一层来源，不做链式回溯。
 - 未做「第十九批之后的批次」事项：可单删 Tag 筛选回显 / 保存视图、时间范围 4 套 UI 归一、
   `InstrumentationPage` 拆分、`ui/DataTable` addons。
-- 本批改动**未提交**。
+- 第十九批改动已提交（`97fa959`）。
+
+## 第二十批：可单删筛选 Tag 与 Metrics 可用性/tab 契约
+
+按第十九批给出的第 20 批范围实施 (5)+(7)。原计划的 (6)「4 套时间范围 UI 归一」**本批不做**，
+理由见「本批边界」：它需要独立的视觉基线比对，且其中两套是不同业务语义，硬合并会做成半吊子。
+
+### 起因（证据）
+
+1. Traces / Logs 两页的筛选条件散在表单里，用户要改一个条件得回到对应输入框；
+   URL 已有 `service`/`operation`/`tags`/`minDuration`/`maxDuration` 与
+   `query`/`service`/`severity`/`traceId`，但没有统一回显。
+2. `useMetricAvailability.ts` 三处 catch 静默置空；`checkAvailability` 失败只把
+   `available` 置 false，页面显示「不可用」却不给原因、也没有重试入口。
+3. `MetricsPage` 的 tab 只在 mount 时从 URL 读一次（`urlTab`），点 tab 不写回 URL，
+   刷新后退回默认 tab。
+
+### 借鉴 tapm-web 的设计点
+
+| tapm-web | 本批落地 |
+|---|---|
+| `tracing/span-search/SpanAdvancedSearchNew.tsx:126-308` 每个条件渲染成可单删 Tag、`getInitialSearchValues` 从 URL 反序列化 | `ui/FilterTags` 纯展示组件 + Traces/Logs 两页的 `filterTags` 派生；删除后真实重新查询并写回 URL |
+| `src/utils/url.ts` 的 URL 即状态 | `useUrlState.patch`；`MetricsPage` tab 切换写回 `?tab=`，刷新保持 |
+| 表级 `autotip({isError, onRetry})` 的错误态带重试 | `useMetricAvailability` 暴露 `error`/`retry`，不可用卡片显示失败原因与「重试检测」 |
+
+### 变更清单
+
+**新增**
+- `src/components/ui/filter-tags.tsx`：`FilterTags`（`data-slot="filter-tags"` / `filter-tag` /
+  `filter-tag-remove` / `filter-tags-clear`，`data-filter-key` 回显键）。语义令牌配色，
+  无条件时返回 null，不影响既有页面骨架。纯展示，不持有筛选状态。
+
+**修改**
+- `TracesPage.tsx`：派生 5 类筛选 Tag；`removeFilter` 同步清 state + `patch` 删 URL 键，
+  再借第十九批的 `pendingAutoSearch` effect **真实触发一次新查询**（不用 setTimeout）；
+  `clearFilters` 清条件与结果集、不再发起查询；新增 `mergeCurrentOption`，把深链的
+  service/operation 保留为下拉可选项（接口响应晚于 URL 初始化时用 ref 取最新值）。
+- `LogsPage.tsx`：派生 4 类筛选 Tag；`pendingTagSearch` effect 依赖 `doSearch`（其本身依赖
+  全部筛选 state）保证 state 落位后才重查，`doSearch` 内部把生效条件写回 URL；
+  services 初值纳入深链 service，接口响应改为合并而非覆盖。
+- `useMetricAvailability.ts`：暴露 `error: ApiError | null` 与 `retry()`；`attempt` 驱动重查、
+  序号防竞态；列表加载失败仍降为空数组（可选能力，不影响可用性判定）。
+- `MetricsPage.tsx`：不可用卡片增加 `metric-availability-error` 原因与
+  `metric-availability-retry` 按钮；`useUrlState` 替换只读 `useSearchParams`，
+  tab 切换 `patch({ tab })` 写回 URL。
+- `tests/verify.spec.ts`：新增 4 个用例（Traces/Logs 单删 → URL 收敛 + 真实重新查询、
+  Metrics 可用性失败原因与重试恢复、tab URL 双向与刷新保持），另在 Traces 用例中加
+  「下拉框与 Tag 回显一致」断言。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm ci` 恢复 lock 精确依赖后 `npm run build` | 通过，763 modules；vite 6.4.1、@playwright/test 1.66.0 |
+| `bash scripts/verify/run-e2e.sh --verify-only` | `OK: index.html + 3 assets match`（每次重建部署后均执行） |
+| `npm run test:e2e` | **41/41 通过**（6 theme + 35 verify，含 4 个新增） |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| 既有基线 | 5 页视觉基线、Storage/Ops 10 项、8 页标题对比度、操作区/弹层/契约/状态色/两态边界/第 19 批下钻护栏均未回归 |
+| **真实浏览器视觉与运行时检查**（Chrome 1440×900，light + dark，截图人工查看） | 亮色 chip `rgb(248,250,252)` / 边框 `rgb(226,232,240)` / 文字 `rgb(51,65,85)` / 圆角 6px / 12px；暗色 `rgb(15,23,42)` / `rgb(51,65,85)` / `rgb(203,213,225)`；`tagBarOverflow=false`、`bodyOverflow=false`；Traces/Logs/Metrics 截图布局正常 |
+| **实测发现并修复的两个真实问题** | ① 首轮截图显示 chip 为 `Service: svc-a` 而下拉框是「Select a service...」，追到 `loadServices` 异步回调捕获旧 `selectedService` 覆盖幂等补齐值，改用 ref + 合并修复；加断言后该用例先失败（`Expected "svc-a" / Received ""`），修复后通过。② Logs 截图同类不一致（「全部 Service」），services 初值纳入深链项 + 接口合并修复，复测 `SERVICE SELECT svc-a` |
+| 负向验证 | 临时去掉 `removeFilter` 的 `setPendingAutoSearch(true)`，严格重建前端 + 重编译 Go 二进制 + 重启后 `-g '筛选 Tag：Traces'` 精确失败（`searches.length` 期望 >1 实收 1，即"单删没有重新查询"）；恢复后 41/41 再次通过 |
+| 控制台 500 溯源 | 无 mock 巡检只有 `GET /api/v2/observability/metrics/names` 一条 500，为本地 ES 无 metrics 索引的既有数据问题（第十一批边界已记录）；注入「可用性失败」mock 时的 2 条 500 是测试自身注入，非本批回归 |
+
+**依赖漂移处理（如实记录）**：第十九批为跑 e2e 用 `npm install --no-save --no-package-lock
+@playwright/test@1.66.0` 装了测试运行器，但同时把 vite 从 lock 的 6.4.1 换成 6.4.6
+（"changed 94 packages"），导致首次构建出现 `TracesPage 652.06 kB > 650 kB` 的 chunk 警告。
+本批改用 `npm ci` 按 lock 精确安装（含 `@playwright/test`，它本就在 devDependencies 与 lock 中），
+恢复 vite 6.4.1 后警告消失，TracesPage 627.98 kB，与第十九批的 626.90 kB 一致。
+`package.json` / `package-lock.json` 均未改动。
+
+### 本批边界（如实记录）
+
+- **时间范围 4 套 UI 归一未做**（原计划 (6)，后置到第 21 批）。`TimeRangePicker`（Traces）
+  与 `TimeRangeSelector`（Metrics，含自动刷新）可合并，但 `LogsPage` 的内联预设是 5 档子集、
+  `StorageAdminPage` 的 `DAILY_RANGES` 是「按天用量」的 7/14/30 天业务语义而非通用时间范围，
+  强行统一会改变语义；且归一后需要单独做 5 页视觉基线比对，不宜塞进本批。
+- `FilterTags` 只做「回显 + 单删 + 清空」，**未做** tapm-web `QueryView` 的保存/覆盖视图、
+  列设置、图片 Radio 布局偏好。
+- `useMetricAvailability` 的 `error` 只覆盖 `getMetricLabels`（可用性判定）；
+  `getMetricNames` / `getMetricLabels` 的列表加载失败仍静默降为空数组，未加独立错误横幅。
+- `MetricsPage` 的 tab 写回用 `replace`，不进历史栈；query（metric 名称、groupBy、
+  自定义时间范围）仍未入 URL，只同步了 tab 与 `service`（后者由下钻链接带入）。
+- `FilterTags` 的 chip 值来自页面 state 而非直接解析 URL；URL 与 state 的一致性由
+  `patch` / `doSearch` 的写回路径保证，深链初始化之外的手动改 URL 场景未做运行时验证。
+- 深链 service/operation 被补进下拉选项后，会一直作为可选项保留，直到接口返回新列表重算；
+  这是为保证「回显与表单一致」的取舍，不影响选中值。
+- 验证栈沿用第十九批记录的等价本地栈（compose.yaml 仍不入库、宿主直跑 collector）；
+  `npm ci` 后无需再向仓库写入验证编排文件。

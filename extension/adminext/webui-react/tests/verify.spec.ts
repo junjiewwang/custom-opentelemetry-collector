@@ -596,3 +596,129 @@ test('Dashboard 概览失败显示 ErrorBanner 并可重试', async ({ page }) =
   await banner.getByRole('button', { name: '重试' }).click();
   await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThan(before);
 });
+
+// ============================================================================
+// 第二十批：可单删筛选 Tag 与 Metrics 可用性/tab 契约
+// ============================================================================
+
+/** Tag 不是装饰：单删必须同步 URL 并真实发起一次新的查询请求。 */
+test('筛选 Tag：Traces 单删条件会更新 URL 并重新查询', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/observability/traces**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/v2/observability/traces') {
+      searches.push(url.search);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"traces":[],"total":0}' });
+    }
+    if (url.pathname.endsWith('/services') || url.pathname.includes('/operations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    }
+    return route.continue();
+  });
+
+  await page.goto('/ui/traces?service=svc-a&operation=GET%2Fx&tags=%7B%22k%22%3A%22v%22%7D&minDuration=100ms&lookback=1h');
+  const tags = page.locator('[data-slot="filter-tag"]');
+  await expect(tags).toHaveCount(4);
+  await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
+  await expect(page.locator('[data-filter-key="operation"]')).toContainText('GET/x');
+  await expect(page.locator('[data-filter-key="tags"]')).toContainText('"k":"v"');
+  await expect(page.locator('[data-filter-key="minDuration"]')).toContainText('100ms');
+  // 回显与表单必须一致：深链的 service/operation 也要出现在下拉可选项里
+  await expect(page.locator('select').nth(0)).toHaveValue('svc-a');
+  await expect(page.locator('select').nth(1)).toHaveValue('GET/x');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  const before = searches.length;
+  await page.locator('[data-filter-key="tags"] [data-slot="filter-tag-remove"]').click();
+  await expect(tags).toHaveCount(3);
+  await expect(page.locator('[data-filter-key="tags"]')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/tags=/);
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect(page).toHaveURL(/lookback=1h/);
+  // 真实重新查询：最后一次请求既不带被删的 tags，也确实多发生了一次
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  await expect.poll(() => searches.at(-1), { timeout: 10_000 }).not.toContain('tags=');
+
+  await page.locator('[data-slot="filter-tags-clear"]').click();
+  await expect(tags).toHaveCount(0);
+  await expect(page).not.toHaveURL(/minDuration=/);
+  const afterClear = searches.length;
+  await page.waitForTimeout(600);
+  expect(searches.length, '清空后无 service 不应再发起查询').toBe(afterClear);
+});
+
+/** Logs 侧同样验证单删 → 重新搜索 → URL 收敛的完整链路。 */
+test('筛选 Tag：Logs 单删条件会重新搜索并写回 URL', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/observability/logs**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    searches.push(url.search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
+  const tags = page.locator('[data-slot="filter-tag"]');
+  await expect(tags).toHaveCount(4);
+  await expect(page.locator('select').first()).toHaveValue('svc-a');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  const before = searches.length;
+  await page.locator('[data-filter-key="severity"] [data-slot="filter-tag-remove"]').click();
+  await expect(tags).toHaveCount(3);
+  await expect(page).not.toHaveURL(/severity=/);
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  await expect.poll(() => searches.at(-1), { timeout: 10_000 }).not.toContain('severity=');
+  await expect(page).toHaveURL(/query=boom/);
+});
+
+/** 可用性检测失败要给出真实原因与可重试入口，而不是静默「不可用」。 */
+test('Metrics 可用性失败显示原因并可重试恢复', async ({ page }) => {
+  await signIn(page);
+  let labelsCalls = 0;
+  let fail = true;
+  await page.route('**/api/v2/observability/metrics/labels**', route => {
+    labelsCalls += 1;
+    return fail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-labels"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/metrics');
+  const panel = page.locator('[data-slot="metric-unavailable"]');
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-slot="metric-availability-error"]')).toContainText('boom-labels');
+
+  const before = labelsCalls;
+  await page.locator('[data-slot="metric-availability-retry"]').click();
+  await expect.poll(() => labelsCalls, { timeout: 10_000 }).toBeGreaterThan(before);
+
+  fail = false;
+  await page.locator('[data-slot="metric-availability-retry"]').click();
+  await expect(page.locator('[role="tablist"][aria-label="Metrics views"]')).toBeVisible({ timeout: 10_000 });
+  await expect(panel).toHaveCount(0);
+});
+
+/** tab 切换写回 URL，刷新后仍保持（URL 即状态）。 */
+test('Metrics tab 切换写回 URL 且刷新保持', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.goto('/ui/metrics');
+  const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(1).click();
+  await expect(page).toHaveURL(/tab=red/);
+  await page.reload();
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+});

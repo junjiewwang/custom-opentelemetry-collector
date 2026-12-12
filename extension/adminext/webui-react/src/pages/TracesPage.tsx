@@ -23,6 +23,7 @@ import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import TimeRangePicker from '@/components/TimeRangePicker';
 import { ErrorBanner } from '@/components/ui/error-banner';
+import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 
 // ============================================================================
 // 排序选项
@@ -69,12 +70,13 @@ const SORT_COMPARATORS: Record<SortOrder, (a: TraceListItem, b: TraceListItem) =
   'least-spans': (a, b) => a.spanCount - b.spanCount,
 };
 
+/** 保证当前选中值（通常来自深链）始终是可选项，避免回显与下拉框互相矛盾。 */
+function mergeCurrentOption(options: string[], current: string): string[] {
+  return Array.from(new Set(current ? [...options, current] : options)).sort();
+}
+
 export default function TracesPage() {
   // ========================================================================
-  // URL 查询参数（支持从其他页面联动跳转）
-  // 例如: /traces?service=my-svc&lookback=1h
-  // ========================================================================
-
   // URL 查询参数（支持从其他页面联动跳转）
   // 例如: /traces?service=my-svc&lookback=1h 或 /traces?traceID=...&referer=/logs?...
   const { searchParams, patch } = useUrlState();
@@ -100,6 +102,12 @@ export default function TracesPage() {
   const [minDuration, setMinDuration] = useState('');
   const [maxDuration, setMaxDuration] = useState('');
   const [limit, setLimit] = useState(20);
+
+  // 异步接口回调可能晚于 URL 初始化，用 ref 读取最新选中值，避免把深链项覆盖掉。
+  const selectedServiceRef = useRef('');
+  selectedServiceRef.current = selectedService;
+  const selectedOperationRef = useRef('');
+  selectedOperationRef.current = selectedOperation;
 
   // 结果
   const [traces, setTraces] = useState<TraceListItem[]>([]);
@@ -131,11 +139,13 @@ export default function TracesPage() {
         String(new Date(timeStart).getTime()),
         String(new Date(timeEnd).getTime()),
       );
-      const svcList = (resp.data ?? []).map(s => s.name).sort();
-      setServices(svcList);
+      const svcList = (resp.data ?? []).map(s => s.name);
+      // 深链指定的 service 可能不在当前时间窗的服务列表里（无数据/接口不可用），
+      // 仍保留为可选项，否则会出现「筛选 Tag 已显示选中、下拉框却显示未选」的矛盾。
+      setServices(mergeCurrentOption(svcList, selectedServiceRef.current));
     } catch {
       // Storage backend 未配置或不可用，静默处理
-      setServices([]);
+      setServices(mergeCurrentOption([], selectedServiceRef.current));
     }
   };
 
@@ -228,12 +238,22 @@ export default function TracesPage() {
         String(new Date(timeStart).getTime()),
         String(new Date(timeEnd).getTime()),
       );
-      const ops = (resp.data ?? []).map(op => op.name).sort();
-      setOperations(ops);
+      const ops = (resp.data ?? []).map(op => op.name);
+      setOperations(mergeCurrentOption(ops, selectedOperationRef.current));
     } catch {
-      setOperations([]);
+      setOperations(mergeCurrentOption([], selectedOperationRef.current));
     }
   };
+
+  // 深链初始化发生在首次 loadServices/loadOperations 之后，这里幂等补齐当前选中项，
+  // 不额外发请求、也不依赖接口调用的时序。
+  useEffect(() => {
+    if (selectedService) setServices(prev => prev.includes(selectedService) ? prev : [...prev, selectedService].sort());
+  }, [selectedService]);
+
+  useEffect(() => {
+    if (selectedOperation) setOperations(prev => prev.includes(selectedOperation) ? prev : [...prev, selectedOperation].sort());
+  }, [selectedOperation]);
 
   // ========================================================================
   // 搜索 Traces
@@ -301,6 +321,50 @@ export default function TracesPage() {
     setDeeplinkTrace(null);
     if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
   }, [traceIDFromURL, patch]);
+
+  // ========================================================================
+  // 筛选条件回显（参考 tapm-web SpanAdvancedSearchNew 的可单删 Tag）
+  // ========================================================================
+
+  const filterTags: FilterTagItem[] = useMemo(() => {
+    const items: FilterTagItem[] = [];
+    if (selectedService) items.push({ key: DRILLDOWN.service, label: 'Service', value: selectedService });
+    if (selectedOperation) items.push({ key: 'operation', label: 'Operation', value: selectedOperation });
+    if (tagsInput.trim()) items.push({ key: 'tags', label: 'Tags', value: tagsInput.trim() });
+    if (minDuration.trim()) items.push({ key: 'minDuration', label: 'Min Duration', value: minDuration.trim() });
+    if (maxDuration.trim()) items.push({ key: 'maxDuration', label: 'Max Duration', value: maxDuration.trim() });
+    return items;
+  }, [selectedService, selectedOperation, tagsInput, minDuration, maxDuration]);
+
+  /** 单删一个条件：同步清 state + URL，再借自动搜索 effect 真实触发一次新查询。 */
+  const removeFilter = useCallback((key: string) => {
+    switch (key) {
+      case DRILLDOWN.service: setSelectedService(''); setSelectedOperation(''); break;
+      case 'operation': setSelectedOperation(''); break;
+      case 'tags': setTagsInput(''); break;
+      case 'minDuration': setMinDuration(''); break;
+      case 'maxDuration': setMaxDuration(''); break;
+    }
+    patch({ [key]: null });
+    setPendingAutoSearch(true);
+  }, [patch]);
+
+  const clearFilters = useCallback(() => {
+    setSelectedService('');
+    setSelectedOperation('');
+    setTagsInput('');
+    setMinDuration('');
+    setMaxDuration('');
+    patch({
+      [DRILLDOWN.service]: null, operation: null, tags: null,
+      minDuration: null, maxDuration: null,
+    });
+    setPendingAutoSearch(false);
+    setTraces([]);
+    setRawTraces([]);
+    setError('');
+    setLoading(false);
+  }, [patch]);
 
   // ========================================================================
   // 排序后的 traces（根据 sortOrder 动态排序）
@@ -535,6 +599,14 @@ export default function TracesPage() {
             />
           </div>
         </div>
+
+        {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
+        <FilterTags
+          tags={filterTags}
+          onRemove={removeFilter}
+          onClear={clearFilters}
+          className="mt-4"
+        />
 
         {/* Search Button */}
         <div className="mt-4 flex items-center gap-4">

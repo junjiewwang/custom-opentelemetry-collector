@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useMetricQuery } from '@/features/metrics/hooks/useMetricQuery';
 import { useRedPanels } from '@/features/metrics/hooks/useRedPanels';
@@ -21,6 +21,7 @@ import TimeSeriesChart from '@/components/TimeSeriesChart';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import { buildDrilldown, toTraces, currentReferer } from '@/lib/drilldown';
+import { useUrlState } from '@/hooks/useUrlState';
 import TimeRangeSelector from '@/features/metrics/components/TimeRangeSelector';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
@@ -31,7 +32,7 @@ type TabType = 'query' | 'red';
 export default function MetricsPage() {
   // -- Routing -----------------------------------------------------------
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const { searchParams, patch } = useUrlState();
   const urlService = searchParams.get('service') ?? undefined;
   const urlTab = searchParams.get('tab');
 
@@ -40,7 +41,7 @@ export default function MetricsPage() {
   const { timeRange, setTimeRange, getParams } = useTimeRange('1h');
 
   // -- Backend Availability ----------------------------------------------
-  const { available, metricNames, labelNames } = useMetricAvailability();
+  const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
   const metricQuery = useMetricQuery(getParams);
@@ -102,7 +103,7 @@ export default function MetricsPage() {
 
       {/* -- Backend unavailable -- */}
       {available === false && (
-        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
+        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center" data-slot="metric-unavailable">
           <div className="w-16 h-16 bg-yellow-50 rounded-full flex items-center justify-center mx-auto mb-4">
             <i className="fas fa-exclamation-triangle text-yellow-500 text-xl" />
           </div>
@@ -110,6 +111,20 @@ export default function MetricsPage() {
           <p className="text-ink-muted text-sm max-w-md mx-auto">
             请在 Collector 配置中启用 Observability Storage Extension 以启用 Metric 查询功能。
           </p>
+          {availabilityError && (
+            <p className="mt-3 text-xs text-ink-faint" data-slot="metric-availability-error">
+              检测失败：{availabilityError.message}
+              {availabilityError.requestId && ` (${availabilityError.requestId})`}
+            </p>
+          )}
+          <button
+            type="button"
+            data-slot="metric-availability-retry"
+            onClick={retryAvailability}
+            className="mt-4 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >
+            <i className="fas fa-sync-alt mr-2" />重试检测
+          </button>
         </div>
       )}
 
@@ -134,7 +149,7 @@ export default function MetricsPage() {
               { id: 'red', label: 'RED Dashboard', icon: 'fas fa-tachometer-alt' },
             ]}
             value={activeTab}
-            onChange={(id) => setActiveTab(id as TabType)}
+            onChange={(id) => { setActiveTab(id as TabType); patch({ tab: id }); }}
           />
 
           {/* Query Tab */}
