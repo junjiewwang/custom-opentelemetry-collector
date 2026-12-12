@@ -56,16 +56,21 @@ export default function PageHeader({
   if (variant === 'token') {
     return (
       <header className={`flex flex-wrap items-end justify-between gap-4 ${className}`}>
-        <div>
-          {eyebrow && (
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700 dark:text-primary-300">
-              {eyebrow}
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            {leading}
+            <div>
+              {eyebrow && (
+                <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700 dark:text-primary-300">
+                  {eyebrow}
+                </div>
+              )}
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
+                {icon && <i className={`${icon} mr-2`} />}
+                {title}
+              </h1>
             </div>
-          )}
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
-            {icon && <i className={`${icon} mr-2`} />}
-            {title}
-          </h1>
+          </div>
           {description && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">{description}</p>}
         </div>
         {actions && <div data-slot="actions" className="flex items-center gap-2">{actions}</div>}
@@ -74,12 +79,15 @@ export default function PageHeader({
   }
 
   const compactTitle = (
-    <div className="min-w-0">
-      <h2 className="text-base font-bold text-ink whitespace-nowrap flex items-center gap-2">
-        {icon && <i className={icon} />}
-        {title}
-      </h2>
-      {description && <p className="text-[11px] text-ink-muted mt-0.5">{description}</p>}
+    <div className="flex min-w-0 items-center gap-3">
+      {leading}
+      <div className="min-w-0">
+        <h2 className="text-base font-bold text-ink whitespace-nowrap flex items-center gap-2">
+          {icon && <i className={icon} />}
+          {title}
+        </h2>
+        {description && <p className="text-[11px] text-ink-muted mt-0.5">{description}</p>}
+      </div>
     </div>
   );
 

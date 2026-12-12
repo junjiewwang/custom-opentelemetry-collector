@@ -19,6 +19,8 @@ import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailab
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
+import { buildDrilldown, toTraces, currentReferer } from '@/lib/drilldown';
 import TimeRangeSelector from '@/features/metrics/components/TimeRangeSelector';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
@@ -64,9 +66,9 @@ export default function MetricsPage() {
       // Navigate to traces with a ±5min window around the clicked data point
       const start = params.time - 5 * 60 * 1000;
       const end = params.time + 5 * 60 * 1000;
-      navigate(
-        `/traces?service=${encodeURIComponent(params.service)}&start=${start}&end=${end}`,
-      );
+      navigate(buildDrilldown('/traces', {
+        service: params.service, start, end,
+      }, currentReferer()));
     },
     [navigate],
   );
@@ -87,6 +89,7 @@ export default function MetricsPage() {
         title="Metrics"
         icon="fas fa-chart-line"
         description="查询和可视化 OTel 指标数据"
+        leading={<RefererBackLink />}
         actions={available === true && (
           <TimeRangeSelector
             value={timeRange}
@@ -162,7 +165,7 @@ export default function MetricsPage() {
             <RedDashboard
               red={redPanels}
               onViewTraces={() =>
-                navigate(`/traces?service=${encodeURIComponent(redPanels.redService)}&lookback=${timeRange}`)
+                navigate(toTraces({ service: redPanels.redService, lookback: timeRange }, currentReferer()))
               }
               onTraceClick={handleTraceClick}
             />

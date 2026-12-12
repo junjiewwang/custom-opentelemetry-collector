@@ -10,6 +10,7 @@ import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
 import AppDetailDrawer from '@/components/AppDetailDrawer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -158,6 +159,7 @@ export default function AppsPage() {
       <PageHeader
         title="Applications"
         icon="fas fa-cube"
+        leading={<RefererBackLink />}
         actions={
           <Button onClick={() => setShowCreateModal(true)}>
             <i className="fas fa-plus" /> Create App

@@ -15,6 +15,8 @@ import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
+import { toInstrumentation, currentReferer } from '@/lib/drilldown';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import ServiceInfoTab from '@/components/ServiceInfoTab';
 import ServiceInstancesTab from '@/components/ServiceInstancesTab';
@@ -225,6 +227,7 @@ export default function ServicesPage() {
         compact
         title="Services"
         icon="fas fa-sitemap"
+        leading={<RefererBackLink />}
         className="flex-shrink-0 pb-2"
         actions={
           <>
@@ -436,7 +439,11 @@ export default function ServicesPage() {
                   {/* 操作按钮 */}
                   <div className="flex items-center gap-1.5 flex-shrink-0 ml-3">
                     <button
-                      onClick={() => navigate(`/instrumentation?app_id=${encodeURIComponent(selectedService.app_id)}&service_name=${encodeURIComponent(selectedService.service_name)}`)}
+                      onClick={() => navigate(toInstrumentation(
+                        selectedService.app_id,
+                        selectedService.service_name,
+                        currentReferer(),
+                      ))}
                       className="px-2.5 h-7 inline-flex items-center justify-center rounded-lg text-[10px] font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 transition"
                       title="Open instrumentation workbench"
                     >

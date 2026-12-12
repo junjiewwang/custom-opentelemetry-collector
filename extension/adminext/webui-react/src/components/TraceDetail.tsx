@@ -13,6 +13,7 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { copyText } from '@/utils/clipboard';
 import { useNavigate } from 'react-router-dom';
+import { toMetricsRED, toTraces, currentReferer } from '@/lib/drilldown';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   buildSpanTree,
@@ -324,7 +325,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
             {rootServiceName && (
               <button
-                onClick={() => navigate(`/metrics?tab=red&service=${encodeURIComponent(rootServiceName)}`)}
+                onClick={() => navigate(toMetricsRED(rootServiceName, currentReferer()))}
                 className="px-3 py-2 text-xs bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-xl transition flex items-center gap-1.5 shadow-sm"
                 title="View RED metrics for this Service"
               >
@@ -333,7 +334,7 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
               </button>
             )}
             <button
-              onClick={() => navigate(`/traces?service=${encodeURIComponent(rootServiceName)}&lookback=1h`)}
+              onClick={() => navigate(toTraces({ service: rootServiceName, lookback: '1h' }, currentReferer()))}
               className="px-3 py-2 text-xs bg-canvas text-ink-soft hover:bg-line rounded-xl transition flex items-center gap-1.5"
               title="Search more Traces for this Service"
             >

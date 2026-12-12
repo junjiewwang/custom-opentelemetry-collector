@@ -9,10 +9,12 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
+import { toTraceDetail, currentReferer } from '@/lib/drilldown';
 import type {
   LogRecord,
   LogSearchResult,
@@ -203,6 +205,7 @@ export default function LogsPage() {
         title="日志查询"
         icon="fas fa-file-alt"
         spacing="none"
+        leading={<RefererBackLink />}
         actions={stats && (
           <div className="text-sm text-ink-muted">
             共 {stats.totalCount.toLocaleString()} 条日志
@@ -464,7 +467,7 @@ function LogRow({ log, expanded, onToggle }: LogRowProps) {
                 <LogDetailField label="Timestamp" value={timestamp} />
                 <LogDetailField label="Service" value={log.serviceName} />
                 <LogDetailField label="Severity" value={`${log.severityText} (${log.severityNumber})`} />
-                {log.traceId && <LogDetailField label="Trace ID" value={log.traceId} mono link={`/traces?traceID=${log.traceId}`} />}
+                {log.traceId && <LogDetailField label="Trace ID" value={log.traceId} mono link={toTraceDetail(log.traceId, currentReferer())} />}
                 {log.spanId && <LogDetailField label="Span ID" value={log.spanId} mono />}
                 {log.appId && <LogDetailField label="App ID" value={log.appId} />}
               </dl>
@@ -531,7 +534,9 @@ function LogDetailField({ label, value, mono, link }: { label: string; value: st
       <dt className="w-24 flex-shrink-0 text-ink-muted">{label}:</dt>
       <dd className={valueClass}>
         {link ? (
-          <a href={link} className="text-blue-600 hover:underline">{value}</a>
+          // 用 router Link 而非 <a href>：BrowserRouter basename="/ui" 需要由路由补前缀，
+          // 原生 href 会跳到根路径 /traces 造成死链。
+          <Link to={link} className="text-blue-600 hover:underline">{value}</Link>
         ) : (
           value
         )}

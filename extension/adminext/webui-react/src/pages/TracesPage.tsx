@@ -8,17 +8,21 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
 import { timeRangeMs } from '@/utils/metric';
+import { DRILLDOWN } from '@/lib/drilldown';
+import { useUrlState } from '@/hooks/useUrlState';
+import { normalizeError } from '@/hooks/useAsync';
 import type { OTelTrace, TraceListItem, TraceSearchParams } from '@/types/trace';
 import TraceDetail from '@/components/TraceDetail';
 import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
 import TimeRangePicker from '@/components/TimeRangePicker';
+import { ErrorBanner } from '@/components/ui/error-banner';
 
 // ============================================================================
 // 排序选项
@@ -71,12 +75,15 @@ export default function TracesPage() {
   // 例如: /traces?service=my-svc&lookback=1h
   // ========================================================================
 
-  const [searchParams] = useSearchParams();
+  // URL 查询参数（支持从其他页面联动跳转）
+  // 例如: /traces?service=my-svc&lookback=1h 或 /traces?traceID=...&referer=/logs?...
+  const { searchParams, patch } = useUrlState();
+  const traceIDFromURL = searchParams.get(DRILLDOWN.traceID);
 
   // 是否已从 URL 参数初始化过（防止重复触发搜索）
   const initializedFromURL = useRef(false);
-  // 是否需要在 services 加载完成后自动搜索
-  const pendingAutoSearch = useRef(false);
+  // URL 初始化后是否仍需自动执行一次搜索；用 state 让 effect 能按最新筛选条件触发
+  const [pendingAutoSearch, setPendingAutoSearch] = useState(false);
 
   // ========================================================================
   // State
@@ -100,8 +107,12 @@ export default function TracesPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // 详情
+  // 详情：列表选中 或 traceID 深链（跨信号下钻）直接打开
   const [selectedTraceID, setSelectedTraceID] = useState<string | null>(null);
+  const [deeplinkTrace, setDeeplinkTrace] = useState<OTelTrace | null>(null);
+  const [deeplinkError, setDeeplinkError] = useState('');
+  const [deeplinkLoading, setDeeplinkLoading] = useState(false);
+  const deeplinkSeq = useRef(0);
 
   // 排序
   const [sortOrder, setSortOrder] = useState<SortOrder>('most-recent');
@@ -122,11 +133,6 @@ export default function TracesPage() {
       );
       const svcList = (resp.data ?? []).map(s => s.name).sort();
       setServices(svcList);
-
-      // 如果有待执行的自动搜索（URL 参数触发），在 services 加载完后执行
-      if (pendingAutoSearch.current && svcList.length > 0) {
-        pendingAutoSearch.current = false;
-      }
     } catch {
       // Storage backend 未配置或不可用，静默处理
       setServices([]);
@@ -142,9 +148,9 @@ export default function TracesPage() {
     if (initializedFromURL.current) return;
     initializedFromURL.current = true;
 
-    const urlService = searchParams.get('service');
+    const urlService = searchParams.get(DRILLDOWN.service);
     const urlOperation = searchParams.get('operation');
-    const urlLookback = searchParams.get('lookback');
+    const urlLookback = searchParams.get(DRILLDOWN.lookback);
     const urlTags = searchParams.get('tags');
     const urlMinDuration = searchParams.get('minDuration');
     const urlMaxDuration = searchParams.get('maxDuration');
@@ -164,8 +170,8 @@ export default function TracesPage() {
     if (urlMaxDuration) setMaxDuration(urlMaxDuration);
     if (urlLimit) setLimit(Number(urlLimit));
 
-    // 标记需要在 services 加载完成后自动执行搜索
-    pendingAutoSearch.current = true;
+    // 标记需要在筛选条件全部落位后自动执行搜索
+    setPendingAutoSearch(true);
 
     // 保留 URL 参数：initializedFromURL 保证本次会话只初始化一次，
     // 同时让深链可分享、刷新后筛选条件不丢失。
@@ -184,19 +190,36 @@ export default function TracesPage() {
   }, [selectedService, timeStart, timeEnd]);
 
   // ========================================================================
-  // 自动搜索（从 URL 参数初始化后，等 service 设置完毕自动触发）
+  // traceID 深链：跨信号下钻（Logs / Metrics → 直接打开 Trace 详情）
   // ========================================================================
 
   useEffect(() => {
-    if (pendingAutoSearch.current && selectedService) {
-      pendingAutoSearch.current = false;
-      // 使用 setTimeout 确保所有 state 更新完毕后再触发搜索
-      const timer = setTimeout(() => {
-        searchTraces();
-      }, 100);
-      return () => clearTimeout(timer);
+    const id = ++deeplinkSeq.current;
+    if (!traceIDFromURL) {
+      setDeeplinkTrace(null);
+      setDeeplinkError('');
+      setDeeplinkLoading(false);
+      return;
     }
-  }, [selectedService]);
+    setDeeplinkLoading(true);
+    setDeeplinkError('');
+    setSelectedTraceID(null);
+    void apiClient.getTrace(traceIDFromURL)
+      .then(trace => {
+        if (id !== deeplinkSeq.current) return;
+        setDeeplinkTrace(trace);
+      })
+      .catch((e: unknown) => {
+        if (id !== deeplinkSeq.current) return;
+        setDeeplinkTrace(null);
+        setDeeplinkError(normalizeError(e).message);
+      })
+      .finally(() => {
+        if (id === deeplinkSeq.current) setDeeplinkLoading(false);
+      });
+    // 卸载或换 traceID 时让在途请求的结果失效
+    return () => { deeplinkSeq.current += 1; };
+  }, [traceIDFromURL]);
 
   const loadOperations = async (service: string) => {
     try {
@@ -243,15 +266,41 @@ export default function TracesPage() {
 
       setRawTraces(data);
       setTraces(data.map(traceToListItem).sort((a, b) => b.startTimeMs - a.startTimeMs));
+
+      // 筛选条件写回 URL（replace，不污染历史栈）；patch 只改这些键，
+      // 保留 referer / traceID / lookback，避免下钻上下文与自定义范围被清掉。
+      patch({
+        [DRILLDOWN.service]: selectedService,
+        operation: selectedOperation,
+        tags: tagsInput.trim(),
+        minDuration: minDuration.trim(),
+        maxDuration: maxDuration.trim(),
+        limit,
+      });
     } catch (err: unknown) {
-      const apiErr = err as { message?: string };
-      setError(apiErr.message ?? 'Search failed');
+      setError(normalizeError(err).message);
       setTraces([]);
       setRawTraces([]);
     } finally {
       setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeStart, timeEnd, minDuration, maxDuration, limit]);
+  }, [selectedService, selectedOperation, tagsInput, timeStart, timeEnd, minDuration, maxDuration, limit, patch]);
+
+  // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
+  // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
+  useEffect(() => {
+    if (pendingAutoSearch && selectedService) {
+      setPendingAutoSearch(false);
+      void searchTraces();
+    }
+  }, [pendingAutoSearch, selectedService, searchTraces]);
+
+  /** 关闭详情：深链场景同时清掉 traceID，但保留 referer 以便返回来源页。 */
+  const closeDetail = useCallback(() => {
+    setSelectedTraceID(null);
+    setDeeplinkTrace(null);
+    if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
+  }, [traceIDFromURL, patch]);
 
   // ========================================================================
   // 排序后的 traces（根据 sortOrder 动态排序）
@@ -355,7 +404,15 @@ export default function TracesPage() {
   // 获取选中的 Trace 原始数据
   // ========================================================================
 
-  const selectedTrace = rawTraces.find(t => t.traceId === selectedTraceID) ?? null;
+  // 深链直接打开的 trace 优先于列表选中项
+  const detailTrace = deeplinkTrace ?? rawTraces.find(t => t.traceId === selectedTraceID) ?? null;
+
+  /** 列表行点击：若当前是深链详情，先退出深链再选中列表项。 */
+  const openTraceFromList = useCallback((traceID: string) => {
+    if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
+    setDeeplinkTrace(null);
+    setSelectedTraceID(prev => (prev === traceID ? null : traceID));
+  }, [traceIDFromURL, patch]);
 
   // ========================================================================
   // 渲染
@@ -368,6 +425,7 @@ export default function TracesPage() {
         title="Traces"
         icon="fas fa-route"
         description="Search and explore distributed tracing data"
+        leading={<RefererBackLink />}
         actions={
           <>
             <div className="w-56">
@@ -543,19 +601,31 @@ export default function TracesPage() {
         </div>
       )}
 
+      {/* 深链加载反馈（跨信号下钻） */}
+      {deeplinkError && (
+        <div className="mb-6" data-slot="trace-deeplink-error">
+          <ErrorBanner onDismiss={() => setDeeplinkError('')}>Trace 详情加载失败：{deeplinkError}</ErrorBanner>
+        </div>
+      )}
+      {deeplinkLoading && !detailTrace && (
+        <div className="mb-6 text-sm text-ink-muted" data-slot="trace-deeplink-loading">
+          <i className="fas fa-spinner fa-spin mr-2" />正在加载 Trace 详情…
+        </div>
+      )}
+
       {/* Trace Detail (右侧抽屉) */}
       <DetailDrawer
-        open={selectedTrace !== null}
-        onClose={() => setSelectedTraceID(null)}
+        open={detailTrace !== null}
+        onClose={closeDetail}
         width="wide"
         hideHeader
         suppressShellFloatingUI
         bodyClassName="p-0 overflow-hidden bg-canvas"
       >
-        {selectedTrace && (
+        {detailTrace && (
           <TraceDetail
-            trace={selectedTrace}
-            onClose={() => setSelectedTraceID(null)}
+            trace={detailTrace}
+            onClose={closeDetail}
           />
         )}
       </DetailDrawer>
@@ -568,9 +638,7 @@ export default function TracesPage() {
               key={item.traceId}
               item={item}
               isSelected={selectedTraceID === item.traceId}
-              onClick={() => setSelectedTraceID(
-                selectedTraceID === item.traceId ? null : item.traceId,
-              )}
+              onClick={() => openTraceFromList(item.traceId)}
             />
           ))}
         </div>
@@ -589,7 +657,7 @@ export default function TracesPage() {
       )}
 
       {/* Initial State */}
-      {!selectedService && services.length === 0 && !loading && (
+      {!selectedService && services.length === 0 && !loading && !traceIDFromURL && !deeplinkLoading && (
         <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-exclamation-triangle"

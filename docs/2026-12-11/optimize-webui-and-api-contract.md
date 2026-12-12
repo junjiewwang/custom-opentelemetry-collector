@@ -1271,3 +1271,101 @@ cd extension/adminext/webui-react && npm run test:e2e
 - 运行时验证发现的三个新问题已在第三批修复，记录保留在「本次验证发现的新问题」。
 - 本地生成配置 `config/build/config.yaml`（被忽略）含明文云凭据；`scripts/verify/config.yaml`
   已完全脱敏，但原始文件建议由持有人清理或轮换。
+
+## 第十九批：跨信号下钻契约与页面级异步边界
+
+按对标结论里收益最高、风险最低的一组实施：先修死链并建立「概览 → 详情 → 返回」闭环，
+再抽页面级异步抽象并做试点接入。采用「抽象 + 试点」而非一次铺开全部页面，
+与第十七批的做法一致。
+
+### 起因（证据）
+
+1. `LogsPage.tsx:467` 生成 `/traces?traceID=...`，`LogDetailField` 用原生 `<a href>` 渲染；
+   `BrowserRouter basename="/ui"` 下这会整页跳到根路径 `/traces`，且 `TracesPage.tsx:141-172`
+   不识别 `traceID`、`api/client.ts:517` 的 `searchTraces` 也不发该参数 —— 跨信号下钻是死链。
+2. `TracesPage.tsx:190-199` 用 `setTimeout(...,100)` 等 state 落位来触发自动搜索；
+   `loadServices:126-129` 的注释称「执行自动搜索」，实际只清标志。属时序竞态而非同步契约。
+3. 全站 18 个文件手写 `setLoading` 三件套、60+ 处 `as { message?: string }` 断言，
+   只有 `AppsPage` 接入 `PageStateBoundary`；`DashboardPage` 的错误只走 toast，页面无错误态。
+4. 硬编码下钻 URL 散布在 `TraceDetail.tsx`、`MetricsPage.tsx`、`ServicesPage.tsx`、
+   `LogsPage.tsx`，没有统一的来源上下文，跳转后无法返回。
+
+### 借鉴 tapm-web 的设计点
+
+| tapm-web | 本批落地 |
+|---|---|
+| `src/utils/url.ts` 的 `updateUrlQuery/useUrlQuery`：筛选/tab/来源都在 URL | `src/lib/drilldown.ts` 的 `buildDrilldown/currentReferer/resolveReferer` + `src/hooks/useUrlState.ts` 的 `read/patch` |
+| `ApplicationBriefNew.tsx:47-74,253-265` 指标卡数字 → `getTab()` → `tab + query` | `DashboardPage` 的 `STAT_CARDS` 配置化指标卡 → 落点 + `metric` + `referer` |
+| `SystemList.tsx:187-193`、`span-detail/Detail.tsx:489-494` 把来源压缩进 `referer` 再还原 | `RefererBackLink` 消费 `referer`（`PageHeader` 的 `leading` 插槽），6 个页面接入 |
+| 35 个 `*Hooks.tsx` 的 UI/数据分离 | `src/hooks/useAsync.ts`（竞态序号 + 卸载保护 + `ApiError` 归一化 + 稳定 `execute`），`DashboardPage` 试点 |
+| `PageStateBoundary` 两态分层、error 由数据层决定 | `DashboardPage` 用 `ErrorBanner`（可重试）+ `PageStateBoundary`（loading/empty） |
+
+### 变更清单
+
+**新增**
+- `src/lib/drilldown.ts`：`DRILLDOWN` 参数名常量；`buildDrilldown`（空值跳过、referer 末尾）、
+  `currentReferer`（剥掉 `/ui` basename）、`resolveReferer`（只接受站内相对路径，防开放重定向）；
+  语义化 `toTraceDetail` / `toTraces` / `toMetricsRED` / `toInstrumentation`。
+- `src/hooks/useAsync.ts`：递增序号防竞态、卸载后不 setState（StrictMode 双挂载安全）、
+  `normalizeError` 归一化为 `ApiError`、`execute` 引用稳定可直接交给 `useAutoRefresh`。
+- `src/hooks/useUrlState.ts`：`read` + `patch`（只改传入键、保留 referer 等未管理参数，默认 replace）。
+- `src/components/RefererBackLink.tsx`：下钻契约的消费方，仅在合法 referer 存在时渲染。
+
+**修改**
+- `PageHeader.tsx`：`compact` / `token` 变体补齐 `leading` 插槽（原先只有 default 渲染），
+  默认无 leading 时 DOM 与既有视觉基线一致。
+- `TracesPage.tsx`：消费 `traceID` 深链（`apiClient.getTrace` + 序号防竞态），
+  详情抽屉改为 `deeplinkTrace ?? 列表选中`；关闭时清 `traceID` 但保留 `referer`；
+  `setTimeout` 自动搜索改为依赖 `searchTraces` 的 effect（`pendingAutoSearch` 由 ref 改 state）；
+  搜索成功后把筛选条件 `patch` 回 URL；深链加载错误用 `ErrorBanner` 反馈；
+  `PageHeader` 接入 `RefererBackLink`。
+- `LogsPage.tsx`：`LogDetailField` 的 `<a href>` 改为 router `<Link to>`（修复 basename 死链），
+  链接由 `toTraceDetail(traceId, currentReferer())` 构造；接入 `RefererBackLink`。
+- `DashboardPage.tsx`：`useAsync` 替换手写三件套，4 张同构卡配置化为 `STAT_CARDS`
+  （`data-slot="dashboard-stat-card"` + `data-metric`），保持原卡片 DOM 与视觉基线；
+  错误用 `ErrorBanner`（按钮「重试」调 `useAsync.retry`），加载/空态交 `PageStateBoundary`。
+- `MetricsPage.tsx` / `TraceDetail.tsx` / `ServicesPage.tsx`：硬编码下钻 URL 改为契约函数，
+  统一携带 referer；`AppsPage` / `InstancesPage` / `ServicesPage` / `MetricsPage` 接入 `RefererBackLink`。
+- `tests/verify.spec.ts`：新增 4 个护栏（深链开抽屉并保留 referer、日志 Link 经 router 跳转、
+  Dashboard 卡片下钻与返回、Dashboard 错误横幅与重试）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run build`（`tsc -b && vite build`） | 通过，762 modules |
+| `bash scripts/verify/run-e2e.sh --verify-only` | `OK: index.html + 3 assets match` |
+| `npm run test:e2e` | **37/37 通过**（6 theme + 31 verify，含 4 个新增） |
+| `go test ./extension/adminext/...` | 3 个包全部 `ok` |
+| `go build ./...` / `git diff --check` | 通过 |
+| 既有视觉基线 | 5 页基线、Storage/Ops 10 项基线、8 页标题对比度、操作区/弹层/契约/状态色/两态边界护栏均未回归 |
+| 负向验证 | 临时把 `TracesPage` 的 `traceIDFromURL` 读取键改为 `traceId`（大小写不匹配），严格重建前端 + 重编译 Go 二进制 + 重启服务后，`-g '跨信号下钻'` 中 2 例精确失败（`Close trace detail` 按钮未出现）；恢复后 37/37 再次通过 |
+
+**验证栈说明（如实记录）**：本 checkout 没有 `scripts/verify/compose.yaml`（该文件从未入库，
+与「遗留问题」里干净 checkout 构建顺序的记录一致），且 `run-e2e.sh` 交叉编译的是 arm64，
+而本机为 x86_64。本批改用等价的本地验证栈：`GOARCH=amd64` 重编译 `bin/customcol-verify-linux`、
+`redis:6-alpine` 映射 6379、`opentelemetry-demo-opensearch` 映射 9200、`/etc/hosts` 加
+`redis`/`elasticsearch` 指向 127.0.0.1，宿主直接以 `scripts/verify/config.container.yaml` 启动
+collector（18088），再执行 `--verify-only` 与 `test:e2e`。`scripts/verify/compose.yaml` 仍不存在，
+未向仓库写入任何验证编排文件或凭据。
+
+### 本批边界（如实记录）
+
+- `useAsync` / `useUrlState` **只做试点**：`DashboardPage` 与 `TracesPage` 的深链部分接入，
+  其余约 16 个手写三件套文件、60+ 处错误断言未改；调用方传 `signal` / 请求级重试 /
+  并发上限仍未实现，本批的「取消」是竞态序号忽略旧结果，不是 `AbortController` 取消在途请求。
+- `PageStateBoundary` 仍只有 4 个使用方（含本批 Dashboard），error 继续由 `ErrorBanner` /
+  toast 处理，与第十七批分层一致。Dashboard 出错时页头显示横幅、卡片仍以 0 值渲染，
+  这是「边界不管 error」的直接后果，未在本批把错误态塞进边界。
+- `DRILLDOWN.metric` 目前只是随链接分享的上下文标记，目标页未消费；tapm-web
+  `getTab()` 式的「指标 → 目标 tab / 高亮」映射留待后续批次。
+- `MetricsPage` 的 RED 图表点下钻仍带 `start`/`end`，`TracesPage` 目前只读
+  `service`/`lookback`/`tags`/`minDuration`/`maxDuration`/`limit`/`traceID`，不消费 `start`/`end`；
+  绝对时间入 URL 与自定义范围回显未做。
+- `TracesPage` 搜索成功后写回 URL 的是筛选参数，不含绝对起止时间；`lookback`、`traceID`、
+  `referer` 由 `patch` 保留，不会被覆盖。
+- `traceID` 深链关闭会清掉该参数但保留 `referer`，返回按钮仍在页头；连续多跳的
+  referer 只记一层来源，不做链式回溯。
+- 未做「第十九批之后的批次」事项：可单删 Tag 筛选回显 / 保存视图、时间范围 4 套 UI 归一、
+  `InstrumentationPage` 拆分、`ui/DataTable` addons。
+- 本批改动**未提交**。

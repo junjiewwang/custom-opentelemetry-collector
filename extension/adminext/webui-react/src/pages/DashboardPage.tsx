@@ -4,14 +4,18 @@
  * 从旧版 Alpine.js dashboard.html 迁移。
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
-import { useToast } from '@/contexts/ToastContext';
 import PageHeader from '@/components/PageHeader';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
+import { useAsync } from '@/hooks/useAsync';
+import { buildDrilldown, currentReferer, DRILLDOWN } from '@/lib/drilldown';
 import type { DashboardOverview } from '@/types/api';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { PageStateBoundary } from '@/components/ui/page-state-boundary';
+import { Button } from '@/components/ui/button';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
@@ -23,132 +27,145 @@ const QUICK_ACTIONS = [
   { label: 'Storage', icon: 'fas fa-database', path: '/storage', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
 ];
 
+/**
+ * 概览指标卡 → 下钻目标。参考 tapm-web `ApplicationBriefNew.tsx` 的
+ * 「卡片数字点击 → getTab() → tab + query」：path 是落点，
+ * metric 是随链接分享的上下文标记，referer 由 buildDrilldown 统一注入。
+ */
+interface StatCardConfig {
+  key: keyof DashboardOverview;
+  metric: string;
+  label: string;
+  path: string;
+  icon: string;
+  iconBg: string;
+  iconColor: string;
+  valueClass: string;
+  footer?: (data: DashboardOverview) => ReactNode;
+}
+
+const STAT_CARDS: StatCardConfig[] = [
+  {
+    key: 'total_apps', metric: 'total_apps', label: 'Total Apps', path: '/apps',
+    icon: 'fas fa-cube', iconBg: 'bg-blue-100', iconColor: 'text-blue-600', valueClass: 'text-ink',
+  },
+  {
+    key: 'online_instances', metric: 'online_instances', label: 'Online Instances', path: '/instances',
+    icon: 'fas fa-server', iconBg: 'bg-green-100', iconColor: 'text-green-600', valueClass: 'text-green-600',
+    footer: d => (
+      <div className="flex gap-4 text-sm">
+        <span className="text-ink-muted">Total: <span className="text-ink-soft">{d.total_instances}</span></span>
+        <span className="text-red-500">Offline: {d.total_instances - d.online_instances}</span>
+      </div>
+    ),
+  },
+  {
+    key: 'total_services', metric: 'total_services', label: 'Total Services', path: '/services',
+    icon: 'fas fa-sitemap', iconBg: 'bg-purple-100', iconColor: 'text-purple-600', valueClass: 'text-ink',
+  },
+  {
+    key: 'pending_tasks', metric: 'pending_tasks', label: 'Pending Tasks', path: '/instances',
+    icon: 'fas fa-tasks', iconBg: 'bg-yellow-100', iconColor: 'text-yellow-600', valueClass: 'text-yellow-500',
+    footer: d => d.running_tasks > 0
+      ? <div className="text-sm text-blue-500">Running: {d.running_tasks}</div>
+      : null,
+  },
+];
+
+/** 与改动前一致的 4 卡骨架，交给 PageStateBoundary 复用，保持视觉基线不变。 */
+function StatCardSkeleton() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="bg-surface rounded-xl shadow-sm p-6 border border-line">
+          <div className="flex items-center justify-between">
+            <div className="space-y-3 flex-1">
+              <Skeleton className="h-3.5 rounded w-24" />
+              <Skeleton className="h-8 rounded w-16" />
+            </div>
+            <Skeleton className="w-12 h-12 rounded-lg flex-shrink-0" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const { showToast } = useToast();
 
-  const [dashboard, setDashboard] = useState<DashboardOverview | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 页面级异步状态统一交给 useAsync：竞态序号 / 卸载保护 / ApiError 归一化都在这里，
+  // 页面只负责把状态映射到 ErrorBanner、PageStateBoundary 与卡片。
+  const { data: dashboard, loading, error, execute, retry } = useAsync<DashboardOverview>(
+    () => apiClient.getDashboard(),
+    { immediate: true },
+  );
 
-  const loadDashboard = useCallback(async () => {
-    if (loading) return;
-    setLoading(true);
-    try {
-      const data = await apiClient.getDashboard();
-      setDashboard(data);
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to load dashboard', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [loading, showToast]);
-
-  // 初始加载；自动刷新统一走 useAutoRefresh（与 Metrics 等页面同一套语义）
-  useEffect(() => {
-    loadDashboard();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useAutoRefresh(loadDashboard, '30s');
+  // 自动刷新复用与 Metrics 页相同的语义，execute 引用稳定不会重挂 timer。
+  useAutoRefresh(execute, '30s');
 
   return (
     <div>
       <PageHeader title="Dashboard Overview" icon="fas fa-chart-pie" />
 
-      {/* 统计卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {!dashboard ? (
-          /* 骨架屏占位 */
-          <>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="bg-surface rounded-xl shadow-sm p-6 border border-line">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-3 flex-1">
-                    <Skeleton className="h-3.5 rounded w-24" />
-                    <Skeleton className="h-8 rounded w-16" />
-                  </div>
-                  <Skeleton className="w-12 h-12 rounded-lg flex-shrink-0" />
+      {error && (
+        <div className="mb-6" data-slot="dashboard-error">
+          <ErrorBanner onDismiss={retry} dismissLabel="重试">
+            概览加载失败：{error.message}
+            {error.requestId && <span className="ml-2 text-xs opacity-75">({error.requestId})</span>}
+          </ErrorBanner>
+        </div>
+      )}
+
+      {/* 统计卡片 — 概览→下钻契约：点击带来源 referer 与指标上下文 */}
+      <PageStateBoundary
+        loading={loading && !dashboard}
+        empty={!loading && !error && !dashboard}
+        skeleton={<StatCardSkeleton />}
+        emptyState={
+          <div className="flex flex-col items-center gap-3 py-6">
+            <span className="text-sm text-ink-muted">暂无概览数据</span>
+            <Button size="sm" variant="outline" onClick={retry}>重新加载</Button>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          {STAT_CARDS.map(card => (
+            <div
+              key={card.key}
+              role="button"
+              tabIndex={0}
+              data-slot="dashboard-stat-card"
+              data-metric={card.metric}
+              onClick={() => navigate(buildDrilldown(card.path, {
+                [DRILLDOWN.metric]: card.metric,
+              }, currentReferer()))}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  navigate(buildDrilldown(card.path, {
+                    [DRILLDOWN.metric]: card.metric,
+                  }, currentReferer()));
+                }
+              }}
+              className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-ink-muted text-sm">{card.label}</p>
+                  <p className={`text-3xl font-bold ${card.valueClass}`}>
+                    {dashboard?.[card.key] ?? 0}
+                  </p>
+                </div>
+                <div className={`w-12 h-12 ${card.iconBg} rounded-lg flex items-center justify-center`}>
+                  <i className={`${card.icon} ${card.iconColor} text-xl`} />
                 </div>
               </div>
-            ))}
-          </>
-        ) : (
-        <>
-        {/* Total Apps */}
-        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/apps')}>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-ink-muted text-sm">Total Apps</p>
-              <p className="text-3xl font-bold text-ink">
-                {dashboard?.total_apps ?? 0}
-              </p>
+              {card.footer && dashboard && <div className="mt-3">{card.footer(dashboard)}</div>}
             </div>
-            <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
-              <i className="fas fa-cube text-blue-600 text-xl" />
-            </div>
-          </div>
+          ))}
         </div>
-
-        {/* Online Instances */}
-        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/instances')}>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-ink-muted text-sm">Online Instances</p>
-              <p className="text-3xl font-bold text-green-600">
-                {dashboard?.online_instances ?? 0}
-              </p>
-            </div>
-            <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
-              <i className="fas fa-server text-green-600 text-xl" />
-            </div>
-          </div>
-          <div className="mt-3 flex gap-4 text-sm">
-            <span className="text-ink-muted">
-              Total: <span className="text-ink-soft">{dashboard?.total_instances ?? 0}</span>
-            </span>
-            <span className="text-red-500">
-              Offline: {(dashboard?.total_instances ?? 0) - (dashboard?.online_instances ?? 0)}
-            </span>
-          </div>
-        </div>
-
-        {/* Total Services */}
-        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/services')}>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-ink-muted text-sm">Total Services</p>
-              <p className="text-3xl font-bold text-ink">
-                {dashboard?.total_services ?? 0}
-              </p>
-            </div>
-            <div className="w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center">
-              <i className="fas fa-sitemap text-purple-600 text-xl" />
-            </div>
-          </div>
-        </div>
-
-        {/* Pending Tasks — 跳到实例页的任务 Tab（无独立 /tasks 路由） */}
-        <div className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in" onClick={() => navigate('/instances')}>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-ink-muted text-sm">Pending Tasks</p>
-              <p className="text-3xl font-bold text-yellow-500">
-                {dashboard?.pending_tasks ?? 0}
-              </p>
-            </div>
-            <div className="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center">
-              <i className="fas fa-tasks text-yellow-600 text-xl" />
-            </div>
-          </div>
-          {(dashboard?.running_tasks ?? 0) > 0 && (
-            <div className="mt-3 text-sm text-blue-500">
-              Running: {dashboard?.running_tasks ?? 0}
-            </div>
-          )}
-        </div>
-        </>
-        )}
-      </div>
+      </PageStateBoundary>
 
       {/* 下半部分：Quick Actions + 系统信息 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

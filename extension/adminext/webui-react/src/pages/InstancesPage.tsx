@@ -15,6 +15,7 @@ import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
 import PageHeader from '@/components/PageHeader';
+import RefererBackLink from '@/components/RefererBackLink';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
@@ -345,6 +346,7 @@ export default function InstancesPage() {
         compact
         title="Instances"
         icon="fas fa-server"
+        leading={<RefererBackLink />}
         className="flex-shrink-0 pb-2"
         actions={
           <>

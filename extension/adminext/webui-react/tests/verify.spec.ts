@@ -486,3 +486,113 @@ test('SearchableSelect 的 default 变体仍保持浅色面板', async ({ page }
   await trigger.click();
   await expect(page.locator('main [data-slot="select-panel"]').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
+
+// ============================================================================
+// 第十九批：跨信号下钻契约与页面级异步边界
+// ============================================================================
+
+const DRILLDOWN_TRACE_ID = '33ba5994b83a3a7ef81dc642345e24';
+
+/** Logs / Metrics → Traces 的 traceID 深链不再落到根路径，而是直接打开详情抽屉。 */
+test('跨信号下钻：traceID 深链打开 Trace 详情并保留 referer', async ({ page }) => {
+  await signIn(page);
+  await page.route(`**/api/v2/observability/traces/${DRILLDOWN_TRACE_ID}`, route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        traceId: DRILLDOWN_TRACE_ID,
+        spans: [],
+        durationNano: '1000000',
+        spanCount: 0,
+        serviceCount: 1,
+        rootServiceName: 'java-order-service',
+        rootSpanName: 'GET /order',
+      }),
+    }));
+  await page.goto(`/ui/traces?traceID=${DRILLDOWN_TRACE_ID}&referer=${encodeURIComponent('/logs?query=foo')}`);
+
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/logs?query=foo');
+  await expect(page).toHaveURL(new RegExp(`traceID=${DRILLDOWN_TRACE_ID}`));
+  // 深链未加载完成前不应误报「存储不可用」
+  await expect(page.getByText('Trace Storage Not Available')).toHaveCount(0);
+});
+
+/** 日志详情的 Trace ID 必须走 router Link（basename=/ui），而不是整页跳转到根路径。 */
+test('跨信号下钻：日志 Trace ID 链接经 router 跳转并携带 referer', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/logs**', route => {
+    if (route.request().url().includes('/logs/stats')) {
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ totalCount: 1, severityCounts: { ERROR: 1 } }),
+      });
+    }
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        logs: [{
+          id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+          traceId: DRILLDOWN_TRACE_ID, severityNumber: 17, severityText: 'ERROR',
+          body: 'boom log', serviceName: 'java-order-service', attributes: [],
+        }],
+        total: 1,
+      }),
+    });
+  });
+  await page.route(`**/api/v2/observability/traces/${DRILLDOWN_TRACE_ID}`, route =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ traceId: DRILLDOWN_TRACE_ID, spans: [], durationNano: '1000000', spanCount: 0, serviceCount: 0 }),
+    }));
+
+  await page.goto('/ui/logs?service=java-order-service&query=boom');
+  await expect(page.getByText('boom log')).toBeVisible({ timeout: 10_000 });
+  await page.getByText('boom log').click();
+  const link = page.getByRole('link', { name: DRILLDOWN_TRACE_ID });
+  await expect(link).toBeVisible();
+  expect(await link.getAttribute('href')).toContain('/ui/traces?traceID=');
+
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/ui/traces\\?traceID=${DRILLDOWN_TRACE_ID}`));
+  await expect(page).toHaveURL(/referer=/);
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+});
+
+/** 概览指标卡的落点与上下文由 drilldown 契约统一构造，目标页可返回来源。 */
+test('Dashboard 概览卡下钻带 metric 与 referer 且目标页可返回', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ui/dashboard');
+  await page.waitForLoadState('networkidle');
+  const cards = page.locator('[data-slot="dashboard-stat-card"]');
+  await expect(cards).toHaveCount(4);
+  await expect(cards.first()).toHaveAttribute('data-metric', 'total_apps');
+
+  await cards.first().click();
+  await expect(page).toHaveURL(/\/ui\/apps\?/);
+  await expect(page).toHaveURL(/metric=total_apps/);
+  await expect(page).toHaveURL(/referer=/);
+  await expect(page.locator('[data-slot="referer-back"]')).toBeVisible();
+  await page.locator('[data-slot="referer-back"]').click();
+  await expect(page).toHaveURL(/\/ui\/dashboard/);
+});
+
+/** useAsync 的错误归一化结果由 ErrorBanner 展示，且可重试。 */
+test('Dashboard 概览失败显示 ErrorBanner 并可重试', async ({ page }) => {
+  await signIn(page);
+  let calls = 0;
+  await page.route('**/api/v2/dashboard/overview**', route => {
+    calls += 1;
+    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-dashboard"}' });
+  });
+  await page.goto('/ui/dashboard');
+  const banner = page.locator('[data-slot="dashboard-error"] [role="alert"]');
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toContainText('boom-dashboard');
+  await expect(page.locator('[data-slot="page-state-error"]')).toHaveCount(0);
+
+  const before = calls;
+  await banner.getByRole('button', { name: '重试' }).click();
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThan(before);
+});
