@@ -11,11 +11,16 @@
  * - 只接受站内相对路径，避免把外部 URL 当返回目标。
  */
 
+import { encodeCustomRange } from '@/utils/metric';
+
 /** 下钻查询参数名：页面侧只读写这些常量，不再各自拼字符串。 */
 export const DRILLDOWN = {
   traceID: 'traceID',
   service: 'service',
   lookback: 'lookback',
+  /** RED 图表点下钻携带的绝对起止时间（Unix ms） */
+  start: 'start',
+  end: 'end',
   /** 精确到预设或 custom_<start>_<end> 的时间范围，刷新后优先于 lookback */
   range: 'range',
   referer: 'referer',
@@ -44,6 +49,14 @@ export function buildDrilldown(path: string, params: DrilldownParams = {}, from?
   if (from) query.set(DRILLDOWN.referer, from);
   const qs = query.toString();
   return qs ? `${path}?${qs}` : path;
+}
+
+/** RED 图表点下钻的 start/end 转成与 useTimeRange 一致的 custom 范围编码。 */
+export function customRangeFromParams(params: URLSearchParams): string | null {
+  const start = Number(params.get(DRILLDOWN.start));
+  const end = Number(params.get(DRILLDOWN.end));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return encodeCustomRange(start, end);
 }
 
 /** 只接受站内相对路径，避免开放重定向。 */

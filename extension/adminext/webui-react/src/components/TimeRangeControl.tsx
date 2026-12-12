@@ -34,7 +34,14 @@ function fromCustom(value: string): { start: string; end: string } | null {
 
 export function formatTimeRangeLabel(value: string): string {
   const custom = fromCustom(value);
-  if (custom) return `${custom.start} → ${custom.end}`;
+  if (custom) {
+    // 同日省略重复日期，避免长标签在页头按钮里换行、与旁边刷新按钮高度不齐。
+    const [startDate = '', startTime = ''] = custom.start.split('T');
+    const [endDate = '', endTime = ''] = custom.end.split('T');
+    return startDate === endDate
+      ? `${startDate} ${startTime} → ${endTime}`
+      : `${startDate.slice(5)} ${startTime} → ${endDate.slice(5)} ${endTime}`;
+  }
   return PRESETS.find(p => p.value === value)?.label ?? PRESETS.find(p => p.value === '1h')!.label;
 }
 
@@ -82,10 +89,11 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
       <button
         type="button"
         data-slot="time-range-control"
+        title={formatTimeRangeLabel(value)}
         onClick={() => setOpen(o => !o)}
         className="w-full px-3 py-2 border border-line rounded-lg text-sm text-left bg-surface hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
       >
-        <span>{formatTimeRangeLabel(value)}</span>
+        <span className="truncate">{formatTimeRangeLabel(value)}</span>
         <i className="fas fa-chevron-down text-ink-faint text-xs" />
       </button>
 

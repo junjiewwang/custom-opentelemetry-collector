@@ -1668,3 +1668,60 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 面板/弹层的 `transition` duration 与暗色语义令牌沿用既有实现，本批未新增视觉基线用例。
 - 时间范围归一到此覆盖 Traces / Logs / Metrics；`StorageAdminPage` 的 DAILY_RANGES
   按业务语义保留，不视为技术债。
+
+## 第二十四批：契约破洞收口、一致性护栏与执行纪律反省
+
+### 反省（第十九至二十三批的问题模式）
+
+| 反复出现的模式 | 实例 |
+|---|---|
+| URL 状态与异步回调/渲染快照的竞态 | `loadServices` 捕获旧 state 覆盖深链项（20 批）；react-router 函数式 `setSearchParams` 同周期互相覆盖（21 批）；`setTimeout` 协调 state（19 批） |
+| 护栏自身的假通过 | 默认 1280 视口换行掩盖弹窗裁切（23 批）；恒真断言；`npm run build \| tail` 把编译失败吞掉仍继续部署旧 dist（21/22 批） |
+| 视觉一致性只能靠截图人工发现 | Custom 弹窗裁切（23 批）、chip 与下拉框矛盾（20 批）、标签换行（本批） |
+| 抽象 + 试点后推广滞后 | 同一类时间范围问题在 21/22/23 三批逐页归一 |
+
+本批据此把历次遗留的契约破洞收口、把坑变成通用护栏，并收紧执行纪律。
+
+### 改动
+
+- **收口真实功能缺陷**：`MetricsPage.handleTraceClick` 生成 `/traces?service=X&start/end`（±5min
+  绝对窗口），但 `TracesPage` 从不读 `start`/`end`，一直退回默认 1h —— 这是第十九批
+  起被记为「边界」的破洞，实际是功能缺陷。`lib/drilldown.ts` 新增 `DRILLDOWN.start/end`
+  与 `customRangeFromParams`（转成 `custom_` 编码）；`TracesPage` 的 `useTimeRange` 初值
+  优先级为 `range > start+end > lookback > 1h`；`handleTraceClick` 改用契约常量。
+- **新增 `tests/consistency.spec.ts`**（6 例）：同周期 patch 累积（URL 同时含
+  `range`/`service`/`lookback`/`limit`）、Traces 与 Logs 的 chip/表单一致性、
+  RED 下钻 start/end 决定查询窗口、亮暗双主题 × 5 个关键页无水平溢出 / 无页面异常 /
+  request id 全 UUID v4。这些断言直接对应上表的问题模式。
+- **真实页面发现的视觉问题**：绝对范围标签 `2026-12-12T13:44 → 2026-12-12T13:54`
+  在 `w-56` 页头按钮里换成两行，与旁边「刷新」按钮高度不齐。`formatTimeRangeLabel`
+  改为同日省略重复日期（`2026-12-12 13:49 → 13:59`）、跨日显示月日；按钮加 `title`
+  与 `truncate`；新增按钮高度 ≤40px 的护栏，并同步更新 3 处标签断言。
+
+### 执行纪律改进（反省产物）
+
+本批及负向验证一律使用 `set -e` + 显式 `grep -q '✓ built'` 检查构建输出再部署，
+不再用 `npm run build | tail` 形式。该检查在本批**两次**拦下 TS 编译错误
+（`split('T')` 索引可能 undefined、扰动时 unused import），避免了部署旧 dist 的假通过。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **51/51 通过**（45 既有 + 6 新护栏） |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面（Ingress，不 mock，1440×900）** | 构造与 `handleTraceClick` 完全相同形状的 URL → 控件显示 `2026-12-12 13:49 → 13:59`、真实请求 start/end 与 URL 一致、窗口 600000ms、`Found 20 traces`、返回按钮 `/ui/metrics?tab=red`、刷新后保持；标签按钮 38px 与刷新按钮 38px 同高、`title` 完整；散点图与真实 trace 行正常；`console errors []`、`5xx []`、10 个 request id 全 UUID |
+| 截图人工查看 | `/tmp/b24-deeplink.png`（标签换行证据）与 `/tmp/b24-final-page.png`（修复后单行、同高） |
+| 负向验证 | 临时从 `useTimeRange` 初值去掉 `customRangeFromParams`，严格重建前端 + 镜像 + pod 后 `-g 'RED 携带的 start/end'` 精确失败（`Expected 1797083505052 / Received 1797080505333`，即退回 1h 窗口）；恢复后 51/51 再次通过 |
+
+### 本批边界（如实记录）
+
+- **RED 图表点下钻没有做端到端点击验证**：真实数据下 `service_name` 只有 `customcol`，
+  但 RED 面板用的 `http_server_request_duration_seconds_count` 等 metric 在该 service 下
+  `query_range` 返回空，图表没有数据点可点。本批验证的是与 `handleTraceClick` 产出
+  完全相同形状的 URL 在目标页的消费与真实查询，不宣称验证了「点击图表点」这一步。
+- `DRILLDOWN.metric`（Dashboard 卡片下钻携带）仍只是可分享的上下文标记，目标页未消费。
+- 一致性护栏的亮暗巡检固定 1440×900 与 5 个页面；更窄视口、其余页面未纳入。
+- `customRangeFromParams` 只接受合法且 `end > start` 的毫秒值，非法值静默回落到
+  `lookback`/默认 1h，未做 UI 提示。

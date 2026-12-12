@@ -20,8 +20,7 @@ import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';
-import { useUrlState } from '@/hooks/useUrlState';
+import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
 import { TimeRangeToolbar } from '@/components/TimeRangeControl';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
@@ -75,7 +74,9 @@ export default function MetricsPage() {
       const start = params.time - 5 * 60 * 1000;
       const end = params.time + 5 * 60 * 1000;
       navigate(buildDrilldown('/traces', {
-        service: params.service, start, end,
+        [DRILLDOWN.service]: params.service,
+        [DRILLDOWN.start]: start,
+        [DRILLDOWN.end]: end,
       }, currentReferer()));
     },
     [navigate],

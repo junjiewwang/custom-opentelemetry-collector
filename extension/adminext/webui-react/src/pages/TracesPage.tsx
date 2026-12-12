@@ -12,7 +12,7 @@ import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
-import { DRILLDOWN } from '@/lib/drilldown';
+import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
 import type { OTelTrace, TraceListItem, TraceSearchParams } from '@/types/trace';
@@ -74,10 +74,12 @@ export default function TracesPage() {
   const [selectedService, setSelectedService] = useState('');
   const [selectedOperation, setSelectedOperation] = useState('');
   const [tagsInput, setTagsInput] = useState('');
-  // 时间范围与 Metrics/Logs 共用单一事实源（预设 + custom_ 绝对范围编码）。
-  // range 精确到自定义范围，优先于下钻链接带来的 lookback。
+  // range 精确到自定义范围，优先于 RED 图表点下钻的 start/end，再优先于下钻 lookback。
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
-    searchParams.get(DRILLDOWN.range) || searchParams.get(DRILLDOWN.lookback) || '1h',
+    searchParams.get(DRILLDOWN.range)
+      || customRangeFromParams(searchParams)
+      || searchParams.get(DRILLDOWN.lookback)
+      || '1h',
   );
   const [minDuration, setMinDuration] = useState('');
   const [maxDuration, setMaxDuration] = useState('');

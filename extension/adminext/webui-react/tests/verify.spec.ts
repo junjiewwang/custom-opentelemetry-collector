@@ -763,7 +763,11 @@ test('时间范围归一：Traces 切换写回 range 且自定义范围刷新保
   await page.getByLabel('结束时间').fill('2026-12-01T11:00');
   await page.getByRole('button', { name: '确定' }).click();
   await expect(page).toHaveURL(/range=custom_\d+_\d+/);
-  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+  await expect(control).toContainText('2026-12-01 10:00 → 11:00');
+  // 绝对范围标签不能长到在页头按钮里换行（与旁边刷新按钮高度不齐）
+  const controlBox = await control.boundingBox();
+  expect(controlBox).not.toBeNull();
+  expect(controlBox!.height).toBeLessThanOrEqual(40);
   // 断言 URL 编码的绝对范围与实际请求一致，避免把 Node/浏览器时区差异当成产品行为
   const encoded = new URL(page.url()).searchParams.get('range')!;
   const [, customStart, customEnd] = encoded.split('_');
@@ -772,7 +776,7 @@ test('时间范围归一：Traces 切换写回 range 且自定义范围刷新保
   expect(custom.get('end')).toBe(customEnd);
   expect(Number(customEnd) - Number(customStart)).toBe(3600 * 1000);
   await page.reload();
-  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+  await expect(control).toContainText('2026-12-01 10:00 → 11:00');
   await expect(page).toHaveURL(/range=custom_/);
 });
 
@@ -819,7 +823,7 @@ test('时间范围归一：Logs 切换写回 range 且自定义范围刷新保�
   expect(custom.get('start')).toBe(customStart);
   expect(custom.get('end')).toBe(customEnd);
   await page.reload();
-  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+  await expect(control).toContainText('2026-12-01 10:00 → 11:00');
 });
 
 /** 搜索写回 URL 只改筛选键，不能把下钻带来的 referer 清掉。 */
