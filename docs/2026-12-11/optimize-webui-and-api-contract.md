@@ -1456,3 +1456,97 @@ collector（18088），再执行 `--verify-only` 与 `test:e2e`。`scripts/verif
   这是为保证「回显与表单一致」的取舍，不影响选中值。
 - 验证栈沿用第十九批记录的等价本地栈（compose.yaml 仍不入库、宿主直跑 collector）；
   `npm ci` 后无需再向仓库写入验证编排文件。
+
+## 第二十一批：Traces 时间范围归一与 minikube 真实部署验证
+
+### 起因（用户要求）
+
+前两批的验证都在本地等价验证栈 + mock 数据上完成，本地 ES 为空。用户指出 minikube 里运行的
+collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数据验证**，而不是只看 mock 通过。
+
+### minikube 验证栈（只读探查结论）
+
+- `minikube status` Running；context `minikube`；`default/custom-otlp-collector` 单副本 Running。
+- Ingress `collector.local` → `service/custom-otlp-collector:8088`（admin/WebUI），
+  NodePort ingress-nginx；`Host:` 头访问 `192.168.58.2`。
+- admin 鉴权 key 来自 `config/build/config.yaml:439`（不入库、不写本文档）。
+- 真实数据量：`traces/services` 有 `customcol`；24h 内 traces 有结果、
+  logs `totalCount` 约 10000（stats）/ 查询 total 2535、metric names 与 labels 非空、
+  `/api/v2/apps` 3 个、`/api/v2/dashboard/overview` 有真实统计。
+- 部署链路：`//go:embed webui-react/dist/*`（`webui.go:18`）→ 镜像构建时
+  `COPY . /opt/` 带入 dist → `build.sh` 里 `go build` 把 dist 编进二进制 →
+  `eval $(minikube docker-env)` + `make MINIKUBE=1 docker-build` 生成
+  `custom-otlp-collector:latest-amd64` → 删除 pod 让 Deployment 用新镜像重建
+  （`imagePullPolicy: IfNotPresent`，未改 ConfigMap / Service / Ingress）。
+- 浏览器访问方式：Chrome 不允许用 `extraHTTPHeaders` 覆盖 `Host`，也不改系统 hosts；
+  改用 `kubectl port-forward pod/<collector> 18089:8088 --address 127.0.0.1` 直连，
+  `VERIFY_BASE_URL=http://127.0.0.1:18089` + `VERIFY_API_KEY=<minikube key>` 跑 Playwright。
+
+### 第十九、二十批功能在真实数据上的复验（不 mock）
+
+| 链路 | 实测结果 |
+|---|---|
+| Traces 深链 `service=customcol&lookback=24h&operation=/v1/traces` | 自动搜索返回真实 `Found 20 traces`，20 行；下拉与筛选 Tag 回显一致；点击行能打开真实 Trace Detail（2 spans、193µs） |
+| 筛选 Tag 单删 | 删 operation 后真实发出第 2 次请求且不带 operation、URL 收敛；Logs 删 severity 后 URL 最终为 `?query=Acquired&service=customcol&range=1h`，真实重查 |
+| 真实 traceID 深链 | `/ui/traces?traceID=a9653cc…&referer=/logs?query=foo` 打开抽屉（真实 `getTrace` 请求）、body 含该 ID、返回按钮 `href=/ui/logs?query=foo`、关闭后清 traceID 保留 referer |
+| Dashboard | 4 张卡显示真实值 `total_apps:3`、`online_instances:0`（与 API 一致），下钻带 `metric`/`referer` 并可返回 |
+| Metrics | 真实 `metrics/labels` 200 → Tabs 可见，切 tab 写 `?tab=red` |
+| Logs | 真实 `共 268 条日志`、Severity 分布、日志行展开 |
+| 运行时 | console errors `[]`、5xx `[]`（与本地 ES 无索引时的一条 500 形成对照） |
+
+### 本批改动：Traces 时间范围归一
+
+- 新增 `src/components/TimeRangeControl.tsx`：值语义与 `useTimeRange` 完全一致
+  （预设字符串或 `custom_<startMs>_<endMs>`），预设/自定义/显示标签全部派生自
+  `utils/metric.ts` 的单一事实源；纯展示，不持有请求与 URL 逻辑。
+- `TracesPage.tsx`：改用 `useTimeRange` 的 `timeRange` / `timeParams`，删掉
+  `timeStart`/`timeEnd` 的 datetime-local 状态与 `lookbackMs`/`formatDateTime`/`applyLookback`；
+  `getTraceServices` / `getTraceOperations` / `searchTraces` 统一用 `timeParams.start/end`；
+  时间范围变化经 `changeTimeRange` 触发自动重查（复用第十九批的 `pendingAutoSearch`）。
+- URL 即状态：新增 `DRILLDOWN.range`，`useTimeRange` 初值取 `range || lookback || '1h'`，
+  切范围写回 `range`（含自定义绝对范围编码），刷新后 `range` 优先于下钻带来的 `lookback`，
+  不再退化为默认 1h（第一批修过的同类问题的完整闭环）。
+- 删除无使用方的 `src/components/TimeRangePicker.tsx`，同步更新两处注释。
+- `tests/verify.spec.ts`：新增「时间范围归一」用例（深链 lookback → 控件文本与请求窗口、
+  切预设写回 range 并自动重查、刷新保持、自定义范围 URL 与请求一致且刷新不退化）。
+
+### 实测发现并修的两个真问题
+
+1. **同周期 patch 互相覆盖**：切预设后 URL 短暂出现 `range=24h` 随即被
+   `searchTraces` 成功后的 patch 覆盖，刷新退回「近 15 分钟」。根因是 react-router v7 的
+   函数式 `setSearchParams` 基于渲染时的 location 快照，同一渲染周期内后一次 updater
+   拿到旧值。`useUrlState.patch` 改为以 `window.location.search` 为基准 +
+   `pendingRef` 累积（location 更新后清空），`patch` 引用仍稳定，不影响依赖它的 useCallback。
+2. **测试自身的时区假设**：原断言把 Node 侧 `new Date('2026-12-01T10:00')` 与浏览器
+   的本地时间直接比较，差 8 小时。改为断言「URL 的 custom 编码与实际请求的 start/end 一致，
+   窗口为 1h」，不依赖 TZ，验证的是更有意义的契约。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 镜像构建与部署 | `make MINIKUBE=1 docker-build`（45s）→ 删 pod 重建；部署后 `/ui/` 引用的 3 个 asset 与本地 `dist/index.html` **完全一致**（两次部署均逐项 diff） |
+| 本地 `npm run build` / `--verify-only` | 通过，763 modules；`OK: index.html + 3 assets match` |
+| Playwright（本地验证栈） | **42/42 通过** |
+| Playwright（指向 minikube 部署版本） | **42/42 通过**（`VERIFY_BASE_URL=http://127.0.0.1:18089`） |
+| minikube 真实数据专项（不 mock，Chrome 1440×900） | 深链 24h → 控件「近 24 小时」、真实请求窗口 86400000ms、`Found 20 traces`；切 15m → `range=15m`、请求窗口 900000ms、第 2 次真实请求；刷新仍「近 15 分钟」；自定义 `2026-12-12T10:00~12:00` → `range=custom_1797069600000_1797076800000`，请求 start/end 与编码一致，刷新保持；traceID 深链、Logs 268 条、console errors `[]`、5xx `[]` |
+| Go 测试 / 全仓构建 / `git diff --check` | 全通过 |
+| 既有基线 | 5 页视觉基线、操作区/弹层/契约/状态色/两态边界/下钻/筛选 Tag/Metrics 护栏均未回归 |
+| 负向验证 | 临时把 `useUrlState.patch` 回退为函数式 updater，严格重建前端 + 重编译 Go 二进制 + 重启本地服务后，`-g '时间范围归一'` 精确失败（刷新后 `Expected "近 24 小时" / Received "近 15 分钟"`）；恢复后 42/42 再次通过 |
+
+### 本批边界（如实记录）
+
+- 时间范围**只归一了 Traces**：`MetricsPage` 的 `TimeRangeSelector`（按钮组 + 自动刷新）、
+  `LogsPage` 的 5 档内联 select、`StorageAdminPage` 的 `DAILY_RANGES`（按天用量 7/14/30 天）
+  仍各自存在。共享控件与单一事实源已就位，后续批次可逐个替换并单独做基线比对；
+  本批没有把三套 UI 一次性替换，避免半吊子改动。
+- `useTimeRange.params` 在 `timeRange` 不变时不随时间流逝重算（`end` 固定在选择时刻），
+  与 Metrics 页既有语义一致；自动刷新靠 `useAutoRefresh` 重新触发查询，不是滚动时间窗。
+- `DRILLDOWN.range` 目前只有 Traces 消费；`MetricsPage` 的 RED 图表点下钻仍带
+  `start`/`end`，TracesPage 仍不消费这两个参数。
+- `patch` 的 `pendingRef` 依赖 `window.location.search`，只在 BrowserRouter 的
+  history 更新后由 `useEffect([searchParams])` 清空；非路由环境（如独立组件测试）未验证。
+- minikube 部署只重建镜像与 pod，未改 ConfigMap / Service / Ingress；port-forward 进程、
+  `/etc/hosts` 的本地验证条目、容器等验证环境副作用仍在，未清理。
+- 真实数据下的验证是**交互链路与请求参数契约**层面的（含真实结果与真实 span/log 渲染），
+  未对查询结果做业务语义正确性断言（例如某条 trace 是否应属于某 service）。

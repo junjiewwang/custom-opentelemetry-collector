@@ -16,7 +16,7 @@
  *
  * @example
  * <PageHeader title="Traces" icon="fas fa-route" description="Search traces"
- *   actions={<><TimeRangePicker ... /><RefreshButton /></>} />
+ *   actions={<><TimeRangeControl ... /><RefreshButton /></>} />
  */
 
 import type { ReactNode } from 'react';

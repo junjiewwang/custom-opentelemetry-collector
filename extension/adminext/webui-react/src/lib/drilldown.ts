@@ -16,6 +16,8 @@ export const DRILLDOWN = {
   traceID: 'traceID',
   service: 'service',
   lookback: 'lookback',
+  /** 精确到预设或 custom_<start>_<end> 的时间范围，刷新后优先于 lookback */
+  range: 'range',
   referer: 'referer',
   metric: 'metric',
   tab: 'tab',

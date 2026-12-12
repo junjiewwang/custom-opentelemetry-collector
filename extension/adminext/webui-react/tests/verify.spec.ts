@@ -722,3 +722,56 @@ test('Metrics tab 切换写回 URL 且刷新保持', async ({ page }) => {
   await page.reload();
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
 });
+
+/** 时间范围归一：单一事实源 + URL 即状态，自定义范围刷新不退化。 */
+test('时间范围归一：Traces 切换写回 range 且自定义范围刷新保持', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      searches.push(u.search);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"traces":[],"total":0}' });
+    }
+    if (u.pathname.endsWith('/services') || u.pathname.includes('/operations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    }
+    return route.continue();
+  });
+  await page.goto('/ui/traces?service=svc-a&lookback=15m');
+  const control = page.locator('[data-slot="time-range-control"]');
+  await expect(control).toContainText('近 15 分钟');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const first = new URLSearchParams(searches.at(-1));
+  expect(Number(first.get('end')) - Number(first.get('start'))).toBe(15 * 60 * 1000);
+
+  // 切预设：写回 range、自动重查、请求窗口随预设变化
+  const before = searches.length;
+  await control.click();
+  await page.getByRole('button', { name: '近 24 小时' }).click();
+  await expect(page).toHaveURL(/range=24h/);
+  await expect(page).toHaveURL(/lookback=15m/); // 下钻来源标记不被清掉
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const next = new URLSearchParams(searches.at(-1));
+  expect(Number(next.get('end')) - Number(next.get('start'))).toBe(24 * 3600 * 1000);
+  await page.reload();
+  await expect(control).toContainText('近 24 小时');
+
+  // 自定义范围：refresh 后仍显示绝对范围，不退化为默认 1h
+  await control.click();
+  await page.getByLabel('起始时间').fill('2026-12-01T10:00');
+  await page.getByLabel('结束时间').fill('2026-12-01T11:00');
+  await page.getByRole('button', { name: '确定' }).click();
+  await expect(page).toHaveURL(/range=custom_\d+_\d+/);
+  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+  // 断言 URL 编码的绝对范围与实际请求一致，避免把 Node/浏览器时区差异当成产品行为
+  const encoded = new URL(page.url()).searchParams.get('range')!;
+  const [, customStart, customEnd] = encoded.split('_');
+  const custom = new URLSearchParams(searches.at(-1));
+  expect(custom.get('start')).toBe(customStart);
+  expect(custom.get('end')).toBe(customEnd);
+  expect(Number(customEnd) - Number(customStart)).toBe(3600 * 1000);
+  await page.reload();
+  await expect(control).toContainText('2026-12-01T10:00 → 2026-12-01T11:00');
+  await expect(page).toHaveURL(/range=custom_/);
+});

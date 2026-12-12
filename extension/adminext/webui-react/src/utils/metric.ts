@@ -86,7 +86,7 @@ export function formatYAxisValue(value: number, unit?: string): string {
 
 /**
  * 时间范围预设：全站唯一事实源。
- * Metrics / Traces / Logs / TimeRangePicker 均从此派生，不再各自维护映射表。
+ * Metrics / Traces / Logs / TimeRangeControl 均从此派生，不再各自维护映射表。
  */
 export const TIME_RANGE_PRESETS: TimeRangePreset[] = [
   { label: '5m', value: '5m', seconds: 5 * 60, zhLabel: '近 5 分钟' },

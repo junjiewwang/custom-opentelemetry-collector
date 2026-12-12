@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
-import { timeRangeMs } from '@/utils/metric';
+import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { DRILLDOWN } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
@@ -21,7 +21,7 @@ import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import TimeRangePicker from '@/components/TimeRangePicker';
+import TimeRangeControl from '@/components/TimeRangeControl';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 
@@ -30,29 +30,6 @@ import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 // ============================================================================
 
 type SortOrder = 'most-recent' | 'longest' | 'shortest' | 'most-spans' | 'least-spans';
-
-function lookbackMs(lookback: string): number {
-  return timeRangeMs(lookback);
-}
-
-function formatDateTime(date: Date): string {
-  // datetime-local expects LOCAL time (no timezone marker).
-  // Use local components, not toISOString() (which is UTC).
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    date.getFullYear() +
-    '-' + pad(date.getMonth() + 1) +
-    '-' + pad(date.getDate()) +
-    'T' + pad(date.getHours()) +
-    ':' + pad(date.getMinutes())
-  );
-}
-
-function applyLookback(lb: string): [string, string] {
-  const end = new Date();
-  const start = new Date(end.getTime() - lookbackMs(lb));
-  return [formatDateTime(start), formatDateTime(end)];
-}
 
 const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
   { value: 'most-recent', label: 'Most Recent' },
@@ -97,8 +74,11 @@ export default function TracesPage() {
   const [selectedService, setSelectedService] = useState('');
   const [selectedOperation, setSelectedOperation] = useState('');
   const [tagsInput, setTagsInput] = useState('');
-  const [timeStart, setTimeStart] = useState(() => formatDateTime(new Date(Date.now() - 3600000)));
-  const [timeEnd, setTimeEnd] = useState(() => formatDateTime(new Date()));
+  // 时间范围与 Metrics/Logs 共用单一事实源（预设 + custom_ 绝对范围编码）。
+  // range 精确到自定义范围，优先于下钻链接带来的 lookback。
+  const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
+    searchParams.get(DRILLDOWN.range) || searchParams.get(DRILLDOWN.lookback) || '1h',
+  );
   const [minDuration, setMinDuration] = useState('');
   const [maxDuration, setMaxDuration] = useState('');
   const [limit, setLimit] = useState(20);
@@ -131,13 +111,13 @@ export default function TracesPage() {
 
   useEffect(() => {
     loadServices();
-  }, [timeStart, timeEnd]);
+  }, [timeParams.start, timeParams.end]);
 
   const loadServices = async () => {
     try {
       const resp = await apiClient.getTraceServices(
-        String(new Date(timeStart).getTime()),
-        String(new Date(timeEnd).getTime()),
+        String(timeParams.start),
+        String(timeParams.end),
       );
       const svcList = (resp.data ?? []).map(s => s.name);
       // 深链指定的 service 可能不在当前时间窗的服务列表里（无数据/接口不可用），
@@ -160,7 +140,6 @@ export default function TracesPage() {
 
     const urlService = searchParams.get(DRILLDOWN.service);
     const urlOperation = searchParams.get('operation');
-    const urlLookback = searchParams.get(DRILLDOWN.lookback);
     const urlTags = searchParams.get('tags');
     const urlMinDuration = searchParams.get('minDuration');
     const urlMaxDuration = searchParams.get('maxDuration');
@@ -171,10 +150,6 @@ export default function TracesPage() {
 
     setSelectedService(urlService);
     if (urlOperation) setSelectedOperation(urlOperation);
-    if (urlLookback) {
-      const [s, e] = applyLookback(urlLookback);
-      setTimeStart(s); setTimeEnd(e);
-    }
     if (urlTags) setTagsInput(urlTags);
     if (urlMinDuration) setMinDuration(urlMinDuration);
     if (urlMaxDuration) setMaxDuration(urlMaxDuration);
@@ -197,7 +172,7 @@ export default function TracesPage() {
       return;
     }
     loadOperations(selectedService);
-  }, [selectedService, timeStart, timeEnd]);
+  }, [selectedService, timeParams.start, timeParams.end]);
 
   // ========================================================================
   // traceID 深链：跨信号下钻（Logs / Metrics → 直接打开 Trace 详情）
@@ -235,8 +210,8 @@ export default function TracesPage() {
     try {
       const resp = await apiClient.getTraceOperations(
         service,
-        String(new Date(timeStart).getTime()),
-        String(new Date(timeEnd).getTime()),
+        String(timeParams.start),
+        String(timeParams.end),
       );
       const ops = (resp.data ?? []).map(op => op.name);
       setOperations(mergeCurrentOption(ops, selectedOperationRef.current));
@@ -273,8 +248,8 @@ export default function TracesPage() {
       const params: TraceSearchParams = {
         service: selectedService,
         limit,
-        end: new Date(timeEnd).getTime(),
-        start: new Date(timeStart).getTime(),
+        end: timeParams.end,
+        start: timeParams.start,
       };
       if (selectedOperation) params.operation = selectedOperation;
       if (tagsInput.trim()) params.tags = tagsInput.trim();
@@ -304,7 +279,7 @@ export default function TracesPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeStart, timeEnd, minDuration, maxDuration, limit, patch]);
+  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, patch]);
 
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
@@ -321,6 +296,13 @@ export default function TracesPage() {
     setDeeplinkTrace(null);
     if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
   }, [traceIDFromURL, patch]);
+
+  /** 时间范围写回 URL，自定义范围不再在刷新后退化为默认 1h。 */
+  const changeTimeRange = useCallback((value: string) => {
+    setTimeRange(value);
+    patch({ [DRILLDOWN.range]: value });
+    setPendingAutoSearch(true);
+  }, [patch]);
 
   // ========================================================================
   // 筛选条件回显（参考 tapm-web SpanAdvancedSearchNew 的可单删 Tag）
@@ -493,7 +475,7 @@ export default function TracesPage() {
         actions={
           <>
             <div className="w-56">
-              <TimeRangePicker start={timeStart} end={timeEnd} onChange={(s, e) => { setTimeStart(s); setTimeEnd(e); }} />
+              <TimeRangeControl value={timeRange} onChange={changeTimeRange} />
             </div>
             <button
               onClick={() => { loadServices(); if (selectedService) loadOperations(selectedService); }}
