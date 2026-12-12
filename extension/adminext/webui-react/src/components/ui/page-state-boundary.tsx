@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * 两态页面边界：只负责 loading / empty，error 仍由数据层的 showToast / ErrorBanner 处理。
- * 对应 tapm-web `TeamLoadtipsBoundary` 的分层；空态通过 emptyState 内嵌下一步动作。
+ * 边界只管 loading / empty 两态；空态通过 emptyState 内嵌下一步动作。
  */
 export interface PageStateBoundaryProps {
   loading?: boolean;

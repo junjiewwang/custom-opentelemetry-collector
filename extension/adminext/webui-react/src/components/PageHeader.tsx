@@ -1,7 +1,7 @@
 /**
  * PageHeader — 全站统一的页面头部契约
  *
- * 职责：借鉴 tapm-web `Content.Header` 的 title / subtitle / operation 约定，
+ * 职责：把 title / subtitle / operation 的位置约定固定下来，
  * 把「标题 / 描述 / 图标 / 操作区」的位置固定下来，页面只负责内容。
  * 操作区（时间范围、自动刷新、全局筛选、帮助、导出）统一通过 actions 传入，
  * 保证用户在任何页面都能在相同位置找到这些控件。

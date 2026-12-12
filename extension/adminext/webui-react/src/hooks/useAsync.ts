@@ -1,7 +1,7 @@
 /**
  * useAsync — 页面级异步状态边界
  *
- * 参考 tapm-web 的 *Hooks.ts(x) 分层（UI 文件不含请求）与 useDeepCompareEffect 的重取语义：
+ * UI 文件不含请求，数据层统一承担重取语义：
  * 把散落在各页面的 setLoading / try-catch / as { message?: string } 三件套收敛为一处。
  *
  * 能力：

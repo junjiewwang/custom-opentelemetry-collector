@@ -5,6 +5,7 @@
  */
 
 import type { ReactNode } from 'react';
+import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import PageHeader from '@/components/PageHeader';
@@ -16,6 +17,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { PageStateBoundary } from '@/components/ui/page-state-boundary';
 import { Button } from '@/components/ui/button';
+import { ObservabilityOverview } from '@/features/dashboard/components/ObservabilityOverview';
+import { useObservabilityOverview } from '@/features/dashboard/hooks/useObservabilityOverview';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
@@ -28,8 +31,7 @@ const QUICK_ACTIONS = [
 ];
 
 /**
- * 概览指标卡 → 下钻目标。参考 tapm-web `ApplicationBriefNew.tsx` 的
- * 「卡片数字点击 → getTab() → tab + query」：path 是落点，
+ * 概览指标卡 → 下钻目标：卡片数字点击产出带上下文的跳转，path 是落点，
  * metric 是随链接分享的上下文标记，referer 由 buildDrilldown 统一注入。
  */
 interface StatCardConfig {
@@ -101,8 +103,13 @@ export default function DashboardPage() {
     { immediate: true },
   );
 
-  // 自动刷新复用与 Metrics 页相同的语义，execute 引用稳定不会重挂 timer。
-  useAutoRefresh(execute, '30s');
+  // 一个刷新 trigger 同时驱动计数卡与概览区，避免两套重取时序。
+  const overview = useObservabilityOverview();
+  const refreshCallback = useCallback(() => {
+    void execute();
+    overview.refresh();
+  }, [execute, overview.refresh]);
+  useAutoRefresh(refreshCallback, '30s');
 
   return (
     <div>
@@ -166,6 +173,14 @@ export default function DashboardPage() {
           ))}
         </div>
       </PageStateBoundary>
+
+      {/* 健康度胶囊 → 图表 → Top5 → 下钻（全部基于真实后端数据） */}
+      <ObservabilityOverview
+        data={overview.data}
+        loading={overview.loading}
+        error={overview.error}
+        onRetry={overview.refresh}
+      />
 
       {/* 下半部分：Quick Actions + 系统信息 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

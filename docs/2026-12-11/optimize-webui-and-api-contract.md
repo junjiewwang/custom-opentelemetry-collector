@@ -1812,3 +1812,71 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
   各页的 `refreshNow`（Traces）或 `refreshCallback`（Logs / Metrics），
   未做后端节流或请求级并发上限。
 - 真实数据验证覆盖交互与视觉一致性，未断言查询结果的业务语义正确性。
+
+## 第二十六批：Dashboard 信息层次重构（胶囊 → 图表 → Top5 → 下钻）
+
+### 自主分析：先确认哪些设计能被真实数据支撑
+
+不做装饰性榜单，先探查后端能给什么：
+- `getTraceServices` → `customcol`；`searchTraces(limit=1000)` → 真实 OTelTrace 列表，
+  `traceToListItem` 已提供 `rootSpanName` / `startTimeMs` / `durationUs` / `hasError`。
+- `getLogStats` → `totalCount`、`severityCounts`（info / warn）、`serviceCounts`；
+  **没有** `timeHistogram`，所以趋势不从日志统计画，改从真实 traces 分桶。
+- `admin/disk-usage/daily` 的 `bySignal` 只有当天一个点，不适合做趋势。
+
+据此选定可落地的信息层次（对应成熟控制台的「健康度胶囊 → 图表区 → Top5 榜单 → 下钻」）：
+**信号胶囊（数字即入口）→ 时间分布图 → 高频接口 Top5**，每一项都来自真实 API。
+
+### 改动
+
+- 新增 `features/dashboard/hooks/useObservabilityOverview.ts`：并行拉服务列表、
+  该服务 traces、日志统计；竞态序号 + 卸载保护 + `normalizeError`，日志统计失败
+  降级为 null 不让整个概览区不可用；采样上限 1000 与 24h 窗口常量化。
+- 新增 `features/dashboard/utils/overview.ts` 纯聚合：`topOperations`（按 rootSpanName）、
+  `traceBuckets`（动态桶宽 + 补空桶 + P95）、`signalSummary`。
+- 新增 `features/dashboard/components/TraceTimelineChart.tsx`：ECharts 柱 + P95 折线双轴，
+  按 `useTheme` 切换轴色；由 `React.lazy` 加载（构建产物独立 1.49 kB chunk，不进主 bundle）。
+- 新增 `features/dashboard/components/ObservabilityOverview.tsx`：
+  健康度胶囊（Traces / Logs / Warn·Error / 异常 Trace）、`PanelCard` 两张
+  （高频接口 Top 5、Trace 时间分布）、进度条按计数归一、点击胶囊或榜单项经
+  `buildDrilldown` 带 `service`/`operation`/`metric`/`referer` 下钻。
+- `DashboardPage.tsx` 在统计卡之后、Quick Actions 之前接入；自动刷新改为一个
+  `refreshCallback` 同时驱动计数卡与概览区（单一刷新依赖链）。
+- `tests/dashboard.spec.ts` 新增 2 例（受控响应断言聚合口径、进度条、卡壳、canvas、
+  胶囊/榜单下钻 URL 与 referer、失败态重试）。
+- **按用户要求清理源码注释**：`src/` 下 19 个文件的 22 处外部仓库名与路径引用
+  全部改为描述设计本身的表述，`grep -rn 'tapm-web' src/` 结果为 NONE。
+
+### 边实施边发现并修的真实问题
+
+1. **趋势图只有 1 个桶**：首版采样 100 条 + 固定 5 分钟桶，真实数据全落在同一小时间窗，
+   截图里只剩一根柱子，图表没有信息量。改为采样 1000 条 + 动态桶宽
+   （10 秒粒度起步、目标约 20 桶），实测变成 **19 个桶**，蓝色数量柱 + 橙色 P95 线
+   出现明显波峰；同时 Top5 从「前端静态资源名」噪音变成真实业务接口
+   （`/v1/traces` 35、`/v1/control/tasks/result` 8、`/v1/logs` 4 …）。
+2. 源码注释清理后严格构建（`set -e` + `grep '✓ built'`）拦下一次 TS 错误
+   （`EmptyState` 具名导入错误），修正后才部署，没有部署旧 dist。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **53/53 通过**（51 既有 + 2 新增） |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面（Ingress，不 mock，1440×900）** | 胶囊 `Traces 100 / Logs 4,937 / Warn·Error 129 / 异常 Trace 2`；Top5 真实业务接口与进度条；两张 PanelCard、canvas 1、19 buckets；概览区与文档均无横向溢出；暗色主题 canvas 正常；`console errors []`、`5xx []` |
+| 截图人工查看 | `/tmp/b26-dashboard-light.png`（首版 1 桶）、`b26-dashboard-v2.png`（19 桶 + 业务接口榜单 + 异常胶囊）、`b26-dashboard-dark.png`：信息层次从「4 张卡 + 文本列表」变成「卡 → 胶囊 → 图表/榜单 → 操作/信息」 |
+| 下钻实测 | 点击 Top5 首项 → `/ui/traces?service=customcol&operation=GET+%2Fapi%2Fv2%2Ftenants&lookback=24h&metric=top_operation&referer=%2Fdashboard`，返回按钮 `/ui/dashboard` |
+| 负向验证 | 临时把进度条 `maxCount` 固定为 100，严格重建前端 + 镜像 + pod 后 `-g 'Dashboard 概览区：聚合榜单'` 精确失败（`Expected "100%" / Received "4%"`）；恢复后 53/53 再次通过 |
+
+### 本批边界（如实记录）
+
+- 采样 `limit=1000` 发出后后端实际返回 100 条（后端有自身上限），胶囊的 Traces 数是
+  **采样条数**而非全量总数，UI 文案已写「采样 Trace」，未做全量计数接口。
+- 时间分布与 Top5 都基于**第一个** `getTraceServices` 服务（真实环境只有 `customcol`）；
+  多服务场景尚未做服务切换或聚合。
+- `metric` 上下文参数仍只是可分享标记，目标页未消费；`referer` 已消费。
+- 概览区 24h 窗口是固定常量，未接页头统一时间控件（Dashboard 还不是观察类查询页）。
+- 自动刷新仍为 30s 固定间隔，未做请求级并发上限或后端节流。
+- 真实数据验证覆盖聚合口径、渲染与下钻链路，未断言业务语义正确性
+  （例如某接口是否应排第一）；榜单里的接口名直接来自真实 span，不做过滤或美化。

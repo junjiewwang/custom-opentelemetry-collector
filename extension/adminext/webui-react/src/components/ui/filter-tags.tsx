@@ -1,8 +1,7 @@
 /**
  * FilterTags — 可单删的筛选条件回显
  *
- * 参考 tapm-web `tracing/span-search/SpanAdvancedSearchNew.tsx:126-308`：
- * 每个生效条件渲染成可单独删除的 Tag，用户不必回到表单里找对应输入框。
+ * 生效条件渲染成可单独删除的 Tag，用户不必回到表单里找对应输入框。
  *
  * 纯展示组件：删除后的 state 更新、URL 同步与重新查询都由调用方负责，
  * 组件本身不持有筛选状态，也不假定筛选条件来自 URL 还是本地 state。

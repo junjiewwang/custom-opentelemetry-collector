@@ -1,7 +1,7 @@
 /**
  * useUrlState — URL 即状态的最小读写契约
  *
- * 参考 tapm-web `src/utils/url.ts` 的 updateUrlQuery：筛选条件、选中行、深链参数
+ * 筛选条件、选中行、深链参数
  * 都落在 URL 上，页面刷新与分享不会丢失上下文。
  *
  * patch 只改动传入的键，保留调用方未管理的参数（如 referer），

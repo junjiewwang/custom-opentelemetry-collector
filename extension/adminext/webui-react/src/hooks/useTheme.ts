@@ -1,7 +1,7 @@
 /**
  * useTheme — 显式主题状态
  *
- * 借鉴 tapm-web 的 useTheme 设计：localStorage 持久化初值 + 平台/外部事件同步 +
+ * localStorage 持久化初值 + 平台/外部事件同步 +
  * 监听清理，并把主题写入根节点供样式层消费。差异是本仓库没有平台 menus-sdk，
  * 因此用自定义事件 `theme-change` 与 storage 事件代替 SDK 回调。
  *
@@ -30,7 +30,7 @@ export function applyTheme(theme: Theme): void {
   document.documentElement.style.colorScheme = theme;
 }
 
-/** 供图表等外部消费方按主题取色（对应 tapm-web 的 getMonitorChartsTheme）。 */
+/** 供图表等外部消费方按主题取色。 */
 export function getChartsTheme(theme: Theme): 'light' | 'dark' {
   return theme === 'dark' ? 'dark' : 'light';
 }

@@ -1,8 +1,7 @@
 /**
  * PanelCard — 图表/结果区的统一卡壳
  *
- * 借鉴 tapm-web `c/graph/GraphCard.tsx:250-306` 的
- * `Card > Justify(左: H5 标题 + 灰副标题 / 右: 操作)` 结构：
+ * 卡壳结构：标题 + 灰副标题在左，操作区在右，
  * 标题、副标题、右侧操作、内容区的位置固定下来，页面不再各写一次手写 div。
  *
  * 用 <section> 而非 <div>，避免与 tests/baseline.ts 采集「第一张 bg-surface div」的

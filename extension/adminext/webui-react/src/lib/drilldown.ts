@@ -1,9 +1,8 @@
 /**
  * 跨信号下钻契约
  *
- * 参考 tapm-web `src/utils/url.ts`（updateUrlQuery / useUrlQuery）与
- * `application/performance-tab/ApplicationBriefNew.tsx` 的「指标卡 → tab + query」跳转：
- * 下钻链接集中在一处构造，统一携带 referer（来源页路由），使深链可分享、可回退。
+ * 下钻链接集中在一处构造，统一携带 referer（来源页路由），使深链可分享、可回退；
+ * 指标卡、图表点、表格行都通过同一组语义函数产出带上下文的跳转。
  *
  * 约定：
  * - 路径写法与 react-router 的 <Link to> / navigate 一致（不含 /ui basename）；

@@ -1,0 +1,80 @@
+/**
+ * useObservabilityOverview — Dashboard 概览区的数据层
+ *
+ * 「概览指标 → 图表 → Top5」信息层次的数据层，所有数字都来自真实后端：
+ * - service 列表：getTraceServices
+ * - 该服务的 traces：searchTraces（转成 TraceListItem 后由 UI 聚合）
+ * - 日志信号分布：getLogStats
+ *
+ * 与 useAsync 同样的竞态序号/卸载保护；日志统计是可选能力，失败降级为 null
+ * 不让整个概览区不可用。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiClient } from '@/api/client';
+import { traceToListItem } from '@/utils/trace';
+import { normalizeError } from '@/hooks/useAsync';
+import type { ApiError } from '@/types/api';
+import type { TraceListItem } from '@/types/trace';
+import type { LogStats } from '@/types/log';
+
+export const OVERVIEW_LOOKBACK_MS = 24 * 3600 * 1000;
+export const OVERVIEW_TRACE_LIMIT = 1000;
+
+export interface OverviewData {
+  service: string;
+  traces: TraceListItem[];
+  logStats: LogStats | null;
+}
+
+export interface UseObservabilityOverviewReturn {
+  data: OverviewData | null;
+  loading: boolean;
+  error: ApiError | null;
+  refresh: () => void;
+}
+
+export function useObservabilityOverview(): UseObservabilityOverviewReturn {
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const seq = useRef(0);
+
+  const load = useCallback(async () => {
+    const id = ++seq.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const end = Date.now();
+      const start = end - OVERVIEW_LOOKBACK_MS;
+      const svcResp = await apiClient.getTraceServices(String(start), String(end));
+      const service = svcResp.data?.[0]?.name ?? '';
+      const [tracesResp, logStats] = await Promise.all([
+        service
+          ? apiClient.searchTraces({ service, start, end, limit: OVERVIEW_TRACE_LIMIT })
+          : Promise.resolve({ traces: [], total: 0 }),
+        apiClient.getLogStats({ start, end, groupBy: 'severity' }).catch(() => null),
+      ]);
+      if (id !== seq.current) return;
+      setData({
+        service,
+        traces: (tracesResp.traces ?? []).map(traceToListItem),
+        logStats,
+      });
+    } catch (e: unknown) {
+      if (id === seq.current) setError(normalizeError(e));
+    } finally {
+      if (id === seq.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    return () => { seq.current += 1; };
+  }, [load]);
+
+  const refresh = useCallback(() => { void load(); }, [load]);
+  return { data, loading, error, refresh };
+}
+
+export default useObservabilityOverview;

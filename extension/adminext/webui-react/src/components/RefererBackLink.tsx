@@ -1,8 +1,7 @@
 /**
  * RefererBackLink — 下钻契约的消费方
  *
- * 对应 tapm-web 把来源压缩进 referer 再用返回按钮还原的做法
- * （`system/SystemList.tsx:187-193`、`span-detail/Detail.tsx:489-494`）。
+ * 来源页路由压缩进 referer 参数，跨页下钻后用返回按钮还原。
  * 只有 URL 带合法站内 referer 时才渲染，作为 PageHeader 的 leading 插槽使用。
  */
 

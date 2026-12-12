@@ -174,7 +174,7 @@ export default function LogsPage() {
   }, [searchParams, doSearch]);
 
   // ========================================================================
-  // 筛选条件回显与单删（参考 tapm-web SpanAdvancedSearchNew）
+  // 筛选条件回显与单删
   // ========================================================================
 
   const [pendingTagSearch, setPendingTagSearch] = useState(false);

@@ -308,7 +308,7 @@ export default function TracesPage() {
     setPendingAutoSearch(true);
   }, [patch]);
 
-  /** 手动刷新与自动刷新共用一个 trigger（借鉴 tapm-web 的 refresh 计数链）。 */
+  /** 手动刷新与自动刷新共用一个 trigger，避免两套重取时序。 */
   const refreshNow = useCallback(() => {
     loadServices();
     if (selectedService) {
@@ -319,7 +319,7 @@ export default function TracesPage() {
   const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshNow, 'off');
 
   // ========================================================================
-  // 筛选条件回显（参考 tapm-web SpanAdvancedSearchNew 的可单删 Tag）
+  // 筛选条件回显：生效条件渲染成可单删 Tag
   // ========================================================================
 
   const filterTags: FilterTagItem[] = useMemo(() => {

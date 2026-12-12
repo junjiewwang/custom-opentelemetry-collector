@@ -1,10 +1,8 @@
 /**
  * PageTimeControls — 页面右上角统一的时间/刷新操作区
  *
- * 借鉴 tapm-web `Content.Header` 的 operation 槽约定：
- * 辅助项 → 时间选择器 → 自动刷新 → 操作按钮，顺序固定、位置固定。
- * tapm-web 自己把这套写成了 12 个页面各复制一次（`c/header/index.tsx` 是废弃的统一尝试），
- * 这里反过来把它收敛成一个组件，由 PageHeader.actions 承载，避免再次分裂。
+ * 页头右上 operation 槽约定：辅助项 → 时间选择器 → 自动刷新 → 操作按钮，
+ * 顺序固定、位置固定；收敛成一个组件由 PageHeader.actions 承载，避免各页各自复制。
  *
  * 值与 useTimeRange 一致（预设字符串或 custom_<start>_<end>），
  * 自动刷新复用与 Metrics 页相同的 RefreshInterval 语义（默认关闭）。
