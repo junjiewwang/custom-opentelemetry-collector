@@ -952,3 +952,91 @@ test('统一右上角时间控件：三页同形态且 Metrics 切范围写回 r
   await expect(control).toContainText('2026-12-01 10:00 → 11:00');
   await expect(page.locator('[role="tablist"][aria-label="Metrics views"]')).toBeVisible();
 });
+
+/** 链路检索结果集工具栏：采样上限提示、列设置与 URL 持久化。 */
+test('Traces 结果集工具栏：采样提示与列设置写回 URL', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [{
+          traceId: 'abcdef1234567890abcdef1234567890', durationNano: '1000000', spanCount: 3,
+          serviceCount: 1, rootServiceName: 'svc-a', rootSpanName: '/v1/traces',
+          spans: [{ traceId: 'abcdef1234567890abcdef1234567890', spanId: 's1', name: '/v1/traces',
+            kind: 'SPAN_KIND_SERVER', startTimeUnixNano: String(Date.now() * 1_000_000),
+            endTimeUnixNano: String(Date.now() * 1_000_000 + 1_000_000), serviceName: 'svc-a' }],
+        }], total: 1 }),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/traces?service=svc-a&lookback=1h');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-slot="trace-sample-hint"]')).toContainText('前 20 条记录');
+  const meta = page.locator('[data-slot="trace-row-meta"]').first();
+  await expect(meta).toContainText('3 Spans');
+
+  await page.getByRole('button', { name: '列设置' }).click();
+  const panel = page.locator('[data-slot="column-setting-panel"]');
+  await expect(panel).toBeVisible();
+  // 弹层完整落在视口内（结果工具栏靠页面下方，向上展开才不会裁切）
+  const panelBox = await panel.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(panelBox).not.toBeNull();
+  expect(panelBox!.y).toBeGreaterThanOrEqual(0);
+  expect(panelBox!.y + panelBox!.height).toBeLessThanOrEqual(viewport.height);
+  await expect(panel.locator('[data-column-key="traceId"] input')).toBeDisabled();
+  await panel.locator('[data-column-key="spanCount"] input').uncheck();
+  await expect(meta).not.toContainText('3 Spans');
+  await expect(page).toHaveURL(/columns=/);
+  await page.reload();
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-slot="trace-row-meta"]').first()).not.toContainText('3 Spans');
+
+  await page.locator('select').last().selectOption('longest');
+  await expect(page).toHaveURL(/sort=longest/);
+  await page.reload();
+  await expect(page.locator('select').last()).toHaveValue('longest');
+});
+
+/** 配置管理：域 Tabs 由 schema 生成，深链可分享且非法值回落。 */
+test('Ops Config 域 Tabs：按 schema 门控、只渲染激活域并写回 URL', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/ops/configs', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      revision: 7,
+      configs: { 'ops.alpha': 'a', 'tunnel.endpoint': 't' },
+      schema: [
+        { key: 'ops.alpha', description: 'alpha', value_type: 'string' },
+        { key: 'ops.beta', description: 'beta', value_type: 'string' },
+        { key: 'tunnel.endpoint', description: 'endpoint', value_type: 'string' },
+      ],
+    }),
+  }));
+  await page.route('**/api/v2/ops/configs/ops.alpha', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+
+  await page.goto('/ui/ops-config');
+  await page.waitForLoadState('networkidle');
+  const tabs = page.locator('[role="tablist"][aria-label="Ops config domains"] [role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(0)).toContainText('ops');
+  await expect(tabs.nth(1)).toContainText('tunnel');
+  await expect(page.getByRole('textbox', { name: 'Value for ops.alpha' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Value for tunnel.endpoint' })).toHaveCount(0);
+
+  await tabs.nth(1).click();
+  await expect(page).toHaveURL(/tab=tunnel/);
+  await expect(page.getByRole('textbox', { name: 'Value for tunnel.endpoint' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Value for ops.alpha' })).toHaveCount(0);
+  await page.reload();
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+
+  await page.goto('/ui/ops-config?tab=not-a-domain');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+});

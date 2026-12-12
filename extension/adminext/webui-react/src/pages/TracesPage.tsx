@@ -26,12 +26,29 @@ import PageTimeControls from '@/components/PageTimeControls';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
+import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting';
 
 // ============================================================================
 // 排序选项
 // ============================================================================
 
 type SortOrder = 'most-recent' | 'longest' | 'shortest' | 'most-spans' | 'least-spans';
+
+/** 结果行可显示列：必选列是行的标识，不可取消。 */
+const TRACE_COLUMNS: ColumnOption[] = [
+  { key: 'traceId', label: 'Trace ID', required: true },
+  { key: 'timestamp', label: 'Timestamp' },
+  { key: 'spanCount', label: 'Spans' },
+  { key: 'serviceCount', label: 'Services' },
+  { key: 'services', label: 'Service Tags' },
+];
+const ALL_COLUMN_KEYS = TRACE_COLUMNS.map(c => c.key);
+
+function parseColumns(value: string | null): string[] {
+  if (!value) return ALL_COLUMN_KEYS;
+  const allowed = value.split(',').filter(k => ALL_COLUMN_KEYS.includes(k));
+  return Array.from(new Set([...allowed, 'traceId']));
+}
 
 const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
   { value: 'most-recent', label: 'Most Recent' },
@@ -107,7 +124,14 @@ export default function TracesPage() {
   const deeplinkSeq = useRef(0);
 
   // 排序
-  const [sortOrder, setSortOrder] = useState<SortOrder>('most-recent');
+  // 排序与列设置都落在 URL 上，刷新/分享后结果集视图不丢失。
+  const [sortOrder, setSortOrder] = useState<SortOrder>(() => {
+    const fromURL = searchParams.get('sort');
+    return SORT_COMPARATORS[fromURL as SortOrder] ? fromURL as SortOrder : 'most-recent';
+  });
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(
+    () => parseColumns(searchParams.get('columns')),
+  );
 
   // ========================================================================
   // 加载 Service 列表
@@ -306,6 +330,16 @@ export default function TracesPage() {
     setTimeRange(value);
     patch({ [DRILLDOWN.range]: value });
     setPendingAutoSearch(true);
+  }, [patch]);
+
+  const changeSortOrder = useCallback((value: SortOrder) => {
+    setSortOrder(value);
+    patch({ sort: value === 'most-recent' ? null : value });
+  }, [patch]);
+
+  const changeColumns = useCallback((keys: string[]) => {
+    setVisibleColumns(keys);
+    patch({ columns: keys.length === ALL_COLUMN_KEYS.length ? null : keys.join(',') });
   }, [patch]);
 
   /** 手动刷新与自动刷新共用一个 trigger，避免两套重取时序。 */
@@ -632,14 +666,24 @@ export default function TracesPage() {
         </PanelCard>
       )}
 
-      {/* Sort Toolbar */}
+      {/* 结果集工具栏：采样上限提示 + 列设置 / 下载 / 排序 */}
       {traces.length > 0 && (
-        <div className="flex items-center justify-between mb-4">
-          <span className="text-sm font-medium text-ink-soft">
-            Found {traces.length} trace{traces.length !== 1 ? 's' : ''}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4" data-slot="trace-result-toolbar">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-sm font-medium text-ink-soft">
+              Found {traces.length} trace{traces.length !== 1 ? 's' : ''}
+            </span>
+            <span className="text-xs text-ink-muted" data-slot="trace-sample-hint">
+              为您检索符合条件的前 {limit} 条记录
+            </span>
+          </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <ColumnSetting
+              options={TRACE_COLUMNS}
+              selected={visibleColumns}
+              onChange={changeColumns}
+            />
             {/* Download JSON */}
             <button
               onClick={downloadJSON}
@@ -653,7 +697,7 @@ export default function TracesPage() {
             {/* Sort Dropdown */}
             <select
               value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+              onChange={(e) => changeSortOrder(e.target.value as SortOrder)}
               className="px-3 py-1.5 text-sm border border-line rounded-lg bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             >
               {SORT_OPTIONS.map(opt => (
@@ -700,6 +744,7 @@ export default function TracesPage() {
             <TraceListRow
               key={item.traceId}
               item={item}
+              columns={visibleColumns}
               isSelected={selectedTraceID === item.traceId}
               onClick={() => openTraceFromList(item.traceId)}
             />
@@ -746,11 +791,12 @@ export default function TracesPage() {
 
 interface TraceListRowProps {
   item: TraceListItem;
+  columns: string[];
   isSelected: boolean;
   onClick: () => void;
 }
 
-function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
+function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps) {
   return (
     <div
       onClick={onClick}
@@ -787,20 +833,19 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
         </div>
 
         <div className="flex items-center justify-between text-sm text-ink-muted">
-          <div className="flex items-center gap-4">
-            {/* Trace ID */}
-            <span className="font-mono text-xs text-ink-faint" title={item.traceId}>
-              {item.traceId.substring(0, 8)}...
-            </span>
-            {/* Timestamp */}
-            <span>{formatTimestamp(item.startTimeMs * 1_000_000)}</span>
-            {/* Span count */}
-            <span>{item.spanCount} Spans</span>
-            {/* Service count */}
-            <span>{item.serviceCount} Services</span>
+          <div className="flex items-center gap-4" data-slot="trace-row-meta">
+            {columns.includes('traceId') && (
+              <span className="font-mono text-xs text-ink-faint" title={item.traceId}>
+                {item.traceId.substring(0, 8)}...
+              </span>
+            )}
+            {columns.includes('timestamp') && <span>{formatTimestamp(item.startTimeMs * 1_000_000)}</span>}
+            {columns.includes('spanCount') && <span>{item.spanCount} Spans</span>}
+            {columns.includes('serviceCount') && <span>{item.serviceCount} Services</span>}
           </div>
 
           {/* Service Badges */}
+          {columns.includes('services') && (
           <div className="flex items-center gap-1 overflow-hidden">
             {item.services.slice(0, 5).map(svc => (
               <span
@@ -818,6 +863,7 @@ function TraceListRow({ item, isSelected, onClick }: TraceListRowProps) {
               </span>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>

@@ -1938,3 +1938,67 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 自定义范围在 Dashboard 的验证只做到护栏层（mock 断言窗口与 URL），
   真实数据下的自定义范围未单独截图复核。
 - 真实数据验证覆盖窗口/重取/渲染一致性，未断言查询结果的业务语义正确性。
+
+## 第二十八批：链路检索结果工具栏与配置域 Tabs
+
+用户要求多借鉴「链路追踪检索页」与「配置管理页」两类页面的设计。先分析再落地。
+
+### 分析结论
+
+- 链路检索页的结果集工具栏（`SpanTable.tsx:317-330`）是
+  `Justify(左: 采样上限提示「为您检索符合查询条件的前1000条记录」，
+  右: SpanColumnSetting)`；`SpanColumnsSetting.tsx` 用 Dropdown + Checkbox.Group，
+  有 `requiredColumns` 必选列，选择结果写本地偏好；`QueryView.tsx` 支持保存/覆盖筛选视图。
+  我们 TracesPage 原本只有 `Found N` + JSON + 排序，缺采样提示、列设置与偏好持久化。
+- 配置管理页（`system-config/Index.tsx`）用 `baseTabs` + 白名单门控 `showedTabs`、
+  `currentTab` 从 `query.tab` 初始化、非法 tab 回落到默认域、按 `sort` 排序。
+  我们 OpsConfigPage 把 `groups.map` 所有配置域**平铺成长页面**，无分组切换、无深链。
+
+### 改动
+
+- 新增 `components/ui/column-setting.tsx`：必选列不可取消，勾选结果由调用方持久化。
+- `TracesPage.tsx`：
+  - 结果工具栏加入「为您检索符合条件的前 `{limit}` 条记录」与列设置；
+    5 个可显示列（Trace ID 必选 / Timestamp / Spans / Services / Service Tags）
+    由 `TRACE_COLUMNS` 声明，`TraceListRow` 按 `columns` 条件渲染元数据与服务标签。
+  - 列设置写回 `columns` URL 参数，排序写回 `sort` 参数（默认值不写入），
+    与既有「URL 即状态」契约一致，刷新/分享后结果集视图不丢失。
+- `OpsConfigPage.tsx`：用 `ui/Tabs`（underline + 数量 badge）按 `schema` 动态生成域 Tabs，
+  只有真实存在的域才出现（等价于能力门控）；只渲染激活域的 Card；
+  `patch({tab})` 写回 URL，非法 tab 回落到第一个域；单域时不渲染 Tabs。
+- `tests/verify.spec.ts` 新增 2 例（工具栏采样提示/列设置持久化/弹层在视口内/排序 URL；
+  域 Tabs 门控/激活域渲染/深链/非法回落），共 56 例。
+
+### 边实施边发现并修的真实页面问题
+
+1. **列设置弹层被视口底部裁切**：截图显示弹层用 `top-full` 向下展开时只露出 4 个
+   checkbox，"Service Tags" 被截断 —— 与第二十三批 Custom 弹窗同类问题又犯了一次。
+   改为 `bottom-full` 向上展开 + `max-h-[70vh] overflow-auto`，并补上
+   「弹层 boundingBox 完整在视口内」的护栏。实测 `y=560, height=154`、5 项全可见。
+2. **单域时 Tabs 是噪音**：真实配置只有 `ops` 一个域，截图里出现孤零零的
+   `ops 1` tab 加下划线。改为 `groups.length > 1` 才渲染，真实页面更干净；
+   多域场景由护栏（mock 两个域）覆盖。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **56/56 通过** |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面（Ingress，不 mock）** | Traces：提示「前 20 条记录」、`Found 20 traces`、Columns/JSON/排序、工具栏无溢出、真实行元数据 `ef2a391b… 2026/12/12 15:47:56 2 Spans 1 Services`；取消 Service Tags 后 URL `columns=traceId,timestamp,spanCount,serviceCount`、刷新保持；列设置弹层 5 项完整可见；Ops Config：真实单域无 Tabs、无溢出 |
+| 截图人工查看 | `/tmp/b28-traces-toolbar.png`、`b28-traces-columns.png`（弹层裁切证据）、`b28-ops-tabs.png`（单域噪音）、`b28-panel-fixed.png`、`b28-ops-single.png` |
+| 运行时 | `console errors []`、`5xx []`；源码 `grep -rn 'tapm-web' src/` 仍为 NONE |
+| 负向验证 | 临时去掉 `changeColumns` 的 `patch`（列设置不写 URL），严格重建前端 + 镜像 + pod 后 `-g 'Traces 结果集工具栏'` 精确失败（URL 无 `columns=`）；恢复后 56/56 再次通过 |
+
+### 本批边界（如实记录）
+
+- 列设置与排序用 URL 持久化，没有本地偏好（`StorageKey` 式）与「保存视图」；
+  `columns` 参数只接受白名单键，非法键被过滤且始终保留必选的 `traceId`。
+- 采样上限提示显示的是前端 `limit` 选项值（10/20/50/100），后端实际返回上限
+  可能更小（实测请求 limit=20 返回 20 条），未做「实际少于请求数」的提示。
+- Ops Config 的域切换只影响配置 Card；`Recent changes` 与统计卡仍常驻，
+  未做按域过滤的审计记录。
+- 真实环境的配置 schema 只有一个域，多域 Tabs 的视觉与切换由 mock 护栏覆盖，
+  未在多域真实数据下截图复核。
+- 链路检索页的「保存/覆盖筛选视图」、列宽调整、树表虚拟滚动仍未实现。

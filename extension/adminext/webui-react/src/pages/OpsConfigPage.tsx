@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUrlState } from '@/hooks/useUrlState';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -21,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { PageShell } from '@/components/ui/page-shell';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { StatCard } from '@/components/ui/stat';
+import { Tabs } from '@/components/ui/tabs';
 import { statusToneBg } from '@/lib/statusTone';
 import { cn } from '@/lib/utils';
 import type { OpsConfigView, AuditEntry, EntryStatus, SchemaEntry } from '@/types/opsConfig';
@@ -91,6 +93,13 @@ export default function OpsConfigPage() {
     }
     return Array.from(byDomain.entries());
   }, [view]);
+
+  // 配置域按 schema 动态生成 Tabs：只有真实存在的域才出现（能力门控），
+  // 非法 tab 回落到第一个域，当前域写回 URL 可分享/刷新还原。
+  const { searchParams, patch } = useUrlState();
+  const domains = groups.map(([domain]) => domain);
+  const urlTab = searchParams.get('tab');
+  const activeDomain = urlTab && domains.includes(urlTab) ? urlTab : domains[0] ?? '';
 
   const statusOf = (entry: SchemaEntry): EntryStatus => {
     const saved = view?.configs?.[entry.key] || '';
@@ -181,8 +190,17 @@ export default function OpsConfigPage() {
           ))}
         </div>
 
-        {/* 配置域分组 */}
-        {groups.map(([domain, entries]) => (
+        {/* 配置域分组：Tabs 由 schema 驱动，只渲染激活域 */}
+        {groups.length > 1 && (
+          <Tabs
+            variant="underline"
+            ariaLabel="Ops config domains"
+            items={groups.map(([domain, entries]) => ({ id: domain, label: domain, badge: entries.length }))}
+            value={activeDomain}
+            onChange={(id) => patch({ tab: id })}
+          />
+        )}
+        {groups.filter(([domain]) => domain === activeDomain).map(([domain, entries]) => (
           <Card key={domain}>
             <CardHeader>
               <div>
