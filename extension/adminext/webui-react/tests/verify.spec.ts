@@ -439,6 +439,45 @@ test('Tenants 的 underline Tabs 保持样式与受控行为', async ({ page }) 
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
 });
 
+/** 表格操作区只承载结果集统计，导出能力按需求撤回，不出现在页头或操作区。 */
+test('Apps 表格操作区不含导出能力', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      apps: [{ id: 'app-1', name: 'Alpha', token: 'tok-abcdefghijklmnop', created_at: '2026-01-01T00:00:00Z' }],
+      total: 1,
+    }),
+  }));
+  await page.goto('/ui/apps');
+  await page.waitForLoadState('networkidle');
+
+  const panel = page.locator('[data-slot="table-action-panel"]');
+  await expect(panel).toHaveCount(1);
+  await expect(panel.locator('[data-slot="table-actions"]')).toContainText('1 applications');
+  await expect(page.locator('[data-slot="actions"]').getByText('导出 CSV')).toHaveCount(0);
+  await expect(page.getByText('导出 CSV')).toHaveCount(0);
+  await expect(panel.locator('[data-slot="table-filters"]')).toHaveCount(0);
+});
+
+/** 边界只有 loading/empty 两态，空态带动作，error 仍由数据层 toast/横幅处理。 */
+test('PageStateBoundary 两态边界与空态动作', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/apps**', async route => {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"apps":[],"total":0}' });
+  });
+  await page.goto('/ui/apps');
+  await expect(page.locator('[data-slot="page-state-loading"]')).toBeVisible();
+
+  const empty = page.locator('[data-slot="page-state-empty"]');
+  await expect(empty).toBeVisible({ timeout: 10_000 });
+  await expect(empty).toContainText('No Applications Found');
+  await expect(empty.getByRole('button', { name: /Create App/ })).toBeVisible();
+  await expect(page.locator('[data-slot="page-state-error"]')).toHaveCount(0);
+});
+
 test('SearchableSelect 的 default 变体仍保持浅色面板', async ({ page }) => {
   await signIn(page);
   await page.goto('/ui/instances');

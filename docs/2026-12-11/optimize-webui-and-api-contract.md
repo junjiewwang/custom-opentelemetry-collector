@@ -362,7 +362,8 @@ CDP 实测（`prefers-color-scheme: dark = true`）：`PageHeader` 的
 - 当时 `PageHeader` 的 `actions` 操作区只覆盖 5 个页面，其余页面的时间/刷新控件仍在
   各自工具栏中，尚未完全达到 tapm-web `Content.Header.operation` 的一致程度；
   第十一批已把 `actions` 收口到 10 个页面。
-- tapm-web `TeamLoadtipsBoundary` 式的状态边界（加载/空/错 + 空态带动作）未落地。
+- 当时 tapm-web `TeamLoadtipsBoundary` 式的状态边界未落地；当时记为「加载/空/错 + 空态带动作」，
+  第十七批查证源码后更正为**只有 loading / empty 两态、不含 error**，并据此落地 `PageStateBoundary`。
 
 ## 第五批：Storage / Ops Config 组件复用（P0 + P1 地基）
 
@@ -1103,17 +1104,135 @@ cd extension/adminext/webui-react && npm run test:e2e
 - `focus-visible:ring-2 ring-primary-500` 是三个变体统一新增的可访问性样式
   （Metrics / Instrumentation 手写实现原本没有），属有意的标准化。
 - `badge` 只支持 `number`（现有用法都是计数），未做任意 `ReactNode` 徽标。
-- `DataTable` / 表格 addons 化、CSV 导出、紧凑工作台收尾仍未做；`ui/Tabs` 扩展本身已完成。
+- `DataTable` / 表格 addons 化、紧凑工作台收尾仍未做；`ui/Tabs` 扩展本身已完成。
+  CSV 导出在第十八批按用户决定撤回，不再作为待办。
+
+## 第十七批：表格操作区约定与两态页面边界
+
+> **第十八批更正**：本批的 CSV 导出能力已按用户决定整体撤回，下文涉及 CSV 的记录
+> 仅保留为历史事实；`TableActionPanel` 与 `PageStateBoundary` 两项保留。
+
+按用户选择实施 tapm-web 页面级对标里优先级最高的两项（表格操作区/导出约定、
+`TeamLoadtipsBoundary` 分层），采用**抽象 + 试点接入**而非一次铺开所有表格。
+
+### 证据（tapm-web 源码 `/Users/junjiewwang/FrontProjects/tapm-web`）
+
+以下用 `@T` 代指该仓库 `src/routes/tapm`：
+
+- `@T/components/system/SystemList.tsx:645-951`：`Table.ActionPanel` 两行
+  （操作/统计行、筛选/导出行）固定在 `Card > Table` 之上；`Table.addons` 承担
+  `pageable/selectable/sortable/autotip/scrollable/injectable`；`autotip` 的
+  `foundText`/`emptyText` 都带 `Status` + `operation`（「返回原列表」「请接入应用」，`:874-920`）。
+- CSV 导出**不在页头 operation**：`ExportCsvButton` 的 9-10 个调用点全在
+  `Table.ActionPanel`/筛选行（如 `SystemList.tsx:830`、`span/SpanSearch.tsx:501`）；
+  工具层是 `components/export-csv/exportTableCsv.ts` + `src/utils/downloadCsv.ts`（BOM + 双引号转义）。
+- `@T/components/tips/TeamLoadtipsBoundary.tsx:7-60` 与
+  `@T/features/common-selector/TeamLoadtipsBoundary.tsx:10-46` **只有 loading / empty 两态**，
+  无 error 分支、无 onRetry；error 由更靠近数据的层处理（表级
+  `autotip({isError,onRetry})`、`LlmStateView`、`LlmEmpty`）。空态内嵌下一步动作
+  （链接到「资源管理」新建业务系统）。
+- 据此更正本文件第四批边界 `:365` 的表述：此前把 tapm-web 式边界写成
+  「加载/空/错 + 空态带动作」，实际它**不处理 error**。
+
+### 变更清单
+
+- 新增 `src/lib/exportCsv.ts`：`ExportColumn<T>` / `buildCsvRows` / `buildCsvFilename`
+  / `exportCsv`（BOM + 双引号转义 + `Blob` + `<a download>`），纯函数层不依赖 React。
+- 新增 `src/components/ui/table-toolbar.tsx`：
+  - `TableActionPanel`（`actions` 主操作/统计行 + `filters` 次筛选/导出行，
+    `data-slot="table-action-panel"` 等显式契约标记）；
+  - `ExportCsvButton<T>`（`variant="outline"`，无记录时 disabled，只在结果集作用域使用）。
+- 新增 `src/components/ui/page-state-boundary.tsx`：`PageStateBoundary` **只处理
+  loading / empty**，缺省 3 行骨架（复用 `ui/Skeleton`）与 `EmptyState`；
+  `emptyState` 由调用方传入并内嵌动作；error 仍由数据层 `showToast` / `ErrorBanner` 处理。
+- 试点接入 3 处：
+  - `AppsPage.tsx`：表格卡片上方加 `TableActionPanel`（统计行 + CSV 导出行），
+    表格本体交给 `PageStateBoundary`；移除原先 `<tbody>` 里 `colSpan=5` 的手写空态行。
+  - `ServiceInstancesTab.tsx`：两个早返回 `EmptyState` 分支收敛为 `PageStateBoundary`，
+    空态新增「查看实例列表」动作。
+  - `InstanceTasksTab.tsx`：loading 手写骨架 + 空态手写 div 的二选一三元链收敛为
+    `PageStateBoundary`，空态动作改为共享 `Button`。
+- `tests/verify.spec.ts`：新增 2 个用例（Apps 表格操作区与 CSV 下载内容/文件名、
+  `PageStateBoundary` 两态与空态动作）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `bash scripts/verify/run-e2e.sh` | **33/33 通过**（2.0m），产物一致性、Go 测试与全仓构建通过 |
+| 表格操作区护栏 | `[data-slot="table-action-panel"]` 唯一、统计行 `1 applications`、页头 `data-slot="actions"` 内无「导出 CSV」；点击导出得到 `Applications_<14位时间戳>.csv`，内容含 BOM、`"Name","ID","Token","Status"` 与 `"Alpha"` |
+| 边界护栏 | 慢响应下出现 `[data-slot="page-state-loading"]`，随后 `[data-slot="page-state-empty"]` 显示 `No Applications Found` 与 Create App 动作；无 `page-state-error` 槽 |
+| 负向验证 | 临时让边界的 `loading`/`empty` 判断恒假，严格重建后 `-g 'PageStateBoundary'` 失败（找不到 loading 槽）；恢复后 33/33 |
+| `git diff --check` | 通过 |
+
+首轮新护栏 1 次失败是 mock 形状错误：`apiClient.getApps()`（`src/api/client.ts:254-257`）
+期望 `{apps:[...],total}`，测试却返回裸数组，导致 `0 applications`；改为正确形状后通过。
+
+### 本批边界（如实记录）
+
+- 只接入 3 个试点；其余约 10 个文件仍是手写 `<table>` 与各自的状态分支，
+  `DataTable` / `Table.addons` 式能力（分页、排序、选择、虚拟滚动、列宽调整）**未实现**——
+  本仓库是 Tailwind 自研组件栈，参考的是 tapm-web 的**位置约定与分层**，不是 tea 组件实现。
+- `ServiceInstancesTab` / `InstanceTasksTab` 两个试点**没有独立运行时计算样式护栏**
+  （需要选中服务/实例，本地 ES 为空），靠 TypeScript 编译与 33 个用例无回归保证。
+- CSV 目前只有 Apps 页 4 列导出；未做列配置、批量操作、URL 双向同步与保存视图。
+- 空态动作仍由调用方传入，边界本身不内置业务动作；`PageStateBoundary` 不处理 error，
+  与 tapm-web 分层一致。
+- 本批改动**未提交**（上一批提交为 `68407f6`）。
+
+## 第十八批：撤回 CSV 导出能力
+
+用户明确「不需要导出 csv」，本批只做撤回与清理，不动其它能力。
+
+### 起因（证据）
+
+- 真实验证栈 `GET /api/v2/apps` 返回 `{"apps":[],"total":0}`；`ExportCsvButton` 在
+  `records.length === 0` 时 disabled，页面上按钮灰着，能力没有可见效果。
+- 第十七批只在 e2e mock 层构造过一条 `Alpha` 应用验证下载（`tests/verify.spec.ts` 当时
+  `:446-453`），没有往后端写真实数据；`POST /api/v2/apps` 虽存在
+  （`router.go:165` → `handlers.go:125`）但本批也未执行造数据（用户未选该方向）。
+- 因此与其留一个无数据、无使用方的能力位，不如按用户决定撤回，并清掉随之无用的 API。
+
+### 变更清单
+
+- 删除 `src/lib/exportCsv.ts`（`ExportColumn` / `buildCsvRows` / `buildCsvFilename` / `exportCsv`）。
+- `src/components/ui/table-toolbar.tsx`：删除 `ExportCsvButton` 及 `Button`/`exportCsv` 引用；
+  `TableActionPanel` 去掉已无使用方的 `filters` 槽，只保留**一行操作/统计区**与
+  `data-slot="table-action-panel"` / `table-actions` 契约标记。
+- `AppsPage.tsx`：删除 `APP_EXPORT_COLUMNS`、`ExportColumn` import 与 `filters` 传入；
+  表格卡片上方仍只有统计行 `N applications`。
+- `tests/verify.spec.ts`：用例改为「Apps 表格操作区不含导出能力」，断言页头 `actions`、
+  全页文本、`table-filters` 槽都不含「导出 CSV」；移除 `readFileSync` 与下载内容断言。
+- 文档：第十七批开头加更正说明，第十六批边界与「未完成的任务」中 CSV 表述同步更正。
+
+**保留不动**：`TableActionPanel`、`PageStateBoundary`（第十七批的另两项）、
+`TracesPage` / `TraceDetail` 原有的两处 JSON 导出。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| `bash scripts/verify/run-e2e.sh` | **33/33 通过**（1.9m），产物一致性、Go 测试与全仓构建通过 |
+| 撤回护栏 | 页头 `data-slot="actions"`、全页文本、`[data-slot="table-filters"]` 均无「导出 CSV」；统计行仍为 `1 applications` |
+| 负向验证 | 临时在操作区加回一段「导出 CSV」文案，严格重建后 `-g '不含导出能力'` 失败（`getByText('导出 CSV')` 收到 1 个元素）；恢复后 33/33 |
+| `git diff --check` | 通过 |
+
+### 本批边界（如实记录）
+
+- 不造真实应用数据；`POST /api/v2/apps` 仍可用，但本批未写入任何后端数据。
+- 第十七批其余两项（表格操作区约定、两态边界）与 3 个试点接入保持不变。
+- 改动仍未提交（最近提交为 `68407f6`）。
 
 ## 未完成的任务（后续批次）
 
-- P2/P3 收尾：`DataTable`（或表格 addons 化）与 CSV 导出、操作区约定一并评估；紧凑工作台收尾。
+- P2/P3 收尾：`DataTable`（或表格 addons 化）与紧凑工作台收尾；
+  `TableActionPanel` 操作区约定已在第十七批落地，CSV 导出在第十八批按用户决定撤回。
   `ui/Skeleton`、Tenants/Apps 的 `Badge`/`Button` 与零差异 `Card` 替换已在第十三批落地，
   `ui/Tabs` 扩展与两处手写切换器替换已在第十六批完成；
   `PageShell`/`ErrorBanner`/`StatCard` 已在第六批抽取，`LogsPage` 的 `dark:` 孤岛已在第八批清理。
 - `DetailDrawer` 及 `EmptyState` 之外的遗留共享组件令牌化收尾。
-- tapm-web `TeamLoadtipsBoundary` 式的 `PageStateBoundary`（加载 / 空 / 错统一边界，
-  空态内嵌下一步动作）。
+- 把第十七批的 `PageStateBoundary` 两态边界推广到其余页面（约 40 个文件仍有手写状态分支）；
+  推广时保持「边界不管 error」的分层。
 - 契约事实源升级为 OpenAPI 规范（当前已实现「真实路由树 ↔ client.ts」两方比对，
   尚缺 OpenAPI 作为第三方与类型生成）。
 - 租户过滤收口到 `observabilitystorageext` 的 Reader Adapter 层，替代 26 处 handler 手工注入；
@@ -1121,9 +1240,9 @@ cd extension/adminext/webui-react && npm run test:e2e
 - 响应信封形状统一（成功响应的裸对象 / `{key,total}` / `{data}` / `{success,message}`）。
 - 前端请求层：限并发（需调用方配合）、重试、请求级缓存失效策略；当前已完成
   超时 / 取消 / 401 联动 / GET 在途去重。
-- 表格 addons 化 + 操作区约定 + CSV 导出；`DetailDrawer` 可调宽与栈深限制。
+- 表格 addons 化（分页/排序/选择/虚拟滚动/列宽调整）与 `TableActionPanel` 推广到其余表格；
+  `DetailDrawer` 可调宽与栈深限制。
 - 文案集中与 lint 强制标记（主题状态与 CSS 变量 token 层已在第八批落地）。
-- `PageStateBoundary` 统一 loading / error / empty。
 
 ## 遗留问题
 

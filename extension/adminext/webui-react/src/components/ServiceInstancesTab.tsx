@@ -10,6 +10,8 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
+import { Button } from '@/components/ui/button';
+import { PageStateBoundary } from '@/components/ui/page-state-boundary';
 import type { Instance, ApiError } from '@/types/api';
 
 // ── Props ──────────────────────────────────────────────
@@ -102,30 +104,20 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
 
   // ── Render ──────────────────────────────────────────
 
-  if (loading && instances.length === 0) {
-    return (
-      <EmptyState
-        icon="fas fa-spinner fa-spin"
-        iconColor="text-blue-300"
-        iconBg="bg-blue-50"
-        title="Loading instances..."
-        size="sm"
-      />
-    );
-  }
-
-  if (instances.length === 0) {
-    return (
-      <EmptyState
-        icon="fas fa-server"
-        title="No Instances"
-        description="This service has no registered instances."
-        size="sm"
-      />
-    );
-  }
-
   return (
+    <PageStateBoundary
+      loading={loading && instances.length === 0}
+      empty={instances.length === 0}
+      emptyState={
+        <EmptyState
+          icon="fas fa-server"
+          title="No Instances"
+          description="This service has no registered instances."
+          size="sm"
+          action={<Button size="sm" variant="outline" onClick={() => navigate('/instances')}>查看实例列表</Button>}
+        />
+      }
+    >
     <div className="space-y-3">
       {/* 顶部统计 + 筛选 */}
       <div className="flex items-center justify-between">
@@ -227,5 +219,6 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
         />
       )}
     </div>
+    </PageStateBoundary>
   );
 }

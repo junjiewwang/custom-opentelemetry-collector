@@ -12,6 +12,9 @@ import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
 import DetailDrawer, { DrawerSection } from '@/components/DetailDrawer';
+import EmptyState from '@/components/EmptyState';
+import { Button } from '@/components/ui/button';
+import { PageStateBoundary } from '@/components/ui/page-state-boundary';
 import { copyText } from '@/utils/clipboard';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import type {
@@ -486,38 +489,41 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
       </div>
 
       {/* 任务列表 */}
-      {loading && tasks.length === 0 ? (
-        <div className="space-y-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="bg-canvas border border-gray-100 rounded-lg p-3">
-              <div className="flex items-center gap-2.5">
-                <Skeleton className="w-7 h-7 rounded-md flex-shrink-0" />
-                <div className="flex-1 min-w-0 space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 rounded w-24" />
-                    <Skeleton className="h-3 rounded w-14" />
+      <PageStateBoundary
+        loading={loading && tasks.length === 0}
+        empty={tasks.length === 0}
+        skeleton={
+          <div className="space-y-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-canvas border border-gray-100 rounded-lg p-3">
+                <div className="flex items-center gap-2.5">
+                  <Skeleton className="w-7 h-7 rounded-md flex-shrink-0" />
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="h-3 rounded w-24" />
+                      <Skeleton className="h-3 rounded w-14" />
+                    </div>
+                    <Skeleton className="h-2 rounded w-40" />
                   </div>
-                  <Skeleton className="h-2 rounded w-40" />
+                  <Skeleton className="w-16 h-5 rounded flex-shrink-0" />
                 </div>
-                <Skeleton className="w-16 h-5 rounded flex-shrink-0" />
               </div>
-            </div>
-          ))}
-        </div>
-      ) : tasks.length === 0 ? (
-        <div className="py-10 text-center">
-          <i className="fas fa-tasks text-3xl text-gray-200 mb-3" />
-          <p className="text-sm text-ink-faint">No tasks for this instance</p>
-          {isOnline && (
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="mt-3 px-4 py-2 bg-blue-50 text-blue-600 rounded-lg text-xs font-bold hover:bg-blue-100 transition"
-            >
-              <i className="fas fa-plus mr-1" /> Create First Task
-            </button>
-          )}
-        </div>
-      ) : (
+            ))}
+          </div>
+        }
+        emptyState={
+          <EmptyState
+            icon="fas fa-tasks"
+            title="No tasks for this instance"
+            size="md"
+            action={isOnline && (
+              <Button size="sm" onClick={() => setShowCreateModal(true)}>
+                <i className="fas fa-plus" /> Create First Task
+              </Button>
+            )}
+          />
+        }
+      >
         <div className="space-y-2 content-fade-in">
           {tasks.map(task => (
             <div
@@ -559,7 +565,7 @@ export default function InstanceTasksTab({ agentId, serviceName, isOnline }: Ins
             </div>
           ))}
         </div>
-      )}
+      </PageStateBoundary>
 
       {/* ── 任务详情抽屉 ──────────────────────────── */}
       <DetailDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} width="xl"

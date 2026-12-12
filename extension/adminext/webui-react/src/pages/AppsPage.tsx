@@ -13,6 +13,8 @@ import PageHeader from '@/components/PageHeader';
 import AppDetailDrawer from '@/components/AppDetailDrawer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageStateBoundary } from '@/components/ui/page-state-boundary';
+import { TableActionPanel } from '@/components/ui/table-toolbar';
 import type { App } from '@/types/api';
 import { copyText } from '@/utils/clipboard';
 
@@ -165,7 +167,27 @@ export default function AppsPage() {
 
       {/* Apps Table */}
       <div className="bg-surface rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <table className="w-full">
+        <TableActionPanel
+          actions={<span className="text-xs text-ink-muted"><span className="font-bold text-ink">{apps.length}</span> applications</span>}
+        />
+        <PageStateBoundary
+          loading={loading && apps.length === 0}
+          empty={apps.length === 0}
+          emptyState={
+            <EmptyState
+              icon="fas fa-cube"
+              title="No Applications Found"
+              description="Create your first application to start managing services."
+              size="lg"
+              action={
+                <Button onClick={() => setShowCreateModal(true)}>
+                  <i className="fas fa-plus" /> Create App
+                </Button>
+              }
+            />
+          }
+        >
+          <table className="w-full">
           <thead className="bg-canvas border-b border-gray-100">
             <tr>
               <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Name</th>
@@ -229,25 +251,9 @@ export default function AppsPage() {
                 </td>
               </tr>
             ))}
-            {apps.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-6 py-4">
-                  <EmptyState
-                    icon="fas fa-cube"
-                    title="No Applications Found"
-                    description="Create your first application to start managing services."
-                    size="lg"
-                    action={
-                      <Button onClick={() => setShowCreateModal(true)}>
-                        <i className="fas fa-plus" /> Create App
-                      </Button>
-                    }
-                  />
-                </td>
-              </tr>
-            )}
           </tbody>
-        </table>
+          </table>
+        </PageStateBoundary>
       </div>
 
       {/* ================================================================== */}
