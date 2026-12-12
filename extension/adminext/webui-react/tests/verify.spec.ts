@@ -172,6 +172,7 @@ test('错误契约：body.error 映射为提示文案，code/request_id 不直�
 const ACTION_PAGES = [
   '/ui/apps', '/ui/ops-config', '/ui/storage', '/ui/tenants', '/ui/traces',
   '/ui/instances', '/ui/services', '/ui/instrumentation', '/ui/metrics',
+  '/ui/dashboard',
 ];
 
 test('主要页面的 PageHeader 操作区存在且无横向溢出', async ({ page }) => {
@@ -204,6 +205,55 @@ test('工作台三页的刷新控件与 Metrics 时间范围收进操作区', as
   const slot = page.locator('[data-slot="actions"]');
   await expect(slot.locator('[data-slot="page-time-controls"]')).toHaveCount(1);
   await expect(slot.locator('select[aria-label="自动刷新间隔"]')).toHaveCount(1);
+});
+
+/** Dashboard 概览区与页头统一控件同源：切范围重取三条链路并写回 URL。 */
+test('统一右上角时间控件：Dashboard 切范围重取概览且写回 range', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const svcQueries: string[] = [];
+  const traceQueries: string[] = [];
+  const statQueries: string[] = [];
+  await page.route('**/api/v2/observability/traces/services**', route => {
+    svcQueries.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+  });
+  await page.route('**/api/v2/observability/traces?**', route => {
+    traceQueries.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"traces":[],"total":0}' });
+  });
+  await page.route('**/api/v2/observability/logs/stats**', route => {
+    statQueries.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+  });
+
+  await page.goto('/ui/dashboard');
+  const group = page.locator('[data-slot="page-time-controls"]');
+  await expect(group).toBeVisible();
+  const control = group.locator('[data-slot="time-range-control"]');
+  await expect(control).toContainText('近 24 小时');
+  await expect.poll(() => traceQueries.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const windowOf = (q: string) => {
+    const p = new URLSearchParams(q);
+    return Number(p.get('end')) - Number(p.get('start'));
+  };
+  expect(windowOf(traceQueries.at(-1)!)).toBe(24 * 3600 * 1000);
+  expect(windowOf(statQueries.at(-1)!)).toBe(24 * 3600 * 1000);
+  expect(windowOf(svcQueries.at(-1)!)).toBe(24 * 3600 * 1000);
+
+  const before = traceQueries.length;
+  await control.click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
+  await expect(page).toHaveURL(/range=15m/);
+  await expect.poll(() => traceQueries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(windowOf(traceQueries.at(-1)!)).toBe(15 * 60 * 1000);
+  expect(windowOf(statQueries.at(-1)!)).toBe(15 * 60 * 1000);
+  expect(windowOf(svcQueries.at(-1)!)).toBe(15 * 60 * 1000);
+  await expect(page.locator('[data-slot="overview-pills"]')).toContainText('近 15 分钟 信号');
+
+  await page.reload();
+  await expect(control).toContainText('近 15 分钟');
+  await expect(page.locator('[data-slot="observability-overview"]')).toBeVisible();
 });
 
 test('X-Request-Id 由前端生成并被服务端原样回显', async ({ page }) => {

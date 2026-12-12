@@ -16,6 +16,7 @@ import { ErrorBanner } from '@/components/ui/error-banner';
 import EmptyState from '@/components/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
 import { buildDrilldown, currentReferer, DRILLDOWN } from '@/lib/drilldown';
+import { formatTimeRangeLabel } from '@/components/TimeRangeControl';
 import type { ApiError } from '@/types/api';
 import type { OverviewData } from '../hooks/useObservabilityOverview';
 import { topOperations, traceBuckets, signalSummary } from '../utils/overview';
@@ -27,9 +28,11 @@ export interface ObservabilityOverviewProps {
   loading: boolean;
   error: ApiError | null;
   onRetry: () => void;
+  /** 与页头统一控件同源的时间范围值（预设或 custom_ 编码） */
+  timeRange: string;
 }
 
-export function ObservabilityOverview({ data, loading, error, onRetry }: ObservabilityOverviewProps) {
+export function ObservabilityOverview({ data, loading, error, onRetry, timeRange }: ObservabilityOverviewProps) {
   const navigate = useNavigate();
   const derived = useMemo(() => {
     if (!data) return null;
@@ -68,22 +71,27 @@ export function ObservabilityOverview({ data, loading, error, onRetry }: Observa
 
   const { service } = data;
   const { top, buckets, signals } = derived;
+  const rangeLabel = formatTimeRangeLabel(timeRange);
   const from = currentReferer();
   const go = (path: string, params: Record<string, string | number>) =>
-    navigate(buildDrilldown(path, { ...params, [DRILLDOWN.metric]: params[DRILLDOWN.metric] ?? 'overview' }, from));
+    navigate(buildDrilldown(path, {
+      [DRILLDOWN.range]: timeRange,
+      ...params,
+      [DRILLDOWN.metric]: params[DRILLDOWN.metric] ?? 'overview',
+    }, from));
 
   const pills = [
     {
       key: 'traces', label: 'Traces', value: signals.traceCount, tone: 'text-primary-700 dark:text-primary-300',
-      onClick: () => go('/traces', { [DRILLDOWN.service]: service, lookback: '24h', metric: 'trace_count' }),
+      onClick: () => go('/traces', { [DRILLDOWN.service]: service, metric: 'trace_count' }),
     },
     {
       key: 'logs', label: 'Logs', value: signals.logTotal, tone: 'text-ink-soft',
-      onClick: () => go('/logs', { [DRILLDOWN.service]: service, range: '24h', metric: 'log_count' }),
+      onClick: () => go('/logs', { [DRILLDOWN.service]: service, metric: 'log_count' }),
     },
     {
       key: 'warn', label: 'Warn / Error', value: signals.warnCount, tone: signals.warnCount > 0 ? 'text-danger-600' : 'text-ink-soft',
-      onClick: () => go('/logs', { [DRILLDOWN.service]: service, range: '24h', severity: 'WARN,ERROR', metric: 'warn_count' }),
+      onClick: () => go('/logs', { [DRILLDOWN.service]: service, severity: 'WARN,ERROR', metric: 'warn_count' }),
     },
   ];
 
@@ -93,7 +101,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry }: Observa
     <div data-slot="observability-overview" className="mb-6 space-y-4">
       {/* 健康度胶囊：数字即下钻入口 */}
       <div className="flex flex-wrap items-center gap-2" data-slot="overview-pills">
-        <span className="mr-1 text-xs text-ink-muted">近 24 小时信号</span>
+        <span className="mr-1 text-xs text-ink-muted">{rangeLabel} 信号</span>
         {pills.map(pill => (
           <button
             key={pill.key}
@@ -113,7 +121,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry }: Observa
             type="button"
             data-slot="overview-pill"
             data-metric="errors"
-            onClick={() => go('/traces', { [DRILLDOWN.service]: service, lookback: '24h', metric: 'error_count' })}
+            onClick={() => go('/traces', { [DRILLDOWN.service]: service, metric: 'error_count' })}
             className="inline-flex items-center gap-2 rounded-full border border-danger-100 bg-danger-50 px-3 py-1.5 text-xs text-danger-600 transition-colors hover:bg-danger-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             异常 Trace <span className="font-semibold">{signals.errorCount}</span>
@@ -125,7 +133,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry }: Observa
         {/* 高频接口榜单 */}
         <PanelCard
           title="高频接口 Top 5"
-          description={`${service} · 近 24 小时的采样 Trace`}
+          description={`${service} · ${rangeLabel} 的采样 Trace`}
           className="mb-0"
           actions={<span className="text-xs text-ink-faint">{signals.traceCount} traces</span>}
         >
@@ -139,7 +147,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry }: Observa
                     <button
                       type="button"
                       onClick={() => go('/traces', {
-                        [DRILLDOWN.service]: service, operation: item.name, lookback: '24h', metric: 'top_operation',
+                        [DRILLDOWN.service]: service, operation: item.name, metric: 'top_operation',
                       })}
                       className="min-w-0 truncate text-left text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                       title={`${item.name} · 点击查看 Traces`}

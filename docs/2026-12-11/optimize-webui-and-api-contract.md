@@ -1880,3 +1880,61 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 自动刷新仍为 30s 固定间隔，未做请求级并发上限或后端节流。
 - 真实数据验证覆盖聚合口径、渲染与下钻链路，未断言业务语义正确性
   （例如某接口是否应排第一）；榜单里的接口名直接来自真实 span，不做过滤或美化。
+
+## 第二十七批：Dashboard 接入统一时间控件，串起页头与概览区
+
+上一批的概览区窗口写死 24h，与页头统一控件（三页）各自为政。本批把两者串起来，
+形成「页头时间控件 → URL → 数据层 → 图表/榜单/胶囊 → 下钻」的完整链路。
+
+### 改动
+
+- `DashboardPage.tsx`：`PageHeader.actions` 接入 `PageTimeControls`，
+  `useTimeRange(searchParams.get(range) || '24h')` 与其余观察页同源；
+  `changeTimeRange` 写回 `range`；自动刷新仍是一个 `refreshCallback`
+  同时驱动计数卡与概览区。
+- `useObservabilityOverview(time: TimeParams)`：删掉固定 24h 常量，
+  `load` 依赖 `[time.start, time.end]`；时间范围变化后自动重取
+  `getTraceServices` / `searchTraces` / `getLogStats` 三条链路。
+- `ObservabilityOverview.tsx`：新增 `timeRange` prop，用 `formatTimeRangeLabel`
+  生成胶囊行文案与榜单描述（`近 24 小时 信号` → 随范围变化）；
+  胶囊与 Top5 下钻统一带 `range: timeRange`（预设与 custom 都能在目标页还原），
+  不再硬编码 `lookback=24h`。
+- `tests/verify.spec.ts`：`ACTION_PAGES` 加入 `/ui/dashboard`；新增
+  「Dashboard 切范围重取概览且写回 range」用例，断言三条链路的 start/end 窗口
+  同时从 24h 变 15m、URL `range=15m`、刷新保持、胶囊文案同步。
+- 至此统一右上角时间控件覆盖 **Dashboard / Traces / Logs / Metrics** 四页。
+
+### 边实施边发现并修的两个真实页面问题
+
+1. **趋势图塌成 2 个桶**：接入时间范围后真实采样跨度变短，上一批的 10 秒粒度
+   （目标 20 桶）只剩 2 根柱子。把动态粒度降到 1 秒起步，实测变成 **11 个桶**，
+   柱状与 P95 折线都有起伏；x 轴标签同步改为按粒度带秒。
+2. **x 轴标签重叠**：11 桶时 `interval: floor(n/8)-1` 算成 0，秒级标签全挤成一团。
+   改为 `interval: 'auto'` + `hideOverlap`，截图确认只剩 6 个清晰标签
+   （`15:17:09 / :11 / :13 / :15 / :17 / :19`），无重叠。
+
+严格构建在本批又拦下一次 TS 错误（`buckets[1]` 可能 undefined），修正后才部署。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **54/54 通过**（53 既有 + 1 新增） |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过 |
+| **真实页面（Ingress，不 mock）** | 默认 24h：三条链路窗口均 86400000ms、胶囊 `Traces 100 / Logs 5,292 / Warn·Error 145`；切 15m：URL `?range=15m`、三条链路窗口均 900000ms、请求数 1→2、胶囊变成 `Traces 97 / Logs 395 / Warn·Error 15`、文案「近 15 分钟 信号」；刷新后仍 15m |
+| 四页统一性实测 | Dashboard / Traces / Logs / Metrics 的 `[data-slot="page-time-controls"]` 均在 `[data-slot="actions"]` 内、无溢出；Traces/Logs/Metrics 宽 338px，Dashboard 因 30s 自动刷新指示宽 381.5px（自适应，不算溢出） |
+| 截图人工查看 | `/tmp/b27-dashboard-24h.png`、`b27-dashboard-15m.png`、`b27-final-dashboard.png`（标签重叠证据）、`b27-axis-fixed.png`（修复后 11 桶、6 个清晰标签、橙蓝双轴） |
+| 运行时 | `console errors []`、`5xx []`，源码 `grep -rn 'tapm-web' src/` 仍为 NONE |
+| 负向验证 | 临时把 `useObservabilityOverview` 的 `load` 依赖改回 `[]`（切范围不重取），严格重建前端 + 镜像 + pod 后 `-g 'Dashboard 切范围重取概览'` 精确失败（`Expected > 1 / Received 1`）；恢复后 54/54 再次通过 |
+
+### 本批边界（如实记录）
+
+- 桶宽动态依赖采样跨度，桶数随真实数据密度变化（本批实测 11 桶、上一批 19 桶），
+  不是固定 20 桶；`traceBuckets` 仍限制最多 120 个桶。
+- 概览区仍只取第一个 `getTraceServices` 服务；`metric` 上下文参数仍未被目标页消费。
+- Dashboard 的自动刷新指示（`30s`）让统一控件比其余三页略宽，属自适应布局，
+  未强行统一到同一个像素宽度。
+- 自定义范围在 Dashboard 的验证只做到护栏层（mock 断言窗口与 URL），
+  真实数据下的自定义范围未单独截图复核。
+- 真实数据验证覆盖窗口/重取/渲染一致性，未断言查询结果的业务语义正确性。

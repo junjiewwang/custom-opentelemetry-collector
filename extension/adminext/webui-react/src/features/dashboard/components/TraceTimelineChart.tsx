@@ -9,10 +9,12 @@ import ReactECharts from 'echarts-for-react';
 import { useTheme } from '@/hooks/useTheme';
 import type { TraceBucket } from '../utils/overview';
 
-function formatTime(ms: number): string {
+function formatTime(ms: number, withSeconds: boolean): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return withSeconds
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export default function TraceTimelineChart({ buckets }: { buckets: TraceBucket[] }) {
@@ -20,6 +22,8 @@ export default function TraceTimelineChart({ buckets }: { buckets: TraceBucket[]
   const dark = theme === 'dark';
   const labelColor = dark ? '#94a3b8' : '#64748b';
   const splitColor = dark ? '#334155' : '#e2e8f0';
+  // 相邻桶间隔小于 1 分钟时标签带秒，避免同一分钟内全显示成同一个 HH:mm
+  const withSeconds = (buckets[1]?.time ?? 0) - (buckets[0]?.time ?? 0) < 60_000;
 
   const option = {
     animation: false,
@@ -37,8 +41,8 @@ export default function TraceTimelineChart({ buckets }: { buckets: TraceBucket[]
     grid: { top: 16, right: 48, bottom: 36, left: 44 },
     xAxis: {
       type: 'category' as const,
-      data: buckets.map(b => formatTime(b.time)),
-      axisLabel: { color: labelColor, fontSize: 10, interval: Math.max(0, Math.floor(buckets.length / 8) - 1) },
+      data: buckets.map(b => formatTime(b.time, withSeconds)),
+      axisLabel: { color: labelColor, fontSize: 10, interval: 'auto' as const, hideOverlap: true },
       axisLine: { lineStyle: { color: splitColor } },
       splitLine: { show: false },
     },

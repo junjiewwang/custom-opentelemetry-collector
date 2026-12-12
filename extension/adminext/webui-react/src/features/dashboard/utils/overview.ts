@@ -46,8 +46,8 @@ export function traceBuckets(traces: TraceListItem[], bucketMs?: number): TraceB
   if (times.length === 0) return [];
   const min = Math.min(...times);
   const max = Math.max(...times);
-  // 10 秒粒度起步，避免采样密集时全落在同一个桶里只剩一根柱子。
-  const step = bucketMs ?? Math.max(10_000, Math.ceil((max - min) / 20 / 10_000) * 10_000);
+  // 1 秒粒度起步：采样密集时跨度可能只有十几秒，10 秒粒度会塌成两根柱子。
+  const step = bucketMs ?? Math.max(1_000, Math.ceil((max - min) / 20 / 1_000) * 1_000);
   const first = Math.floor(min / step) * step;
   const last = Math.floor(max / step) * step;
   const byBucket = new Map<number, number[]>();

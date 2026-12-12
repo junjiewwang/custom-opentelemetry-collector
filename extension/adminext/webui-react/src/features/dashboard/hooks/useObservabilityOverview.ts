@@ -17,8 +17,8 @@ import { normalizeError } from '@/hooks/useAsync';
 import type { ApiError } from '@/types/api';
 import type { TraceListItem } from '@/types/trace';
 import type { LogStats } from '@/types/log';
+import type { TimeParams } from '@/features/metrics/hooks/useTimeRange';
 
-export const OVERVIEW_LOOKBACK_MS = 24 * 3600 * 1000;
 export const OVERVIEW_TRACE_LIMIT = 1000;
 
 export interface OverviewData {
@@ -34,7 +34,7 @@ export interface UseObservabilityOverviewReturn {
   refresh: () => void;
 }
 
-export function useObservabilityOverview(): UseObservabilityOverviewReturn {
+export function useObservabilityOverview(time: TimeParams): UseObservabilityOverviewReturn {
   const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -45,8 +45,7 @@ export function useObservabilityOverview(): UseObservabilityOverviewReturn {
     setLoading(true);
     setError(null);
     try {
-      const end = Date.now();
-      const start = end - OVERVIEW_LOOKBACK_MS;
+      const { start, end } = time;
       const svcResp = await apiClient.getTraceServices(String(start), String(end));
       const service = svcResp.data?.[0]?.name ?? '';
       const [tracesResp, logStats] = await Promise.all([
@@ -66,7 +65,7 @@ export function useObservabilityOverview(): UseObservabilityOverviewReturn {
     } finally {
       if (id === seq.current) setLoading(false);
     }
-  }, []);
+  }, [time.start, time.end]);
 
   useEffect(() => {
     void load();

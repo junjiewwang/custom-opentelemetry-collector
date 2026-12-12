@@ -19,6 +19,9 @@ import { PageStateBoundary } from '@/components/ui/page-state-boundary';
 import { Button } from '@/components/ui/button';
 import { ObservabilityOverview } from '@/features/dashboard/components/ObservabilityOverview';
 import { useObservabilityOverview } from '@/features/dashboard/hooks/useObservabilityOverview';
+import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
+import { useUrlState } from '@/hooks/useUrlState';
+import PageTimeControls from '@/components/PageTimeControls';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
@@ -103,17 +106,39 @@ export default function DashboardPage() {
     { immediate: true },
   );
 
+  // 时间范围与其余观察页共用单一事实源，并写回 URL 供分享/刷新还原。
+  const { searchParams, patch } = useUrlState();
+  const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
+    searchParams.get(DRILLDOWN.range) || '24h',
+  );
+  const changeTimeRange = useCallback((value: string) => {
+    setTimeRange(value);
+    patch({ [DRILLDOWN.range]: value });
+  }, [patch]);
+
   // 一个刷新 trigger 同时驱动计数卡与概览区，避免两套重取时序。
-  const overview = useObservabilityOverview();
+  const overview = useObservabilityOverview(timeParams);
   const refreshCallback = useCallback(() => {
     void execute();
     overview.refresh();
   }, [execute, overview.refresh]);
-  useAutoRefresh(refreshCallback, '30s');
+  const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshCallback, '30s');
 
   return (
     <div>
-      <PageHeader title="Dashboard Overview" icon="fas fa-chart-pie" />
+      <PageHeader
+        title="Dashboard Overview"
+        icon="fas fa-chart-pie"
+        actions={
+          <PageTimeControls
+            value={timeRange}
+            onChange={changeTimeRange}
+            onRefresh={refreshCallback}
+            refreshInterval={refreshInterval}
+            onRefreshIntervalChange={setRefreshInterval}
+          />
+        }
+      />
 
       {error && (
         <div className="mb-6" data-slot="dashboard-error">
@@ -180,6 +205,7 @@ export default function DashboardPage() {
         loading={overview.loading}
         error={overview.error}
         onRetry={overview.refresh}
+        timeRange={timeRange}
       />
 
       {/* 下半部分：Quick Actions + 系统信息 */}
