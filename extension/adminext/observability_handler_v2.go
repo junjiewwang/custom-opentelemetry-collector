@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
+	"go.opentelemetry.io/collector/custom/extension/adminext/traceql"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
 )
 
@@ -664,6 +665,28 @@ func parseTraceQuery(r *http.Request) (observabilitystorageext.TraceQuery, error
 			query.MaxDuration = d
 		} else if us, err := strconv.ParseInt(v, 10, 64); err == nil {
 			query.MaxDuration = time.Duration(us) * time.Microsecond
+		}
+	}
+
+	// TraceQL statement (q) takes priority over the form-style parameters: the
+	// planner's conditions are applied last so they override the same fields.
+	// Structural operators need an in-memory post-filter that this endpoint does
+	// not run, so they are rejected explicitly instead of silently returning
+	// unfiltered results.
+	if rawQ := q.Get("q"); rawQ != "" {
+		ast, err := traceql.Parse(rawQ)
+		if err != nil {
+			return observabilitystorageext.TraceQuery{}, fmt.Errorf("invalid TraceQL query: %w", err)
+		}
+		if ast != nil {
+			if traceql.HasStructuralExpr(ast) {
+				return observabilitystorageext.TraceQuery{}, fmt.Errorf("structural TraceQL operators are not supported by this endpoint")
+			}
+			plan := traceql.Plan(ast)
+			if plan.TraceMinDuration > 0 || plan.TraceMaxDuration > 0 {
+				return observabilitystorageext.TraceQuery{}, fmt.Errorf("trace-level duration conditions are not supported by this endpoint")
+			}
+			applyTraceQLPlan(&query, plan)
 		}
 	}
 

@@ -527,6 +527,7 @@ class ApiClient {
   /** 搜索 Traces */
   searchTraces(params: TraceSearchParams): Promise<TraceSearchResult> {
     const query = new URLSearchParams();
+    if (params.q) query.set('q', params.q);
     if (params.service) query.set('service', params.service);
     if (params.operation) query.set('operation', params.operation);
     if (params.tags) query.set('tags', params.tags);

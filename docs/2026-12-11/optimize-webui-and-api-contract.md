@@ -2002,3 +2002,85 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 真实环境的配置 schema 只有一个域，多域 Tabs 的视觉与切换由 mock 护栏覆盖，
   未在多域真实数据下截图复核。
 - 链路检索页的「保存/覆盖筛选视图」、列宽调整、树表虚拟滚动仍未实现。
+
+## 第二十九批：链路追踪页接入 TraceQL 语句查询
+
+用户问「链路追踪页面是不是可以实现 TraceQL 那种语句查询」，并在实施中强调
+**不能影响原有 Tempo 查询**。本批前后端一起改，先取证再动手。
+
+### 分析：引擎现成，缺的是自有 API 的入口
+
+- 后端已有完整 TraceQL 引擎 `extension/adminext/traceql/`（lexer / parser / ast /
+  planner / evaluator），但只接在 Tempo 兼容层的 `parseTempoSearchParams` 里。
+- `parseTempoSearchParams` 内已有约 60 行的 plan → `observabilitystorageext.TraceQuery`
+  映射；`TraceQuery` 本身带齐 `SpanKind` / `Status` / `IsRoot` / `TagsOr` / `TagsNot` /
+  `TagsExists` / `TagsRegex` / `RootName` 等字段，注释明确写着「from TraceQL engine」。
+- 实测（Ingress 真实调用）：`/api/search?q=...` 返回 404（当前部署未注册该兼容路由），
+  `/api/v2/observability/traces?q=...` 返回 200 但 **q 被忽略**（返回未按语句过滤的结果），
+  `service=customcol` 正常。前端 `TraceSearchParams` 也没有 `q` 字段。
+- 结论：把映射抽成共用函数，给自有 API 的 `parseTraceQuery` 加 `q`，前端补语句输入即可，
+  不需要重写引擎。
+
+### 后端改动（严格保证 Tempo 行为不变）
+
+- 新增 `extension/adminext/traceql_query.go` 的 `applyTraceQLPlan`：把
+  `parseTempoSearchParams` 内的映射块**逐字段等价搬出**，仅额外在 `query.Tags == nil`
+  时初始化 map（Tempo 层原本就保证非 nil，自有 API 可能为 nil）。
+- `tempo_handler.go` 的对应位置改为 `applyTraceQLPlan(&query, plan)`，
+  **没有改动 `normalizeTraceQLMetricsQuery`、plan 结构查询后处理、时间/ limit 解析等任何 Tempo 逻辑**。
+- `observability_handler_v2.go` 的 `parseTraceQuery` 增加 `q`：
+  `traceql.Parse` → 结构运算符（`HasStructuralExpr`）显式 400 拒绝 →
+  trace 级 duration（`TraceMinDuration/MaxDuration`）显式 400 拒绝 →
+  `applyTraceQLPlan`。语句在表单条件之后应用，因此 q 覆盖同名字段；
+  语法错误经既有 `writeError` 统一信封（`InvalidParameter` + `request_id`）回显。
+- 新增 `traceql_query_test.go`：
+  - **`TestParseTempoSearchParamsTraceQLUnchanged`**：4 组语句验证 Tempo 的 plan/query 字段
+    （service、status、operation+duration、kind+自定义 tag、OR 组）与默认 limit 不变；
+  - `TestParseTraceQueryTraceQL`：自有 API 的字段映射、q 优先、非法语法拒绝、
+    结构运算符拒绝、trace 级 duration 拒绝、span 级 duration 与表单等价。
+
+### 前端改动
+
+- `types/trace.ts` 加 `q?: string`；`api/client.ts` 的 `searchTraces` 发 `q`。
+- `TracesPage.tsx` 按「渐进复杂度」在搜索面板顶部加可折叠的语句查询区：
+  输入框、3 个示例、清空、已启用徽标、语法提示；`q` 写回 URL，
+  展开状态随深链自动打开；语句模式允许不指定 service；`Find Traces` 的禁用条件同步。
+- `tests/verify.spec.ts` 新增「Traces TraceQL 语句查询」用例（q 参数、URL 持久化、
+  刷新还原后自动重查、空态、400 语法错误反馈），共 57 例。
+
+### 边实施边发现并修的真实问题
+
+1. **`duration > 10s` 看起来没过滤**：用 `>1ns / >10s / >24h` 与表单
+   `minDuration=10s / 24h` 对比，两者结果完全一致（24h 都返回 0 条），确认是
+   reader 既有语义而非 q 未生效；`kind = consumer` 与不存在的 service 返回 0 条
+   也直接证明 q 生效。
+2. **`traceDuration` 静默忽略**：该条件走 `plan.TraceMinDuration`，`TraceQuery` 无对应字段、
+   自有 API 也不做后处理。按「不造假功能」原则改为显式 400 拒绝，前端提示同步。
+3. **语句深链刷新后不自动重查**：护栏抓到自动搜索 effect 仍要求 `selectedService`，
+   改成 `selectedService || traceQL.trim()` 并补依赖。
+4. **语句模式 0 结果时页面空白**：「No Traces Found」与「Trace Storage Not Available」
+   两个分支都依赖 `selectedService`，真实页面验证发现前者不显示、后者可能误报，
+   都改为兼容语句模式并补护栏断言。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / Go 测试 / 镜像重建 / pod 重建 | 全通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **57/57 通过** |
+| `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| **真实 API（不 mock）** | q 语句生效：`{ resource.service.name = "does-not-exist-xyz" }` → 0 条、`{ kind = consumer }` → 0 条、`{ resource.service.name = "customcol" }` → 10 条；`service=nonexistent` + q(valid) → 10 条（q 优先）；非法语法 → 400 `invalid TraceQL query: parse error`；结构运算符 → 400 `structural TraceQL operators are not supported`；`duration > 24h` 与 `minDuration=24h` 都 0 条 |
+| **真实页面（不 mock）** | UI 输入语句 → q 请求、URL `?q=...`、`Found 20 traces`（匹配语句）、不匹配语句显示 `No Traces Found` 且无误报「存储不可用」、非法语法显示 `invalid TraceQL query: parse error`、刷新后输入框还原且自动重查 |
+| **Tempo 兼容性复核** | `go test ./extension/adminext/...` 全通过（含新增 Tempo 回归用例与既有 `tempo_traceql_adapter_test.go` 等）；`/api/search?q=...` 返回 404 与改动前一致（当前部署未注册该兼容路由，非本次引入） |
+| 负向验证 | 临时去掉前端 `searchTraces` 的 `q` 参数，严格重建前端 + 镜像 + pod 后 `-g 'TraceQL 语句查询'` 精确失败（`Expected "{ ... }" / Received ""`）；恢复后 57/57 再次通过 |
+
+### 本批边界（如实记录）
+
+- 自有 API 支持的是**单 span filter 及其组合**（=、!=、=~、>、<、intrinsic 字段、
+  OR/否定/存在性/regex 条件）；结构运算符与 trace 级 duration 明确拒绝，
+  没有实现内存结构匹配或 trace duration 后处理。
+- 语句与表单条件同时存在时 q 覆盖同名字段，其余表单条件（如 limit、时间范围）仍生效。
+- 语句查询没有保存到「视图」，也没有语法自动补全/高亮，只是纯文本输入 + 示例。
+- 当前部署的 Tempo 兼容路由未注册（`/api/search` 404），Tempo 不受影响的证据来自
+  等价抽取 + 专门单元测试 + 全量 Go 测试，而不是该端点的线上调用对比。
+- 真实数据只覆盖 `customcol` 自监控场景，复杂属性条件的语义正确性未逐一断言。

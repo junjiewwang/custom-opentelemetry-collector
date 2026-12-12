@@ -66,6 +66,13 @@ const SORT_COMPARATORS: Record<SortOrder, (a: TraceListItem, b: TraceListItem) =
   'least-spans': (a, b) => a.spanCount - b.spanCount,
 };
 
+/** 语句查询示例：只用自有 API 已支持的 span filter 语法。 */
+const TRACEQL_EXAMPLES = [
+  '{ resource.service.name = "customcol" }',
+  '{ status = error }',
+  '{ duration > 100ms }',
+];
+
 /** 保证当前选中值（通常来自深链）始终是可选项，避免回显与下拉框互相矛盾。 */
 function mergeCurrentOption(options: string[], current: string): string[] {
   return Array.from(new Set(current ? [...options, current] : options)).sort();
@@ -103,6 +110,9 @@ export default function TracesPage() {
   const [minDuration, setMinDuration] = useState('');
   const [maxDuration, setMaxDuration] = useState('');
   const [limit, setLimit] = useState(20);
+  // 渐进复杂度：默认表单检索，展开后才暴露语句查询；q 落在 URL 上可分享/刷新还原。
+  const [traceQL, setTraceQL] = useState(() => searchParams.get('q') ?? '');
+  const [showTraceQL, setShowTraceQL] = useState(() => !!searchParams.get('q'));
 
   // 异步接口回调可能晚于 URL 初始化，用 ref 读取最新选中值，避免把深链项覆盖掉。
   const selectedServiceRef = useRef('');
@@ -172,11 +182,12 @@ export default function TracesPage() {
     const urlMinDuration = searchParams.get('minDuration');
     const urlMaxDuration = searchParams.get('maxDuration');
     const urlLimit = searchParams.get('limit');
+    const urlQ = searchParams.get('q');
 
-    // 如果 URL 中没有 service 参数，不做任何初始化
-    if (!urlService) return;
+    // 既没有表单 service 也没有语句时不自动搜索；语句查询允许不指定 service。
+    if (!urlService && !urlQ) return;
 
-    setSelectedService(urlService);
+    if (urlService) setSelectedService(urlService);
     if (urlOperation) setSelectedOperation(urlOperation);
     if (urlTags) setTagsInput(urlTags);
     if (urlMinDuration) setMinDuration(urlMinDuration);
@@ -263,8 +274,9 @@ export default function TracesPage() {
   // ========================================================================
 
   const searchTraces = useCallback(async () => {
-    if (!selectedService) {
-      setError('Please select a service');
+    const statement = traceQL.trim();
+    if (!selectedService && !statement) {
+      setError('Please select a service or enter a TraceQL statement');
       return;
     }
 
@@ -274,11 +286,12 @@ export default function TracesPage() {
 
     try {
       const params: TraceSearchParams = {
-        service: selectedService,
         limit,
         end: timeParams.end,
         start: timeParams.start,
       };
+      if (statement) params.q = statement;
+      if (selectedService) params.service = selectedService;
       if (selectedOperation) params.operation = selectedOperation;
       if (tagsInput.trim()) params.tags = tagsInput.trim();
       if (minDuration.trim()) params.minDuration = minDuration.trim();
@@ -299,6 +312,7 @@ export default function TracesPage() {
         minDuration: minDuration.trim(),
         maxDuration: maxDuration.trim(),
         limit,
+        q: statement || null,
       });
     } catch (err: unknown) {
       setError(normalizeError(err).message);
@@ -307,16 +321,16 @@ export default function TracesPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, patch]);
+  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, patch]);
 
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
   useEffect(() => {
-    if (pendingAutoSearch && selectedService) {
+    if (pendingAutoSearch && (selectedService || traceQL.trim())) {
       setPendingAutoSearch(false);
       void searchTraces();
     }
-  }, [pendingAutoSearch, selectedService, searchTraces]);
+  }, [pendingAutoSearch, selectedService, traceQL, searchTraces]);
 
   /** 关闭详情：深链场景同时清掉 traceID，但保留 referer 以便返回来源页。 */
   const closeDetail = useCallback(() => {
@@ -533,6 +547,57 @@ export default function TracesPage() {
 
       {/* Search Panel */}
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
+        {/* 渐进复杂度：默认表单检索，展开后才暴露语句查询 */}
+        <div className="mb-4 rounded-lg border border-line bg-canvas p-3" data-slot="traceql-box">
+          <button
+            type="button"
+            data-slot="traceql-toggle"
+            onClick={() => setShowTraceQL(o => !o)}
+            className="flex w-full items-center gap-2 text-sm font-medium text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >
+            <i className="fas fa-terminal text-xs text-primary-600" />
+            TraceQL 语句查询
+            {traceQL.trim() && (
+              <span className="rounded-full bg-primary-50 px-2 py-0.5 text-[10px] text-primary-700">已启用</span>
+            )}
+            <i className={`fas fa-chevron-${showTraceQL ? 'up' : 'down'} ml-auto text-xs text-ink-faint`} />
+          </button>
+          {showTraceQL && (
+            <div className="mt-3">
+              <input
+                type="text"
+                value={traceQL}
+                onChange={e => setTraceQL(e.target.value)}
+                placeholder='{ resource.service.name = "customcol" && duration > 1ms }'
+                aria-label="TraceQL 语句"
+                data-slot="traceql-input"
+                className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-ink-muted">示例</span>
+                {TRACEQL_EXAMPLES.map(example => (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => setTraceQL(example)}
+                    className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-[11px] text-ink-soft hover:border-primary-400"
+                  >
+                    {example}
+                  </button>
+                ))}
+                {traceQL && (
+                  <button type="button" onClick={() => setTraceQL('')} className="text-xs text-primary-600 hover:underline">
+                    清空
+                  </button>
+                )}
+              </div>
+              <p className="mt-2 text-xs text-ink-faint">
+                语句会覆盖上方表单的同名条件；支持 = != =~ &gt; &lt;，以及 kind / status / duration / name 等字段。
+                结构运算符（&gt;&gt;、&amp;&gt;&gt;）与 traceDuration 在自有 API 暂不支持，会返回明确错误。
+              </p>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Service */}
           <div>
@@ -637,7 +702,7 @@ export default function TracesPage() {
         <div className="mt-4 flex items-center gap-4">
           <button
             onClick={searchTraces}
-            disabled={loading || !selectedService}
+            disabled={loading || (!selectedService && !traceQL.trim())}
             className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50"
           >
             {loading ? <i className="fas fa-spinner fa-spin" /> : <i className="fas fa-search" />}
@@ -753,7 +818,7 @@ export default function TracesPage() {
       )}
 
       {/* Empty State */}
-      {!loading && traces.length === 0 && selectedService && !error && (
+      {!loading && traces.length === 0 && (selectedService || traceQL.trim()) && !error && (
         <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-search"
@@ -765,7 +830,7 @@ export default function TracesPage() {
       )}
 
       {/* Initial State */}
-      {!selectedService && services.length === 0 && !loading && !traceIDFromURL && !deeplinkLoading && (
+      {!selectedService && services.length === 0 && !loading && !traceIDFromURL && !deeplinkLoading && !traceQL.trim() && (
         <div className="bg-surface rounded-xl shadow-sm border border-line">
           <EmptyState
             icon="fas fa-exclamation-triangle"

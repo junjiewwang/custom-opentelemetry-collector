@@ -1040,3 +1040,46 @@ test('Ops Config 域 Tabs：按 schema 门控、只渲染激活域并写回 URL'
   await page.goto('/ui/ops-config?tab=not-a-domain');
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
 });
+
+/** TraceQL 语句查询：发送 q、写回 URL、刷新还原、语法错误可见。 */
+test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) => {
+  await signIn(page);
+  const queries: string[] = [];
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      queries.push(u.searchParams.get('q') ?? '');
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"traces":[],"total":0}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  const statement = '{ resource.service.name = "customcol" && status = error }';
+  await page.goto('/ui/traces');
+  await page.locator('[data-slot="traceql-toggle"]').click();
+  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  await input.fill(statement);
+  await page.getByRole('button', { name: /Find Traces/ }).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(queries.at(-1)).toBe(statement);
+  await expect(page).toHaveURL(/q=/);
+  // 语句模式没有 service 时也要有空态，而不是空白页或「存储不可用」
+  await expect(page.getByText('No Traces Found')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Trace Storage Not Available')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' })).toHaveValue(statement);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+  // 语法错误由后端 400 + 统一错误信封反馈到页面
+  await page.unroute('**/api/v2/observability/traces**');
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 400, contentType: 'application/json',
+        body: '{"code":"InvalidParameter","error":"invalid TraceQL query: parse error"}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.getByRole('button', { name: /Find Traces/ }).click();
+  await expect(page.getByText(/invalid TraceQL query/)).toBeVisible({ timeout: 10_000 });
+});

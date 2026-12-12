@@ -141,6 +141,8 @@ export interface TraceSearchResult {
 
 /** Trace search parameters */
 export interface TraceSearchParams {
+  /** TraceQL 语句；非空时后端的规划结果会覆盖同名的表单条件 */
+  q?: string;
   service?: string;
   operation?: string;
   tags?: string;
