@@ -2319,3 +2319,89 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 候选值按当前时间窗整体拉取一次，下拉搜索是前端子串过滤，不做服务端模糊搜索。
 - App 选择仍只影响 `app_id` 查询参数，不联动过滤 Service/Operation 候选。
 - `FilterTags` 新增 `label`，其他页面保持默认「筛选条件」文案不变。
+
+## 第三十三批：全站共享的单选应用筛选（默认第一个 + localStorage + 跨页复用）
+
+### 起因与取证
+
+用户要求：「应用是单选框，默认选第一个，然后如果选了就保存 localStorage，每个页面都可以复用筛选」。
+先取证再动手，发现一个直接影响效果的约束：
+
+- `app_id` 在后端是 **ES 索引名的路由段**（`IndexPattern` → `{prefix}-{appID}-{date}`），
+  不是普通数据标签：`es_queryable.go` 明确注明 `app_id/appId is a ROUTING label`。
+- Ingress 实测 `/api/v2/apps` 顺序为 `test003 / collector-self / test102`；
+  用 `test003`、`test102` 的 id 查 traces/logs 会得到
+  `500 elasticsearch index not found`，只有 `collector-self` 有观测索引。
+  因此「默认选第一个」若机械取 `apps[0]`，首屏就是 500，不符合预期。
+- `/api/v2/observability/admin/disk-usage/daily` 真实返回
+  `byApp: {"z1l8pFk0vpogGHVL": ...}`，正好是「有观测数据的应用」集合，
+  可作为默认项的真实依据，无需新增后端接口。
+- 后端 `parseTraceQuery` / `parseLogQuery` / `parseMetricQuery` /
+  `parseMetricRangeQuery` 都已读 `app_id`；前端此前只有 Traces 传这个参数。
+
+### 改动
+
+- 新增 `useAppFilter`：优先级 **URL `app_id` > localStorage `otel_admin_selected_app_id` >
+  默认第一个**；默认项在 Applications 顺序里取第一个出现在 `byApp` 中的应用，
+  没有可用数据时退回 `apps[0]`。选择时写 localStorage、写 URL、广播自定义事件，
+  并监听 `storage` 事件跨标签页同步；`readAppFilterPreference` /
+  `writeAppFilterPreference` 暴露给管理页复用。
+- 新增 `AppFilterSelect`：页头操作区统一的 **单选** Applications 下拉，
+  去掉「全部应用」空选项，默认选中即生效；挂在 `PageTimeControls.leading`，
+  与全站统一操作区契约一致。
+- **4 个观测页**（Dashboard / Traces / Logs / Metrics）统一接入共享控件，
+  并把 `app_id` 带进各自的数据请求：`searchTraces`、`searchLogs`、`getLogStats`、
+  `metricQueryRange`、`useObservabilityOverview`、`useMetricQuery`、`useRedPanels`。
+  `apiClient` 与 `types/log.ts`、`types/metric.ts` 同步增加可选 `app_id`。
+- **3 个管理页**（Instances / Services / Instrumentation）保留各自的
+  `SearchableSelect`，但初值优先读共享偏好、切换时写回偏好，
+  形成「任一页面选择 → 其余页面沿用」的闭环。
+- **后端一处小修**：`IndexPatternForRange` 对 appID 的每日精确索引名加尾随 `*`
+  （`{prefix}-{appID}-{date}*`）。原先 24h 窗口的 1-day pad 会指向不存在的前天索引，
+  ES 对显式命名索引返回 404 使整查 500；通配符形式匹配不到即为空结果，
+  仍按天收窄、查询里的时间过滤不变。`pattern_test.go` 增加对应护栏。
+  该改动在自有 observability 存储层，不涉及 Tempo 兼容端点。
+
+### 边实施边发现并修的问题
+
+- `useAppFilter` 的「URL 优先」effect 初版依赖 `[urlAppId, appId]`，
+  主动选择后 `searchParams` 尚未更新的那一帧会用旧 URL 把新值回滚，
+  实测 localStorage 写进 `app-3` 又被改回 `app-2`。改为只依赖 `urlAppId`
+  并用 ref 读最新 `appId`，同时无条件把 URL 值固化成偏好（深链也生效）。
+- 共享筛选接入后 Dashboard 默认 24h 的概览查询
+  `traces?app_id=...&limit=1000` 触发 500，导致 3 条 e2e 报同源 5xx/console error。
+  定位到上述索引 pattern 缺陷并修后端，而不是改测试掩盖。
+- `currentReferer()` 现在会带上 `app_id`，Dashboard 下钻的返回链接变成
+  `/ui/dashboard?app_id=...`；`dashboard.spec.ts` 两处断言改成允许该参数，
+  这是「返回来源页保留筛选」的预期行为。
+- 旧测试的 `[data-slot="trace-app-select"]` 全部换成 `app-filter-select`，
+  选项数去掉「全部应用」后减 1；一致性用例的 select 排除项同步更新。
+- 全量 e2e 曾出现两次环境抖动：light 主题用例 `net::ERR_NETWORK_CHANGED`、
+  401 登出用例偶发 localStorage 残留；单条重跑 1/3 次均通过，
+  最终全量 63/63 通过，未改测试掩盖。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| `go test ./extension/observabilitystorageext/... ./extension/adminext/...` / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE；Tempo 兼容端点未改、`/api/search` 状态不变 |
+| Playwright（Ingress，minikube 部署版本） | **63/63 通过**（新增 1 条共享筛选护栏） |
+| **真实页面（不 mock）** | 清空偏好后重载，下拉 3 项 `test003 / collector-self / test102`、无空选项，默认选中 `collector-self`（第一个有数据的应用），localStorage 与 URL 同值；切到 `test003` 后偏好/URL/请求同步为 `xUXC...` 且不再 500；7 个页面逐一验证：4 个观测页共享控件同值，3 个管理页控件显示 `collector-self` |
+| 反向复用实测 | 在 Services 页把应用切到 `test102` → localStorage 变 `CIKmanlvG3sfdnpr` → 回到 Traces 页下拉与 URL 自动沿用 `test102` |
+| 请求参数实测 | Logs/Dashboard 概览 `limit=1000` 的 24h 查询均带 `app_id` 且返回 200；`console errors []`、同源 `4xx/5xx []` |
+| 截图人工查看 | `/tmp/b33-traces-default.png`、`b33-dashboard-shared.png` |
+| 负向验证 | 临时把默认项改成机械 `apps[0]`，严格重建前端+镜像+pod 后 `-g '应用筛选共享'` 精确失败（`Expected "app-2"` / `Received "app-1"`）；恢复后全量 63/63 再次通过 |
+
+### 本批边界（如实记录）
+
+- 默认项是「Applications 顺序里第一个有观测数据的应用」，不是无条件 `apps[0]`；
+  `byApp` 来自最近的 disk-usage/daily，若该端点不可用则退回 `apps[0]`。
+- 共享筛选只在后端支持 `app_id` 的端点上传；`getTraceServices`、
+  `getMetricNames`、`getMetricLabels`、统计卡 `getDashboard()` 仍不带该参数。
+- 管理页沿用各自的 `SearchableSelect`（含 Service 联动），只共享偏好值，
+  不强行替换成 `AppFilterSelect`；它们的 URL 形态也保持原样。
+- 同一标签页内切换依赖 hook 挂载时读 localStorage + URL patch；
+  `storage` 事件只负责跨标签页同步，跨标签页不会自动改写已打开页面的 URL。
+- 选择无观测索引的应用现在返回空结果而不是 500，但页面会显示空态；
+  未做「自动切回有数据应用」的额外引导。

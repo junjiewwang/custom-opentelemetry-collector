@@ -61,7 +61,12 @@ func IndexPatternForRange(prefix, appID string, start, end time.Time) string {
 	for d := sDay; !d.After(eDay); d = d.Add(24 * time.Hour) {
 		dateStr := d.Format("2006.01.02")
 		if appID != "" {
-			patterns = append(patterns, fmt.Sprintf("%s-%s-%s", prefix, appID, dateStr))
+			// A trailing wildcard keeps the per-day narrowing but makes a missing
+			// daily partition match nothing instead of returning ES 404
+			// (index_not_found_exception fails the whole multi-index query).
+			// Indices are named exactly "{prefix}-{appID}-{date}", so this matches
+			// the same set without requiring every padded day to exist.
+			patterns = append(patterns, fmt.Sprintf("%s-%s-%s*", prefix, appID, dateStr))
 		} else {
 			patterns = append(patterns, fmt.Sprintf("%s-*-%s", prefix, dateStr))
 		}

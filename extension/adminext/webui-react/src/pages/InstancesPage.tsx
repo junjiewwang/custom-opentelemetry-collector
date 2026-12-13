@@ -17,6 +17,7 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
+import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
 import type { Instance, App, AppService, ApiError } from '@/types/api';
@@ -196,9 +197,11 @@ export default function InstancesPage() {
       const appsList = await apiClient.getApps();
       setApps(appsList);
       if (autoSelectFirst && appsList.length > 0) {
-        const firstApp = appsList[0]!.id;
-        setSelectedAppId(firstApp);
-        loadServices(firstApp, true);
+        // 默认选第一个 Applications；若已有全站共享的筛选偏好则复用它。
+        const saved = readAppFilterPreference();
+        const initialApp = appsList.some(a => a.id === saved) ? saved : appsList[0]!.id;
+        setSelectedAppId(initialApp);
+        loadServices(initialApp, true);
       } else if (appsList.length === 0) {
         setSelectedAppId('');
         setServices([]);
@@ -224,6 +227,7 @@ export default function InstancesPage() {
   const handleAppChange = useCallback((appId: string) => {
     if (!appId) return;
     setSelectedAppId(appId);
+    writeAppFilterPreference(appId);
     loadServices(appId, true);
   }, [loadServices]);
 

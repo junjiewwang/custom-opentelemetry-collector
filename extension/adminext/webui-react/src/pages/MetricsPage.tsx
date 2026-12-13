@@ -22,6 +22,8 @@ import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
 import { PageTimeControls } from '@/components/PageTimeControls';
+import AppFilterSelect from '@/components/AppFilterSelect';
+import { useAppFilter } from '@/hooks/useAppFilter';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
@@ -35,6 +37,8 @@ export default function MetricsPage() {
   const { searchParams, patch } = useUrlState();
   const urlService = searchParams.get('service') ?? undefined;
   const urlTab = searchParams.get('tab');
+  // 全站共享的单选应用筛选：页头操作区统一，且指标查询按同一 app_id 过滤。
+  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
 
   // -- Tab & Time Range --------------------------------------------------
   const [activeTab, setActiveTab] = useState<TabType>(urlTab === 'red' ? 'red' : 'query');
@@ -51,10 +55,10 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const metricQuery = useMetricQuery(getParams);
+  const metricQuery = useMetricQuery(getParams, appId);
 
   // -- RED Dashboard -----------------------------------------------------
-  const redPanels = useRedPanels(getParams, activeTab, urlService);
+  const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
 
   // -- Auto Refresh ------------------------------------------------------
   const refreshCallback = useCallback(() => {
@@ -102,6 +106,7 @@ export default function MetricsPage() {
         leading={<RefererBackLink />}
         actions={available === true && (
           <PageTimeControls
+            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={selectApp} />}
             value={timeRange}
             onChange={changeTimeRange}
             onRefresh={refreshCallback}

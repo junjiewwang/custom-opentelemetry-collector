@@ -23,6 +23,8 @@ import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import PageTimeControls from '@/components/PageTimeControls';
+import AppFilterSelect from '@/components/AppFilterSelect';
+import { useAppFilter } from '@/hooks/useAppFilter';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
@@ -30,7 +32,6 @@ import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting
 import { FilterGroup } from '@/components/ui/filter-group';
 import { TraceQLInput } from '@/features/traces/TraceQLInput';
 import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
-import type { App } from '@/types/api';
 
 // ============================================================================
 // 排序选项
@@ -101,6 +102,8 @@ export default function TracesPage() {
   // 例如: /traces?service=my-svc&lookback=1h 或 /traces?traceID=...&referer=/logs?...
   const { searchParams, patch } = useUrlState();
   const traceIDFromURL = searchParams.get(DRILLDOWN.traceID);
+  // 全站共享的单选应用筛选：默认第一个 Applications，选择写 localStorage 与 URL。
+  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
 
   // 是否已从 URL 参数初始化过（防止重复触发搜索）
   const initializedFromURL = useRef(false);
@@ -129,8 +132,6 @@ export default function TracesPage() {
   const [limit, setLimit] = useState(20);
   // 顶部查询栏：应用选择与常驻 TraceQL 语句，q 落在 URL 上可分享/刷新还原。
   const [traceQL, setTraceQL] = useState(() => searchParams.get('q') ?? '');
-  const [apps, setApps] = useState<App[]>([]);
-  const [selectedAppID, setSelectedAppID] = useState(() => searchParams.get('app_id') ?? '');
   // 左栏语句维度的候选值：与语句提示共用同一个真实数据端点。
   const [facetValues, setFacetValues] = useState<Record<string, string[]>>({});
   const [facetLoading, setFacetLoading] = useState(false);
@@ -180,13 +181,6 @@ export default function TracesPage() {
   useEffect(() => {
     loadServices();
   }, [timeParams.start, timeParams.end]);
-
-  // 页头右上 App 选择框的候选来自真实应用列表，与其他页面共用操作区。
-  useEffect(() => {
-    void apiClient.getApps()
-      .then(list => setApps(list))
-      .catch(() => setApps([]));
-  }, []);
 
   // 语句维度的候选值随时间窗刷新；失败时保留空列表并给出「暂无候选值」。
   useEffect(() => {
@@ -346,7 +340,7 @@ export default function TracesPage() {
       };
       if (statement) params.q = statement;
       if (selectedService) params.service = selectedService;
-      if (selectedAppID) params.app_id = selectedAppID;
+      if (appId) params.app_id = appId;
       if (selectedOperation) params.operation = selectedOperation;
       if (tagsInput.trim()) params.tags = tagsInput.trim();
       if (minDuration.trim()) params.minDuration = minDuration.trim();
@@ -368,7 +362,6 @@ export default function TracesPage() {
         maxDuration: maxDuration.trim(),
         limit,
         q: statement || null,
-        app_id: selectedAppID || null,
       });
     } catch (err: unknown) {
       setError(normalizeError(err).message);
@@ -377,7 +370,7 @@ export default function TracesPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, selectedAppID, patch]);
+  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, appId, patch]);
 
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
@@ -643,16 +636,12 @@ export default function TracesPage() {
         actions={
           <PageTimeControls
             leading={
-              <select
-                data-slot="trace-app-select"
-                aria-label="应用 App"
-                value={selectedAppID}
-                onChange={e => { setSelectedAppID(e.target.value); setPendingAutoSearch(true); }}
-                className="w-44 flex-shrink-0 rounded-lg border border-line bg-canvas px-2 py-2 text-xs text-ink-soft focus:ring-2 focus:ring-primary-500"
-              >
-                <option value="">全部应用</option>
-                {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
-              </select>
+              <AppFilterSelect
+                apps={apps}
+                value={appId}
+                loading={appsLoading}
+                onChange={id => { selectApp(id); setPendingAutoSearch(true); }}
+              />
             }
             value={timeRange}
             onChange={changeTimeRange}

@@ -22,6 +22,8 @@ import { useObservabilityOverview } from '@/features/dashboard/hooks/useObservab
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useUrlState } from '@/hooks/useUrlState';
 import PageTimeControls from '@/components/PageTimeControls';
+import AppFilterSelect from '@/components/AppFilterSelect';
+import { useAppFilter } from '@/hooks/useAppFilter';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
@@ -106,8 +108,9 @@ export default function DashboardPage() {
     { immediate: true },
   );
 
-  // 时间范围与其余观察页共用单一事实源，并写回 URL 供分享/刷新还原。
+  // 全站共享的单选应用筛选；时间范围与其余观察页共用单一事实源并写回 URL。
   const { searchParams, patch } = useUrlState();
+  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '24h',
   );
@@ -117,7 +120,7 @@ export default function DashboardPage() {
   }, [patch]);
 
   // 一个刷新 trigger 同时驱动计数卡与概览区，避免两套重取时序。
-  const overview = useObservabilityOverview(timeParams);
+  const overview = useObservabilityOverview(timeParams, appId);
   const refreshCallback = useCallback(() => {
     void execute();
     overview.refresh();
@@ -131,6 +134,7 @@ export default function DashboardPage() {
         icon="fas fa-chart-pie"
         actions={
           <PageTimeControls
+            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={selectApp} />}
             value={timeRange}
             onChange={changeTimeRange}
             onRefresh={refreshCallback}

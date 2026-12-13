@@ -5,6 +5,7 @@ import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import InstrumentationRuleEditor, { type InstrumentationRuleEditorPayload } from '@/components/InstrumentationRuleEditor';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
+import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { useToast } from '@/contexts/ToastContext';
 import type { ApiError, App, Instance, ServiceDetail } from '@/types/api';
@@ -1001,9 +1002,11 @@ export default function InstrumentationPage() {
         return;
       }
 
+      // 深链 app_id 优先，其次复用全站共享的筛选偏好，最后默认第一个 Applications。
+      const saved = readAppFilterPreference();
       const preferredAppId = initialAppIdRef.current && appList.some(item => item.id === initialAppIdRef.current)
         ? initialAppIdRef.current
-        : appList[0]!.id;
+        : (saved && appList.some(item => item.id === saved) ? saved : appList[0]!.id);
       const preferredServiceName = initialServiceNameRef.current || undefined;
 
       initialAppIdRef.current = '';
@@ -1103,6 +1106,7 @@ export default function InstrumentationPage() {
   const handleAppChange = useCallback(async (appId: string) => {
     if (!appId) return;
     setSelectedAppId(appId);
+    writeAppFilterPreference(appId);
     setSelectedServiceName('');
     setSelectedRule(null);
     await loadServices(appId);

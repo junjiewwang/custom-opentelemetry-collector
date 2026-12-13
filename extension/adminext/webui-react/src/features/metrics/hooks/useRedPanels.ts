@@ -31,6 +31,7 @@ export function useRedPanels(
   getTimeParams: () => TimeParams,
   activeTab: string,
   initialService?: string,
+  appId = '',
 ): UseRedPanelsReturn {
   const [redService, setRedService] = useState(initialService ?? '');
   const [services, setServices] = useState<string[]>([]);
@@ -83,6 +84,7 @@ export function useRedPanels(
         try {
           const resp = await apiClient.metricQueryRange({
             metric: panel.metric,
+            app_id: appId || undefined,
             service: redService,
             labels: panel.labels
               ? Object.entries(panel.labels).map(([k, v]) => `${k}:${v}`).join(',')
@@ -106,7 +108,7 @@ export function useRedPanels(
         }
       }),
     );
-  }, [redService, getTimeParams]);
+  }, [redService, getTimeParams, appId]);
 
   // Auto-load panels when service changes and RED tab is active
   useEffect(() => {

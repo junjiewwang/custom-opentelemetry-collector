@@ -30,7 +30,7 @@ export interface UseMetricQueryReturn {
   executeQuery: () => Promise<void>;
 }
 
-export function useMetricQuery(getTimeParams: () => TimeParams): UseMetricQueryReturn {
+export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [aggregation, setAggregation] = useState('avg');
@@ -53,6 +53,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams): UseMetricQueryR
       const { start, end, step } = getTimeParams();
       const resp = await apiClient.metricQueryRange({
         metric: metricInput.trim(),
+        app_id: appId || undefined,
         service: serviceFilter || undefined,
         start,
         end,
@@ -75,7 +76,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams): UseMetricQueryR
     } finally {
       setLoading(false);
     }
-  }, [metricInput, serviceFilter, aggregation, groupBy, fill, getTimeParams]);
+  }, [metricInput, serviceFilter, aggregation, groupBy, fill, getTimeParams, appId]);
 
   return {
     metricInput,

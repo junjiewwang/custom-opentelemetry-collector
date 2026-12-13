@@ -70,6 +70,7 @@ export interface TimeBucket {
 
 /** Log search parameters */
 export interface LogSearchParams {
+  app_id?: string;   // 全站共享的应用筛选
   query?: string;
   service?: string;
   severity?: string;      // comma-separated: "ERROR,WARN"
@@ -84,6 +85,7 @@ export interface LogSearchParams {
 
 /** Log stats query parameters */
 export interface LogStatsParams {
+  app_id?: string;   // 全站共享的应用筛选
   service?: string;
   start?: number;
   end?: number;

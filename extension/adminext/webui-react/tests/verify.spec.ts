@@ -719,7 +719,7 @@ test('筛选 Tag：Logs 单删条件会重新搜索并写回 URL', async ({ page
   await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
   const tags = page.locator('[data-slot="filter-tag"]');
   await expect(tags).toHaveCount(4);
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"]):not([data-slot="trace-app-select"])').first()).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"]):not([data-slot="app-filter-select"])').first()).toHaveValue('svc-a');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -1255,13 +1255,13 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   // 页头操作区：App 选择与时间控件同处顶端；查询栏是一长条常驻语句输入
   const bar = page.locator('[data-slot="trace-query-bar"]');
   await expect(bar).toBeVisible();
-  const appSelect = page.locator('[data-slot="actions"] [data-slot="trace-app-select"]');
+  const appSelect = page.locator('[data-slot="actions"] [data-slot="app-filter-select"]');
   await expect(appSelect).toBeVisible();
-  await expect(appSelect.locator('option')).toHaveCount(2);
+  await expect(appSelect.locator('option')).toHaveCount(1); // 单选 Applications，无「全部应用」
   const headerBox = (await appSelect.boundingBox())!;
   const barBox = (await bar.boundingBox())!;
   expect(headerBox.y).toBeLessThan(barBox.y);
-  await expect(page.locator('[data-slot="page-time-controls"] [data-slot="trace-app-select"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="page-time-controls"] [data-slot="app-filter-select"]')).toHaveCount(1);
   const statementInput = page.getByRole('textbox', { name: 'TraceQL 语句' });
   await expect(statementInput).toBeVisible();
   expect((await statementInput.boundingBox())!.width).toBeGreaterThan(600);
@@ -1305,10 +1305,10 @@ test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
   // 不展示示例行；App 选项来自 Applications，且与其他页面一样在页头操作区
   await expect(page.getByText('示例', { exact: true })).toHaveCount(0);
-  const appSelect = page.locator('[data-slot="actions"] [data-slot="trace-app-select"]');
+  const appSelect = page.locator('[data-slot="actions"] [data-slot="app-filter-select"]');
   await expect(appSelect).toBeVisible();
-  await expect(appSelect.locator('option')).toHaveCount(3);
-  await expect(page.locator('[data-slot="trace-query-bar"] [data-slot="trace-app-select"]')).toHaveCount(0);
+  await expect(appSelect.locator('option')).toHaveCount(2);
+  await expect(page.locator('[data-slot="trace-query-bar"] [data-slot="app-filter-select"]')).toHaveCount(0);
 
   // 智能提示下拉：聚焦后给出字段候选
   const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
@@ -1337,4 +1337,65 @@ test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Find Traces/ })).toHaveCount(0);
   await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
   await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"][data-selected="true"]')).toHaveCount(1);
+});
+
+/** 全站共享应用筛选：单选默认第一个、选择写 localStorage、跨页面复用同一条件。 */
+test('应用筛选共享：默认第一个、localStorage 持久化与跨页面复用', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  const logRequests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ apps: [
+      { id: 'app-1', name: 'alpha' }, { id: 'app-2', name: 'beta' }, { id: 'app-3', name: 'gamma' },
+    ], total: 3 }),
+  }));
+  // disk-usage/daily 的 byApp 是真实有观测索引的应用集合
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/logs') {
+      logRequests.push(u.search);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+  });
+
+  await page.goto('/ui/traces');
+  // 清掉可能存在的偏好再重载，验证「默认选第一个」而不是沿用旧值
+  await page.evaluate(() => localStorage.removeItem('otel_admin_selected_app_id'));
+  await page.goto('/ui/traces');
+  const select = page.locator('[data-slot="app-filter-select"]');
+  await expect(select.locator('option')).toHaveCount(3);
+  await expect(select.locator('option[value=""]')).toHaveCount(0); // 单选 Applications，无「全部应用」
+  await expect(select).toHaveValue('app-2'); // 默认第一个有观测数据的应用
+  await expect(page).toHaveURL(/app_id=app-2/);
+  expect(await page.evaluate(() => localStorage.getItem('otel_admin_selected_app_id'))).toBe('app-2');
+
+  // 选择后写 localStorage + URL，并真实重查
+  const before = requests.length;
+  await select.selectOption('app-3');
+  await expect(page).toHaveURL(/app_id=app-3/);
+  expect(await page.evaluate(() => localStorage.getItem('otel_admin_selected_app_id'))).toBe('app-3');
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(requests.at(-1)).get('app_id')).toBe('app-3');
+
+  // 跨页复用：Logs 页同值，且日志查询与统计真的带上 app_id
+  await page.goto('/ui/logs?service=svc-a');
+  await expect(page.locator('[data-slot="app-filter-select"]')).toHaveValue('app-3');
+  await expect.poll(() => logRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(new URLSearchParams(logRequests.at(-1)).get('app_id')).toBe('app-3');
+
+  // Dashboard 也复用同一份筛选
+  await page.goto('/ui/dashboard');
+  await expect(page.locator('[data-slot="app-filter-select"]')).toHaveValue('app-3');
+
+  // 深链 URL 优先于 localStorage，并把该值固化成新的共享偏好
+  await page.goto('/ui/traces?app_id=app-1');
+  await expect(page.locator('[data-slot="app-filter-select"]')).toHaveValue('app-1');
+  expect(await page.evaluate(() => localStorage.getItem('otel_admin_selected_app_id'))).toBe('app-1');
 });

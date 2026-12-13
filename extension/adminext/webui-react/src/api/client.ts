@@ -578,6 +578,7 @@ class ApiClient {
   metricQueryRange(params: MetricRangeQueryParams): Promise<MetricRangeResult> {
     const query = new URLSearchParams();
     query.set('metric', params.metric);
+    if (params.app_id) query.set('app_id', params.app_id);
     if (params.service) query.set('service', params.service);
     if (params.labels) query.set('labels', params.labels);
     if (params.labelMatch) query.set('labelMatch', params.labelMatch);
@@ -640,6 +641,7 @@ class ApiClient {
   /** 搜索日志 */
   searchLogs(params: LogSearchParams): Promise<LogSearchResult> {
     const query = new URLSearchParams();
+    if (params.app_id) query.set('app_id', params.app_id);
     if (params.query) query.set('query', params.query);
     if (params.service) query.set('service', params.service);
     if (params.severity) query.set('severity', params.severity);
@@ -674,6 +676,7 @@ class ApiClient {
   /** 获取日志统计 */
   getLogStats(params: LogStatsParams): Promise<LogStats> {
     const query = new URLSearchParams();
+    if (params.app_id) query.set('app_id', params.app_id);
     if (params.service) query.set('service', params.service);
     if (params.start) query.set('start', String(params.start));
     if (params.end) query.set('end', String(params.end));

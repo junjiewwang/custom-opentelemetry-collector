@@ -63,6 +63,15 @@ func TestIndexPatternForRange(t *testing.T) {
 		}
 	})
 
+	t.Run("appID daily partitions are wildcard tolerant", func(t *testing.T) {
+		got := IndexPatternForRange("otel-traces", "app1", start, end)
+		for _, part := range strings.Split(got, ",") {
+			if !strings.HasSuffix(part, "*") {
+				t.Errorf("daily partition %q is an exact index name; a missing day would 404 the whole query", part)
+			}
+		}
+	})
+
 	t.Run("zero time falls back to full wildcard", func(t *testing.T) {
 		got := IndexPatternForRange("otel-traces", "app1", time.Time{}, end)
 		if got != "otel-traces-app1-*" {

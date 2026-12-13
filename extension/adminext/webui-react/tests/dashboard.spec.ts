@@ -86,7 +86,8 @@ test('Dashboard 概览区：聚合榜单、图表与下钻', async ({ page }) =>
   await expect(page).toHaveURL(/\/ui\/logs\?/);
   await expect(page).toHaveURL(/service=svc-a/);
   await expect(page).toHaveURL(/metric=log_count/);
-  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/dashboard');
+  // 返回来源页时保留全站共享的 app 筛选（URL 即状态），因此 href 允许带 app_id
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', /^\/ui\/dashboard(?:\?app_id=[^&]+)?$/);
 
   await page.goto('/ui/dashboard');
   await expect(page.locator('[data-slot="overview-top-item"]')).toHaveCount(3);
@@ -94,7 +95,8 @@ test('Dashboard 概览区：聚合榜单、图表与下钻', async ({ page }) =>
   await expect(page).toHaveURL(/\/ui\/traces\?/);
   await expect(page).toHaveURL(/operation=/);
   await expect(page).toHaveURL(/metric=top_operation/);
-  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/dashboard');
+  // 返回来源页时保留全站共享的 app 筛选（URL 即状态），因此 href 允许带 app_id
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', /^\/ui\/dashboard(?:\?app_id=[^&]+)?$/);
 });
 
 test('Dashboard 概览区：失败可见且可重试', async ({ page }) => {

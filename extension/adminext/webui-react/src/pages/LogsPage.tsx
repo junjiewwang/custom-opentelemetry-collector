@@ -15,6 +15,8 @@ import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import PageTimeControls from '@/components/PageTimeControls';
+import AppFilterSelect from '@/components/AppFilterSelect';
+import { useAppFilter } from '@/hooks/useAppFilter';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
 import { toTraceDetail, currentReferer, DRILLDOWN } from '@/lib/drilldown';
@@ -45,6 +47,8 @@ const PAGE_SIZE = 50;
 export default function LogsPage() {
   const [searchParams] = useSearchParams();
   const { patch } = useUrlState();
+  // 全站共享的单选应用筛选：页头操作区统一，日志查询与统计按同一 app_id 过滤。
+  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
 
   // ========================================================================
   // State
@@ -120,6 +124,7 @@ export default function LogsPage() {
     const end = timeParams.end;
 
     const params: LogSearchParams = {
+      app_id: appId || undefined,
       query: queryInput || undefined,
       service: selectedService || undefined,
       severity: selectedSeverities.length > 0 ? selectedSeverities.join(',') : undefined,
@@ -134,6 +139,7 @@ export default function LogsPage() {
       const [searchResult, statsResult] = await Promise.all([
         apiClient.searchLogs(params),
         apiClient.getLogStats({
+          app_id: appId || undefined,
           service: selectedService || undefined,
           start,
           end,
@@ -163,7 +169,7 @@ export default function LogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange, timeParams.start, timeParams.end, patch]);
+  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange, timeParams.start, timeParams.end, patch, appId]);
 
   // Auto-search on initial load if URL has params
   useEffect(() => {
@@ -274,11 +280,21 @@ export default function LogsPage() {
             onRefresh={refreshCallback}
             refreshInterval={refreshInterval}
             onRefreshIntervalChange={setRefreshInterval}
-            leading={stats && (
-              <span className="text-sm text-ink-muted whitespace-nowrap">
-                共 {stats.totalCount.toLocaleString()} 条日志
-              </span>
-            )}
+            leading={
+              <>
+                <AppFilterSelect
+                  apps={apps}
+                  value={appId}
+                  loading={appsLoading}
+                  onChange={id => { selectApp(id); setPendingTagSearch(true); }}
+                />
+                {stats && (
+                  <span className="text-sm text-ink-muted whitespace-nowrap">
+                    共 {stats.totalCount.toLocaleString()} 条日志
+                  </span>
+                )}
+              </>
+            }
           />
         }
       />

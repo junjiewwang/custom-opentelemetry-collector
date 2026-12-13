@@ -18,6 +18,7 @@ import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import { toInstrumentation, currentReferer } from '@/lib/drilldown';
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
+import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import ServiceInfoTab from '@/components/ServiceInfoTab';
 import ServiceInstancesTab from '@/components/ServiceInstancesTab';
 import ServiceConfigTab from '@/components/ServiceConfigTab';
@@ -113,9 +114,11 @@ export default function ServicesPage() {
   // Apps 加载完成后，自动选择第一个 App 并加载其 services
   useEffect(() => {
     if (apps.length > 0 && !selectedAppId) {
-      const firstAppId = apps[0]!.id;
-      setSelectedAppId(firstAppId);
-      loadServices(firstAppId);
+      // 默认选第一个 Applications；若已有全站共享的筛选偏好则复用它。
+      const saved = readAppFilterPreference();
+      const initialAppId = apps.some(a => a.id === saved) ? saved : apps[0]!.id;
+      setSelectedAppId(initialAppId);
+      loadServices(initialAppId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apps]);
@@ -124,6 +127,7 @@ export default function ServicesPage() {
 
   const handleAppChange = useCallback((appId: string) => {
     setSelectedAppId(appId);
+    writeAppFilterPreference(appId);
     loadServices(appId);
   }, [loadServices]);
 

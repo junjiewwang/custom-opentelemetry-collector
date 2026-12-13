@@ -56,6 +56,7 @@ export interface MetricQueryParams {
 
 /** Metric range query parameters — aligned with InfluxQL Query Builder */
 export interface MetricRangeQueryParams {
+  app_id?: string;    // 全站共享的应用筛选
   metric: string;
   service?: string;
   labels?: string;        // key:value,key:value (exact match)

@@ -34,7 +34,7 @@ export interface UseObservabilityOverviewReturn {
   refresh: () => void;
 }
 
-export function useObservabilityOverview(time: TimeParams): UseObservabilityOverviewReturn {
+export function useObservabilityOverview(time: TimeParams, appId = ''): UseObservabilityOverviewReturn {
   const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -50,9 +50,9 @@ export function useObservabilityOverview(time: TimeParams): UseObservabilityOver
       const service = svcResp.data?.[0]?.name ?? '';
       const [tracesResp, logStats] = await Promise.all([
         service
-          ? apiClient.searchTraces({ service, start, end, limit: OVERVIEW_TRACE_LIMIT })
+          ? apiClient.searchTraces({ app_id: appId || undefined, service, start, end, limit: OVERVIEW_TRACE_LIMIT })
           : Promise.resolve({ traces: [], total: 0 }),
-        apiClient.getLogStats({ start, end, groupBy: 'severity' }).catch(() => null),
+        apiClient.getLogStats({ app_id: appId || undefined, start, end, groupBy: 'severity' }).catch(() => null),
       ]);
       if (id !== seq.current) return;
       setData({
@@ -65,7 +65,7 @@ export function useObservabilityOverview(time: TimeParams): UseObservabilityOver
     } finally {
       if (id === seq.current) setLoading(false);
     }
-  }, [time.start, time.end]);
+  }, [time.start, time.end, appId]);
 
   useEffect(() => {
     void load();
