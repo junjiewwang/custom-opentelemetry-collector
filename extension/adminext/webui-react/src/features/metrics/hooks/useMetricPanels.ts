@@ -1,0 +1,191 @@
+/**
+ * useMetricPanels — Grafana Dashboard 风格的可配置面板网格数据层
+ *
+ * 面板定义（指标 / 标签 / 聚合 / 可视化 / 单位 / 阈值）持久化到 localStorage，
+ * 所有面板共用全局时间窗、App 与 Service 变量；时间或变量变化时并行重取。
+ * 与 useAsync 同样的竞态序号/卸载保护，避免旧窗口响应覆盖新结果。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiClient } from '@/api/client';
+import { seriesToChartSeries } from '@/utils/metric';
+import type { ChartSeries } from '@/types/metric';
+import type { TimeParams } from './useTimeRange';
+
+export interface MetricPanelConfig {
+  id: string;
+  title: string;
+  metric: string;
+  labels: string;
+  aggregation: string;
+  chartType: 'line' | 'area';
+  unit: string;
+  threshold: string;
+}
+
+export interface MetricPanelState {
+  series: ChartSeries[];
+  loading: boolean;
+  error: string;
+}
+
+export const METRIC_PANELS_STORAGE_KEY = 'otel_admin_metric_panels';
+export const METRIC_PANELS_LAYOUT_KEY = 'otel_admin_metric_panel_columns';
+
+/** 首次进入给一组可直接运行的面板，指标名来自后端真实候选的常见项。 */
+export const DEFAULT_PANELS: MetricPanelConfig[] = [
+  { id: 'panel-goroutines', title: 'Goroutines', metric: 'go_goroutines', labels: '', aggregation: 'avg', chartType: 'line', unit: 'none', threshold: '' },
+  { id: 'panel-cpu', title: 'CPU', metric: 'process_cpu_seconds_total', labels: '', aggregation: 'avg', chartType: 'area', unit: 'none', threshold: '' },
+  { id: 'panel-http', title: 'HTTP Duration', metric: 'http_server_request_duration_seconds', labels: '', aggregation: 'avg', chartType: 'line', unit: 'seconds', threshold: '' },
+];
+
+function readPanels(): MetricPanelConfig[] {
+  try {
+    const raw = window.localStorage.getItem(METRIC_PANELS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PANELS;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_PANELS;
+    return parsed.filter((p): p is MetricPanelConfig =>
+      typeof p === 'object' && p !== null && typeof (p as MetricPanelConfig).id === 'string'
+      && typeof (p as MetricPanelConfig).metric === 'string');
+  } catch {
+    return DEFAULT_PANELS;
+  }
+}
+
+export interface UseMetricPanelsReturn {
+  panels: MetricPanelConfig[];
+  states: Record<string, MetricPanelState>;
+  columns: 1 | 2;
+  setColumns: (n: 1 | 2) => void;
+  addPanel: () => void;
+  removePanel: (id: string) => void;
+  updatePanel: (id: string, changes: Partial<MetricPanelConfig>) => void;
+  resetPanels: () => void;
+  refresh: () => void;
+  saved: boolean;
+  save: () => void;
+}
+
+export function useMetricPanels(
+  getTimeParams: () => TimeParams,
+  appId: string,
+  service: string,
+  metricNames: string[],
+  enabled: boolean,
+  /** 时间范围值；变化即刷新所有面板，避免把每次渲染都变的时间戳放进依赖 */
+  refreshKey: string,
+): UseMetricPanelsReturn {
+  const [panels, setPanels] = useState<MetricPanelConfig[]>(readPanels);
+  const [columns, setColumnsState] = useState<1 | 2>(() => {
+    try { return window.localStorage.getItem(METRIC_PANELS_LAYOUT_KEY) === '1' ? 1 : 2; } catch { return 2; }
+  });
+  const [states, setStates] = useState<Record<string, MetricPanelState>>({});
+  const [saved, setSaved] = useState(false);
+  const seq = useRef(0);
+
+  const persist = useCallback((next: MetricPanelConfig[]) => {
+    try { window.localStorage.setItem(METRIC_PANELS_STORAGE_KEY, JSON.stringify(next)); } catch { /* 退化为内存态 */ }
+    setSaved(false);
+  }, []);
+
+  const addPanel = useCallback(() => {
+    setPanels(prev => {
+      const next = [...prev, {
+        id: `panel-${Date.now()}`,
+        title: `Panel ${prev.length + 1}`,
+        metric: metricNames[0] ?? '',
+        labels: '', aggregation: 'avg', chartType: 'line' as const, unit: 'none', threshold: '',
+      }];
+      persist(next);
+      return next;
+    });
+  }, [metricNames, persist]);
+
+  const removePanel = useCallback((id: string) => {
+    setPanels(prev => {
+      const next = prev.filter(p => p.id !== id);
+      persist(next);
+      return next;
+    });
+    setStates(prev => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, [persist]);
+
+  const updatePanel = useCallback((id: string, changes: Partial<MetricPanelConfig>) => {
+    setPanels(prev => {
+      const next = prev.map(p => p.id === id ? { ...p, ...changes } : p);
+      persist(next);
+      return next;
+    });
+  }, [persist]);
+
+  const resetPanels = useCallback(() => {
+    setPanels(DEFAULT_PANELS);
+    persist(DEFAULT_PANELS);
+  }, [persist]);
+
+  const setColumns = useCallback((n: 1 | 2) => {
+    setColumnsState(n);
+    try { window.localStorage.setItem(METRIC_PANELS_LAYOUT_KEY, String(n)); } catch { /* 退化为内存态 */ }
+  }, []);
+
+  const save = useCallback(() => {
+    persist(panels);
+    setSaved(true);
+  }, [panels, persist]);
+
+  const load = useCallback(async () => {
+    if (!enabled) return;
+    const id = ++seq.current;
+    const { start, end, step } = getTimeParams();
+    const targets = panels.filter(p => p.metric.trim());
+
+    if (targets.length === 0) {
+      setStates({});
+      return;
+    }
+    setStates(prev => {
+      const next: Record<string, MetricPanelState> = {};
+      for (const p of targets) next[p.id] = { series: prev[p.id]?.series ?? [], loading: true, error: '' };
+      return next;
+    });
+    await Promise.all(targets.map(async panel => {
+      try {
+        const resp = await apiClient.metricQueryRange({
+          metric: panel.metric.trim(),
+          app_id: appId || undefined,
+          service: service || undefined,
+          labels: panel.labels.trim() || undefined,
+          aggregation: panel.aggregation !== 'avg' ? panel.aggregation : undefined,
+          start,
+          end,
+          step,
+        });
+        if (id !== seq.current) return;
+        setStates(prev => ({ ...prev, [panel.id]: { series: seriesToChartSeries(resp), loading: false, error: '' } }));
+      } catch (e: unknown) {
+        if (id !== seq.current) return;
+        const message = (e as { message?: string }).message ?? 'Query failed';
+        setStates(prev => ({ ...prev, [panel.id]: { series: [], loading: false, error: message } }));
+      }
+    }));
+  }, [panels, appId, service, getTimeParams, enabled, refreshKey]);
+
+  const refresh = useCallback(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    void load();
+    return () => { seq.current += 1; };
+  }, [load]);
+
+  return {
+    panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
+    resetPanels, refresh, saved, save,
+  };
+}
+
+export default useMetricPanels;

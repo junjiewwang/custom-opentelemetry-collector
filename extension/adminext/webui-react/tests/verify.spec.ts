@@ -445,11 +445,11 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '24px' });
 
   const tabs = list.getByRole('tab');
-  await expect(tabs).toHaveCount(2);
+  await expect(tabs).toHaveCount(3);
   expect(await tabs.nth(0).evaluate(el => {
     const s = getComputedStyle(el);
     return { bg: s.backgroundColor, color: s.color, radius: s.borderRadius, icon: el.querySelector('i')?.className };
-  })).toEqual({ bg: 'rgb(255, 255, 255)', color: 'rgb(29, 78, 216)', radius: '6px', icon: 'fas fa-terminal mr-2' });
+  })).toEqual({ bg: 'rgb(255, 255, 255)', color: 'rgb(29, 78, 216)', radius: '6px', icon: 'fas fa-th-large mr-2' });
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
 
   await tabs.nth(1).click();
@@ -770,11 +770,11 @@ test('Metrics tab 切换写回 URL 且刷新保持', async ({ page }) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.goto('/ui/metrics');
   const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
-  await expect(tabs).toHaveCount(2);
-  await tabs.nth(1).click();
+  await expect(tabs).toHaveCount(3);
+  await tabs.nth(2).click();
   await expect(page).toHaveURL(/tab=red/);
   await page.reload();
-  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
 });
 
 /** 时间范围归一：单一事实源 + URL 即状态，自定义范围刷新不退化。 */
@@ -1729,7 +1729,7 @@ test('Metrics 三段式布局：默认查询、筛选栏与 RED 去重', async (
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
   });
 
-  await page.goto('/ui/metrics');
+  await page.goto('/ui/metrics?tab=query');
   // 首屏自动选第一个候选指标并查一次，不再面对空表单
   await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(new URLSearchParams(ranges[0]!).get('app_id')).toBe('app-2');
@@ -1748,7 +1748,7 @@ test('Metrics 三段式布局：默认查询、筛选栏与 RED 去重', async (
   expect(new URLSearchParams(ranges.at(-1)!).get('metric')).toBe('metric-b');
 
   // RED 视图：左栏换成 Service 维度，右侧不再有重复的 Service 下拉
-  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(1).click();
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(2).click();
   await expect(page).toHaveURL(/tab=red/);
   await expect(page.locator('[data-facet-key="service"]')).toBeVisible();
   await expect(page.locator('[data-facet-key="metric"]')).toHaveCount(0);
@@ -1827,4 +1827,70 @@ test('Logs Severity 筛选应用过滤且大小写映射正确', async ({ page }
   await page.locator('[data-slot="log-severity-option"]', { hasText: 'ERROR' }).click();
   await expect(page).toHaveURL(/severity=WARN%2CERROR|severity=WARN,ERROR/);
   await expect.poll(() => new URLSearchParams(searches.at(-1)).get('severity'), { timeout: 10_000 }).toBe('warn,error');
+});
+
+/** Grafana 风格可配置面板网格：增删/编辑/变量/布局持久化与请求参数。 */
+test('Metrics Dashboard 面板网格：编辑、变量与视图持久化', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a","metric-b"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/metrics');
+  // 默认视图就是面板网格，3 个默认面板并行按 App 查询
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '2');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  expect(queries.every(q => new URLSearchParams(q).get('app_id') === 'app-2')).toBe(true);
+  expect(queries.some(q => new URLSearchParams(q).get('metric') === 'go_goroutines')).toBe(true);
+
+  // 添加面板 → 面板定义写入 localStorage 并触发新指标查询
+  await page.locator('[data-slot="metric-add-panel"]').click();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
+  expect((await page.evaluate(() => localStorage.getItem('otel_admin_metric_panels')))!).toContain('metric-a');
+  await expect.poll(() => queries.some(q => new URLSearchParams(q).get('metric') === 'metric-a'), { timeout: 10_000 }).toBe(true);
+
+  // 编辑面板：改标题与指标
+  await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-edit"]').click();
+  const editor = page.locator('[data-slot="metric-panel-editor"]');
+  await expect(editor).toBeVisible();
+  await editor.locator('input').first().fill('My Panel');
+  await expect(page.locator('[data-slot="metric-panel"]').first()).toContainText('My Panel');
+
+  // Service 变量 → 写 URL 且面板请求带上 service
+  const before = queries.length;
+  await page.locator('[data-slot="metric-service-variable"]').selectOption('svc-a');
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(queries.slice(before).every(q => new URLSearchParams(q).get('service') === 'svc-a')).toBe(true);
+
+  // 1 列布局 + 删除面板 + Save view
+  await page.locator('[data-slot="metric-layout"] [data-columns="1"]').click();
+  await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '1');
+  await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-remove"]').click();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  await page.locator('[data-slot="metric-save-view"]').click();
+  await expect(page.locator('[data-slot="metric-save-view"]')).toContainText('Saved');
+
+  // 刷新后视图与布局从 localStorage 读回
+  await page.reload();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '1');
 });

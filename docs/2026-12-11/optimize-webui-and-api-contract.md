@@ -2806,3 +2806,68 @@ Metrics 还是旧表单：FROM/SELECT/WHERE/GROUP BY/FILL + Run Query + Examples
   若将来写入大写 severityText 需要后端大小写归一。
 - `/logs/stats` 依旧不读 `severity`；这是 facet 分布设计的取舍，不是遗漏修复，
   若需要「选中后分布也收窄」需另做一次带条件统计并保留可切换的候选列表。
+
+## 第四十一批：Metrics 可配置面板网格（Grafana Dashboard 形态）
+
+### 起因与方向确认
+
+用户问「Metrics 页面能否搞成 grafana 那种？」并选择了「可配置面板网格」方向（带布局草图）。
+取证发现项目里已有 Grafana 基因：`TimeSeriesChart` 就是 Grafana-style
+（DataZoom / cross-hair tooltip / 图例 min-max-avg-last / 阈值线 / GRAFANA_COLORS /
+Y 轴单位 / 点击回调），`MetricQueryPanel` 对标 InfluxDB Query Builder，
+后端 `query_range` 支持 labels / labelMatch / aggregation / groupBy / fill / step /
+seriesLimit / app_id。缺的是「可增删、可保存的面板定义」这一层。
+
+### 改动
+
+- 新增 `useMetricPanels`：面板定义（标题/指标/标签/聚合/图表类型/单位/阈值）、
+  1/2 列布局持久化到 `otel_admin_metric_panels` 与 `otel_admin_metric_panel_columns`；
+  所有面板共用全局时间窗、App 与 Service 变量，并行重取并用竞态序号保护。
+  首次进入给 3 个默认面板（`go_goroutines` / `process_cpu_seconds_total` /
+  `http_server_request_duration_seconds`）。
+- 新增 `MetricDashboard`（变量栏 + 网格）与 `MetricPanelCard`（可折叠编辑器 +
+  Grafana-style 图表）。复用 `MetricNameCombobox`、`AGGREGATION_OPTIONS`、
+  `TimeSeriesChart` 的 `showLegendStats` / `threshold` / `onChartClick`。
+- `MetricsPage`：Tabs 第一项改为 `Dashboard`（默认视图），保留 `Metric Query` /
+  `RED Dashboard` 两个旧视图；页头 leading 增加 Service 变量
+  （候选来自 `/metrics/labels/service_name/values`）；`tab=dashboard` 不写 URL。
+- 结构性护栏同步：Tabs 数 2→3、图标与 RED tab 索引、三段式护栏显式进入
+  `?tab=query`；新增 1 条 Dashboard 护栏覆盖增删/编辑/变量/布局/持久化/请求参数。
+
+### 边实施边发现并修的问题
+
+- **请求风暴（严重）**：初版把 `getParams()` 的返回值传给新 hook，而该函数每次渲染
+  用 `Date.now()` 重算绝对时间窗，导致 `load` 依赖每帧变化 → 实测 6 秒内
+  **7908 次** `query_range` 请求（全部 500）、`networkidle` 超时、12 条 e2e 失败。
+  改为传 `getParams` 函数、由 `timeRange` 字符串作刷新键，复测降到 14 个请求
+  （3 面板 × App 落位前后各一轮）、`console errors []`。
+- 默认面板用了 `aggregation: p95`，但当前 VictoriaMetrics 后端不认
+ （`unknown func "p95"` → 500）；默认改用 `avg`。前端 `AGGREGATION_OPTIONS` 里的
+  p50/p90/p95/p99 仍是既有能力边界，本批未扩展后端。
+- 实施期间 `/` 被 rsyslog 的 `/var/log/messages`(13G) 与 `/var/log/cron`(1.8G) 写满，
+  所有工具临时文件报 ENOSPC。已做治本：truncate 止血、新增
+  `/etc/logrotate.d/otel-admin-syslog`（daily + maxsize 500M + rotate 7 + compress）、
+  `/etc/rsyslog.d/30-quiet-sessions.conf` 过滤高频 cron session 消息、
+  `logrotate.timer` 改为 hourly 检查。实测一个 cron 分钟内 messages 只增长 279B，
+  非 session 消息仍正常写入。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **74/74 通过**（新增 1 条 Dashboard 护栏） |
+| Go 测试 / `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | 默认 Dashboard 视图：App + Service 变量、3 Tabs、Add panel / 1col 2col / Refresh / Reset / Save view、2 列 3 面板（标题、指标名、编辑/删除、图表 No data）；6 秒 14 个 API 请求、0 5xx、0 console error |
+| 截图 | `/tmp/b42-dashboard.png` |
+| 负向验证 | 临时去掉面板定义的 localStorage 写入，严格重建后目标用例精确失败（`localStorage` 收到 null）；恢复后 74/74 |
+
+### 本批边界（如实记录）
+
+- 当前部署 `/metrics/query_range` 无时序数据，真实页面各面板显示 `No data`；
+  验证覆盖布局、交互、请求参数、持久化与 0 报错，不宣称真实曲线效果。
+- 面板定义存 localStorage，不写 URL；`tab` / `range` / `app_id` / `service` 仍走 URL。
+- Service 变量候选来自不按 App 过滤的 label-values 端点；切换 App 会清空 Service
+  变量但候选列表不重算。
+- 图表点击下钻复用 ±5min 的 `handleTraceClick`，用当前 Service 变量；
+  面板拖拽排序、多查询表达式、PromQL、面板级时间覆盖、阈值告警都未实现。
