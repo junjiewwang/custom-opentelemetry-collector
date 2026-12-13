@@ -2,12 +2,15 @@
  * MetricPanelCard — Grafana Dashboard 风格的单面板
  *
  * 面板自带可折叠的查询编辑器（指标 / 标签 / 聚合 / 可视化 / 单位 / 阈值），
- * 图表复用已有的 Grafana-style TimeSeriesChart（图例统计、缩放、阈值、点击回调）。
+ * 视图可以是 Time series / Stat / Table（对应 Grafana 的三种常用面板），
+ * 图例支持底部/右侧与统计列，均由已有 Grafana-style 图表与统计工具提供。
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import { computeSeriesStats } from '@/components/charts/chartTheme';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
+import { formatYAxisValue } from '@/utils/metric';
 import { AGGREGATION_OPTIONS } from '@/types/metric';
 import type { MetricPanelConfig, MetricPanelState } from '../hooks/useMetricPanels';
 
@@ -28,9 +31,78 @@ export function MetricPanelCard({
 }: MetricPanelCardProps) {
   const [editing, setEditing] = useState(!panel.metric);
   const thresholdValue = Number(panel.threshold);
+  const view = panel.view ?? 'timeseries';
+  const legendPlacement = panel.legendPlacement ?? 'bottom';
+  const showLegendStats = panel.showLegendStats ?? true;
+  const series = state?.series ?? [];
+  const stats = useMemo(() => computeSeriesStats(series), [series]);
+  const fmt = (v: number) => formatYAxisValue(v, panel.unit);
+
+  const renderView = () => {
+    if (state?.loading && series.length === 0) {
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint">加载中…</div>;
+    }
+    if (series.length === 0) {
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint">No data</div>;
+    }
+    if (view === 'stat') {
+      return (
+        <div className="flex min-h-[220px] flex-wrap items-center justify-around gap-3 p-3" data-slot="metric-stat-view">
+          {stats.map(s => (
+            <div key={s.name} className="min-w-0 text-center">
+              <div className="truncate text-[11px] text-ink-faint" title={s.name}>{s.name}</div>
+              <div className="mt-1 text-3xl font-semibold tabular-nums text-ink">{fmt(s.last)}</div>
+              <div className="mt-1 text-[10px] text-ink-faint">last</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (view === 'table') {
+      return (
+        <div className="min-h-[220px] overflow-x-auto p-2" data-slot="metric-table-view">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-line text-ink-muted">
+                <th className="px-2 py-1.5 text-left font-medium">Series</th>
+                {(['min', 'max', 'avg', 'last'] as const).map(k => (
+                  <th key={k} className="px-2 py-1.5 text-right font-medium">{k}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {stats.map(s => (
+                <tr key={s.name}>
+                  <td className="max-w-[260px] truncate px-2 py-1.5 text-ink-soft" title={s.name}>{s.name}</td>
+                  {(['min', 'max', 'avg', 'last'] as const).map(k => (
+                    <td key={k} className="px-2 py-1.5 text-right tabular-nums text-ink-soft">{fmt(s[k])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+    return (
+      <TimeSeriesChart
+        series={series}
+        chartType={panel.chartType}
+        unit={panel.unit}
+        loading={state?.loading ?? false}
+        height={220}
+        showLegendStats={showLegendStats}
+        legendPlacement={legendPlacement}
+        threshold={panel.threshold !== '' && Number.isFinite(thresholdValue)
+          ? { value: thresholdValue, label: 'Threshold' }
+          : undefined}
+        onChartClick={onChartClick}
+      />
+    );
+  };
 
   return (
-    <section className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metric-panel" data-panel-id={panel.id}>
+    <section className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metric-panel" data-panel-id={panel.id} data-view={view}>
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-line">
         <div className="min-w-0">
           <h4 className="truncate text-sm font-semibold text-ink-soft">{panel.title}</h4>
@@ -39,6 +111,7 @@ export function MetricPanelCard({
           </p>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
+          <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-faint" data-slot="metric-panel-view-label">{view}</span>
           <button
             type="button"
             data-slot="metric-panel-edit"
@@ -83,10 +156,43 @@ export function MetricPanelCard({
               {AGGREGATION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>
-          <label className="text-[11px] text-ink-muted">图表类型
+          <label className="text-[11px] text-ink-muted">面板视图
+            <select
+              value={view}
+              onChange={e => onChange({ view: e.target.value as 'timeseries' | 'stat' | 'table' })}
+              className={inputClass}
+              data-slot="metric-panel-view-select"
+            >
+              <option value="timeseries">Time series</option>
+              <option value="stat">Stat</option>
+              <option value="table">Table</option>
+            </select>
+          </label>
+          <label className="text-[11px] text-ink-muted">图表类型（Time series）
             <select value={panel.chartType} onChange={e => onChange({ chartType: e.target.value as 'line' | 'area' })} className={inputClass}>
               <option value="line">Line</option>
               <option value="area">Area</option>
+            </select>
+          </label>
+          <label className="text-[11px] text-ink-muted">图例位置
+            <select
+              value={legendPlacement}
+              onChange={e => onChange({ legendPlacement: e.target.value as 'bottom' | 'right' })}
+              className={inputClass}
+              data-slot="metric-panel-legend-placement"
+            >
+              <option value="bottom">Bottom (list)</option>
+              <option value="right">Right (table)</option>
+            </select>
+          </label>
+          <label className="text-[11px] text-ink-muted">图例统计 (min/max/avg/last)
+            <select
+              value={showLegendStats ? 'on' : 'off'}
+              onChange={e => onChange({ showLegendStats: e.target.value === 'on' })}
+              className={inputClass}
+            >
+              <option value="on">显示</option>
+              <option value="off">隐藏</option>
             </select>
           </label>
           <label className="text-[11px] text-ink-muted">单位
@@ -100,21 +206,8 @@ export function MetricPanelCard({
         </div>
       )}
 
-      <div className="p-2">
-        {panel.metric ? (
-          <TimeSeriesChart
-            series={state?.series ?? []}
-            chartType={panel.chartType}
-            unit={panel.unit}
-            loading={state?.loading ?? false}
-            height={220}
-            showLegendStats
-            threshold={panel.threshold !== '' && Number.isFinite(thresholdValue)
-              ? { value: thresholdValue, label: 'Threshold' }
-              : undefined}
-            onChartClick={onChartClick}
-          />
-        ) : (
+      <div className="p-2" data-slot="metric-panel-view" data-view={view}>
+        {panel.metric ? renderView() : (
           <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" data-slot="metric-panel-needs-metric">
             在上方编辑器里选择一个指标
           </div>

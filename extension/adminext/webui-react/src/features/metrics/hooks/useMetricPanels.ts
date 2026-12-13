@@ -21,6 +21,10 @@ export interface MetricPanelConfig {
   chartType: 'line' | 'area';
   unit: string;
   threshold: string;
+  /** Grafana 式面板呈现：时间序列 / 单值大数字 / 表格 */
+  view?: 'timeseries' | 'stat' | 'table';
+  legendPlacement?: 'bottom' | 'right';
+  showLegendStats?: boolean;
 }
 
 export interface MetricPanelState {
@@ -36,7 +40,7 @@ export const METRIC_PANELS_LAYOUT_KEY = 'otel_admin_metric_panel_columns';
 export const DEFAULT_PANELS: MetricPanelConfig[] = [
   { id: 'panel-goroutines', title: 'Goroutines', metric: 'go_goroutines', labels: '', aggregation: 'avg', chartType: 'line', unit: 'none', threshold: '' },
   { id: 'panel-cpu', title: 'CPU', metric: 'process_cpu_seconds_total', labels: '', aggregation: 'avg', chartType: 'area', unit: 'none', threshold: '' },
-  { id: 'panel-memory', title: 'Memory RSS', metric: 'otelcol_process_memory_rss', labels: '', aggregation: 'avg', chartType: 'area', unit: 'bytes', threshold: '' },
+  { id: 'panel-memory', title: 'Memory RSS', metric: 'otelcol_process_memory_rss', labels: '', aggregation: 'avg', chartType: 'area', unit: 'bytes', threshold: '', view: 'stat' },
 ];
 
 function readPanels(): MetricPanelConfig[] {
@@ -103,6 +107,7 @@ export function useMetricPanels(
         title: `Panel ${prev.length + 1}`,
         metric: '',  // 新面板先引导选指标，不默认落到字母序第一（可能是无序列的 flag）
         labels: '', aggregation: 'avg', chartType: 'line' as const, unit: 'none', threshold: '',
+        view: 'timeseries' as const, legendPlacement: 'bottom' as const, showLegendStats: true,
       }];
       persist(next);
       return next;

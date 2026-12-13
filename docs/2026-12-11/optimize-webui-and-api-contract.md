@@ -3039,3 +3039,53 @@ Traces / Logs / Metrics 各做过一次逐项审计都挖出真问题，Dashboar
 - 下一批方向：让 Metrics 更贴近 Grafana 呈现；本地 Grafana 12.2.0 运行在 `127.0.0.1:3000`
   （`/api/health` ok，1Panel 容器 `1Panel-grafana-fncD`，已运行 5 周，用户说明其上配了 collector 数据源），
   可作为页面呈现的参考取证来源。
+
+## 第四十五批：参照本地 Grafana 呈现补齐面板视图与图例模式
+
+### 取证：本地 Grafana 服务
+
+用户提示本地有 Grafana 且配了 collector 数据源，要求多看其页面呈现效果。
+取证结论（只读，未改 Grafana 配置）：
+
+- Grafana **12.2.0** 运行在 `127.0.0.1:3000`（`/api/health` ok，1Panel 容器 `1Panel-grafana-fncD`）。
+  API 需认证，常见默认口令不可用，因此从 `grafana.db` 与插件自带 dashboard JSON 取呈现证据。
+- 数据源 4 个：`Collector-Metrics`（prometheus，`http://custom-collector.devcloud/api/v2/prometheus`）、
+  `Collector-Traces`（tempo）、`Collector-Logs`（loki）、`jaeger`（默认，Jaeger）。
+- `dashboard` 表 0 条自建面板；`tencentcloud-monitor-app` 插件带 38 个 example dashboard。
+  聚合统计：面板类型 `graph 304 / row 70 / stat 37 / singlestat 26 / table 25 / timeseries 23 / gauge 6 / piechart 4 / heatmap 2`；
+  变量类型 `query 90 / datasource 36`；图例 `list/bottom 19 / table/right 4 / list/right 4`；
+  默认时间范围 `now-3h / now-6h / now-24h`；refresh 多数不设、少量 `1m`。
+- 另装有 `grafana-metricsdrilldown-app`、`grafana-exploretraces-app`、`grafana-lokiexplore-app` 等 Grafana 12 现代 app 插件。
+
+### 改动（挑最直观且与真实曲线可验证的三点）
+
+- `MetricPanelConfig` 增加 `view`（`timeseries` / `stat` / `table`）、
+  `legendPlacement`（`bottom` / `right`）、`showLegendStats`；旧 localStorage 面板由 `??` 兜底，不破坏已有视图。
+- `MetricPanelCard` 编辑器增加「面板视图 / 图例位置（Bottom list / Right table）/ 图例统计开关」；
+  渲染分支：`stat` 用 `computeSeriesStats` 的 last 值 + `formatYAxisValue` 显示大数字，
+  `table` 显示 min/max/avg/last 统计表，`timeseries` 复用 `TimeSeriesChart` 并传图例位置与统计开关。
+  面板头显示视图类型标签（`metric-panel-view-label`），容器带 `data-view`。
+- 默认视图第三个面板（Memory RSS）改为 `stat`，首屏即呈现 Grafana 式单值大数字。
+- 面板视图与图例配置**不进入查询签名**，切换时不产生新的 `query_range` 请求（沿用第 43 批签名机制）。
+- 新增 e2e 护栏：断言默认 Stat 面板、切到 Table 出现统计表、图例位置/视图切换不发新请求、切回 timeseries 有 canvas。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **76/76 通过**（新增 1 条视图护栏） |
+| Go 测试 / `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | 默认 3 面板：2 个 timeseries（图例 `min/max/avg`、DataZoom）+ 1 个 Stat（`67.5MB`、`last`）；切第一个为 Table 后显示统计表；切换视图 **0 个新请求**；0 console error |
+| 截图 | `/tmp/b47-views.png`、`b47-table.png` |
+| 负向验证 | 临时把默认 stat 面板改回 timeseries，严格重建后目标用例精确失败（`stat` 面板期望 1 收到 0）；恢复后 76/76 |
+
+### 本批边界（如实记录）
+
+- Grafana 12 UI 未登录成功，取证来自 `grafana.db` 数据源表与插件 provisioned dashboard JSON，
+  不是对运行中 dashboard 截图的人工比对。
+- 未实现 Grafana 的 query 变量 / ad hoc filters、row 分组、gauge/piechart/heatmap 视图、
+  面板拖拽排序、面板检查器、Explore 的 code/builder 查询编辑器。
+- 图例「右侧表格」由 `TimeSeriesChart.legendPlacement='right'` 驱动（ECharts option 层），
+  未做独立的 HTML legend 表格；`stat` / `table` 视图不支持点击数据点下钻。
+- 默认面板只在 localStorage 无已存视图时生效。

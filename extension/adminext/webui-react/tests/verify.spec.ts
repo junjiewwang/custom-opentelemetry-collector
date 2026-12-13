@@ -1950,3 +1950,56 @@ test('Dashboard 口径统一：真实总量、metric 上下文与信息层次', 
   await expect(page).toHaveURL(/service=svc-a/);
   await expect(page).toHaveURL(/referer=/);
 });
+
+/** Grafana 式面板视图：Time series / Stat / Table 与图例配置，且切换不重查。 */
+test('Metrics 面板视图：Stat/Table/Time series 与图例模式', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).search);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'metric-a', labels: { __name__: 'metric-a' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 12 }, { timeUnixMilli: String(now), value: 18 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics');
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  // 默认视图里带一个 Grafana 式 Stat 面板
+  const statPanel = page.locator('[data-slot="metric-panel"][data-view="stat"]');
+  await expect(statPanel).toHaveCount(1);
+  await expect(statPanel.locator('[data-slot="metric-stat-view"]')).toBeVisible();
+  await expect(statPanel).toContainText('last');
+
+  // 切到 Table：出现 min/max/avg/last 统计表，且不发新请求
+  const before = queries.length;
+  await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-edit"]').click();
+  const editor = page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-editor"]');
+  await editor.locator('[data-slot="metric-panel-view-select"]').selectOption('table');
+  const firstPanel = page.locator('[data-slot="metric-panel"]').first();
+  await expect(firstPanel).toHaveAttribute('data-view', 'table');
+  await expect(firstPanel.locator('[data-slot="metric-table-view"]')).toContainText('last');
+  await expect(firstPanel.locator('[data-slot="metric-table-view"]')).toContainText('avg');
+  expect(queries.length, '切换面板视图不应重新查询').toBe(before);
+
+  // 图例位置/统计也是纯可视化配置
+  await editor.locator('[data-slot="metric-panel-legend-placement"]').selectOption('right');
+  expect(await editor.locator('[data-slot="metric-panel-legend-placement"]').inputValue()).toBe('right');
+  await editor.locator('[data-slot="metric-panel-view-select"]').selectOption('timeseries');
+  await expect(firstPanel).toHaveAttribute('data-view', 'timeseries');
+  await expect(firstPanel.locator('canvas')).toHaveCount(1);
+  expect(queries.length, '图例配置不应重新查询').toBe(before);
+});
