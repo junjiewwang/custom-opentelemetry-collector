@@ -1,9 +1,12 @@
 /**
  * TraceFacetGroup — 左侧筛选栏的单维度候选值列表
  *
- * 「选择了哪些值」直接体现在列表里：已选项高亮、勾选图标与顶部已选摘要，
- * 点击候选项即写入条件（再点一次取消），不再需要单独的查询按钮。
+ * 借鉴筛选面板的扁平维度设计：每个维度自己显示已选值，带键入即过滤的
+ * 搜索框，点击候选项即写入条件（再点一次取消），不再需要单独的查询按钮，
+ * 也不必再为同一维度另设「快捷筛选 / 属性维度」入口。
  */
+
+import { useMemo, useState } from 'react';
 
 export interface TraceFacetGroupProps {
   facetKey: string;
@@ -12,11 +15,18 @@ export interface TraceFacetGroupProps {
   selected: string;
   onSelect: (value: string | null) => void;
   emptyText?: string;
+  loading?: boolean;
 }
 
 export function TraceFacetGroup({
-  facetKey, label, options, selected, onSelect, emptyText = '暂无候选值',
+  facetKey, label, options, selected, onSelect, emptyText = '暂无候选值', loading = false,
 }: TraceFacetGroupProps) {
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? options.filter(o => o.toLowerCase().includes(q)) : options;
+  }, [options, query]);
+
   return (
     <div data-slot="trace-facet" data-facet-key={facetKey}>
       <div className="mb-1 flex items-center justify-between gap-2">
@@ -25,9 +35,26 @@ export function TraceFacetGroup({
           已选：{selected || '全部'}
         </span>
       </div>
+      <div className="relative mb-1">
+        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-faint" />
+        <input
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          aria-label={`搜索${label}候选值`}
+          data-slot="trace-facet-search"
+          placeholder={`搜索${label}`}
+          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-primary-500"
+        />
+      </div>
       <div className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1">
-        {options.length === 0 && <div className="px-1.5 py-1 text-[11px] text-ink-faint">{emptyText}</div>}
-        {options.map(option => {
+        {(loading || options.length === 0) && (
+          <div className="px-1.5 py-1 text-[11px] text-ink-faint">{loading ? '加载候选值…' : emptyText}</div>
+        )}
+        {!loading && options.length > 0 && filtered.length === 0 && (
+          <div className="px-1.5 py-1 text-[11px] text-ink-faint">没有匹配的候选值</div>
+        )}
+        {filtered.map(option => {
           const isSelected = option === selected;
           return (
             <button
@@ -38,11 +65,11 @@ export function TraceFacetGroup({
               aria-pressed={isSelected}
               onClick={() => onSelect(isSelected ? null : option)}
               className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] transition-colors ${
-                isSelected ? 'bg-primary-50 text-primary-700' : 'text-ink-soft hover:bg-surface'
+                isSelected ? 'bg-primary-50 font-medium text-primary-700' : 'text-ink-soft hover:bg-surface'
               }`}
             >
-              <i className={isSelected ? 'fas fa-check-square text-[10px]' : 'far fa-square text-[10px] text-ink-faint'} />
-              <span className="min-w-0 flex-1 truncate" title={option}>{option}</span>
+              <i className={`far ${isSelected ? 'fa-check-square' : 'fa-square'} text-[10px]`} />
+              <span className="min-w-0 truncate" title={option}>{option}</span>
             </button>
           );
         })}

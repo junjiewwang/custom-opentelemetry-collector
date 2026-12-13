@@ -670,6 +670,9 @@ test('筛选 Tag：Traces 单删条件会更新 URL 并重新查询', async ({ p
   await page.goto('/ui/traces?service=svc-a&operation=GET%2Fx&tags=%7B%22k%22%3A%22v%22%7D&minDuration=100ms&lookback=1h');
   const tags = page.locator('[data-slot="filter-tag"]');
   await expect(tags).toHaveCount(4);
+  // 生效条件汇总在顶部查询栏，左栏每个维度自己显示已选值，不再重复一遍
+  await expect(page.locator('[data-slot="trace-query-bar"] [data-slot="filter-tags"]')).toBeVisible();
+  await expect(page.locator('[data-slot="trace-filter-sidebar"] [data-slot="filter-tags"]')).toHaveCount(0);
   await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
   await expect(page.locator('[data-filter-key="operation"]')).toContainText('GET/x');
   await expect(page.locator('[data-filter-key="tags"]')).toContainText('"k":"v"');
@@ -1117,12 +1120,15 @@ function mockTraces(page: Page, requests: string[], serviceNames: string[] = [])
   });
 }
 
-/** 左侧筛选栏：分组折叠、位置固定、快捷筛选点击即写条件并重查。 */
-test('Traces 左侧筛选栏：分组折叠与快捷筛选点击即查', async ({ page }) => {
+/** 筛选栏：扁平维度、键入搜索、点击即写条件并重查，不出现重复维度入口。 */
+test('Traces 左侧筛选栏：维度去重、搜索与点击即查', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const requests: string[] = [];
   await mockTraces(page, requests);
+  await page.route('**/api/v2/observability/traces/tags/**/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["GET","POST"]}' }));
+
   await page.goto('/ui/traces?service=svc-a&lookback=1h');
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
 
@@ -1131,48 +1137,82 @@ test('Traces 左侧筛选栏：分组折叠与快捷筛选点击即查', async (
   expect(box).not.toBeNull();
   expect(box!.x).toBeLessThan(400); // 固定在左侧，不是顶部大表单
   expect(box!.width).toBeLessThanOrEqual(320);
-  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(4);
+  // 只有「筛选条件 / 高级条件」两组；不再为 Service/Operation 另设快捷筛选与属性维度入口
+  const groups = page.locator('[data-slot="filter-group"]');
+  await expect(groups).toHaveCount(2);
+  await expect(sidebar.getByText('快捷筛选')).toHaveCount(0);
+  await expect(sidebar.getByText('属性维度')).toHaveCount(0);
+  await expect(page.locator('[data-slot="trace-quick-filter"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="trace-attribute-filters"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="trace-facet"]')).toHaveCount(4);
 
   // 高级条件默认折叠，展开后才出现输入
-  const groups = page.locator('[data-slot="filter-group"]');
   await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(0);
   await groups.nth(1).getByRole('button').first().click();
   await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(1);
 
+  // 每个维度自带键入即过滤的搜索框
+  const methodFacet = page.locator('[data-facet-key="http.method"]');
+  await expect(methodFacet.locator('[data-slot="trace-facet-option"]')).toHaveCount(2);
+  await methodFacet.locator('[data-slot="trace-facet-search"]').fill('PO');
+  await expect(methodFacet.locator('[data-slot="trace-facet-option"]')).toHaveCount(1);
+  await expect(methodFacet.locator('[data-slot="trace-facet-option"]').first()).toContainText('POST');
+
+  // 点击候选值即写入语句并触发一次真实重查
   const before = requests.length;
-  const quick = page.locator('[data-slot="trace-quick-filter"]').first();
-  await expect(quick).toBeVisible();
-  await quick.click();
-  await expect(page).toHaveURL(/operation=/);
+  await methodFacet.locator('[data-slot="trace-facet-option"]').first().click();
+  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' })).toHaveValue('{ http.method = "POST" }');
+  await expect(methodFacet.locator('[data-slot="trace-facet-selected"]')).toContainText('POST');
+  await expect(page).toHaveURL(/q=/);
   await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
-  expect(new URLSearchParams(requests.at(-1)).get('operation')).toBeTruthy();
+  expect(new URLSearchParams(requests.at(-1)).get('q')).toBe('{ http.method = "POST" }');
 });
 
-/** 属性维度筛选：候选值来自后端，点击生成 TraceQL 语句并触发重查。 */
-test('Traces 属性维度筛选：候选值生成语句', async ({ page }) => {
+/** 语句智能提示：候选值来自真实 tag-values 端点，且字段 → tag key 映射正确。 */
+test('Traces 语句提示：字段映射取到真实候选值并可键入搜索', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const requests: string[] = [];
-  await mockTraces(page, requests);
-  await page.route('**/api/v2/observability/traces/tags/**/values**', route =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["customcol","svc-b"]}' }));
+  const tagRequests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/observability/traces/tags/**/values**', route => {
+    const u = new URL(route.request().url());
+    tagRequests.push(u.pathname);
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: u.pathname.includes('/http.method/') ? '{"data":["GET","POST","DELETE"]}' : '{"data":["customcol"]}' });
+  });
 
   await page.goto('/ui/traces');
-  const groups = page.locator('[data-slot="filter-group"]');
-  await expect(groups).toHaveCount(4);
-  await groups.nth(3).getByRole('button').first().click(); // 属性维度默认折叠
-  await page.locator('[data-attribute-key="service.name"]').click();
-  const values = page.locator('[data-slot="trace-attribute-value"]');
-  await expect(values).toHaveCount(2);
-  await expect(values.first()).toHaveAttribute('data-value', 'customcol');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
 
-  const before = requests.length;
-  await values.first().click();
-  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' }))
-    .toHaveValue('{ resource.service.name = "customcol" }');
-  await expect(page).toHaveURL(/q=/);
-  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
-  expect(new URLSearchParams(requests.at(-1)).get('q')).toBe('{ resource.service.name = "customcol" }');
+  // resource.service.name 是 TraceQL 字段名，真实 tag key 是 service.name
+  await input.fill('{ resource.service.name = ');
+  const suggestions = page.locator('[data-slot="traceql-suggestions"]');
+  await expect(suggestions).toBeVisible();
+  await expect(page.locator('[data-slot="traceql-suggestion"][data-suggest-kind="value"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="traceql-suggestion"]').first()).toContainText('customcol');
+  await expect(page.locator('[data-slot="traceql-suggestion-meta"]')).toContainText('当前时间范围的真实数据');
+  expect(tagRequests).toContain('/api/v2/observability/traces/tags/service.name/values');
+
+  // 下拉的搜索框键入即过滤候选值
+  await input.fill('{ http.method = ');
+  await expect(page.locator('[data-slot="traceql-suggestion"][data-suggest-kind="value"]')).toHaveCount(3);
+  const search = page.locator('[data-slot="traceql-suggestion-search"]');
+  await search.fill('PO');
+  await expect(page.locator('[data-slot="traceql-suggestion"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="traceql-suggestion"]').first()).toContainText('POST');
+  expect(tagRequests).toContain('/api/v2/observability/traces/tags/http.method/values');
+
+  // 回车接受候选项后闭合语句，且不再展示下拉
+  await search.press('Enter');
+  await expect(input).toHaveValue('{ http.method = "POST" }');
+  await expect(suggestions).toHaveCount(0);
+
+  // 内在字段没有 tag，走内置枚举而不是空下拉
+  await input.fill('{ status = ');
+  await expect(page.locator('[data-slot="traceql-suggestion"][data-suggest-kind="value"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="traceql-suggestion-meta"]')).toContainText('内置枚举');
 });
 
 /** 详情抽屉：鸟瞰图、布局偏好切换与刷新读回。 */
@@ -1212,12 +1252,16 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   }));
 
   await page.goto('/ui/traces');
-  // 顶部查询栏：App 选择 + 一长条常驻语句输入，不需要点开折叠
+  // 页头操作区：App 选择与时间控件同处顶端；查询栏是一长条常驻语句输入
   const bar = page.locator('[data-slot="trace-query-bar"]');
   await expect(bar).toBeVisible();
-  const appSelect = page.locator('[data-slot="trace-app-select"]');
+  const appSelect = page.locator('[data-slot="actions"] [data-slot="trace-app-select"]');
   await expect(appSelect).toBeVisible();
   await expect(appSelect.locator('option')).toHaveCount(2);
+  const headerBox = (await appSelect.boundingBox())!;
+  const barBox = (await bar.boundingBox())!;
+  expect(headerBox.y).toBeLessThan(barBox.y);
+  await expect(page.locator('[data-slot="page-time-controls"] [data-slot="trace-app-select"]')).toHaveCount(1);
   const statementInput = page.getByRole('textbox', { name: 'TraceQL 语句' });
   await expect(statementInput).toBeVisible();
   expect((await statementInput.boundingBox())!.width).toBeGreaterThan(600);
@@ -1259,11 +1303,12 @@ test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
 
   await page.goto('/ui/traces');
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
-  // 不展示示例行；App 选项来自 Applications 且统一在顶部查询栏
+  // 不展示示例行；App 选项来自 Applications，且与其他页面一样在页头操作区
   await expect(page.getByText('示例', { exact: true })).toHaveCount(0);
-  const appSelect = page.locator('[data-slot="trace-query-bar"] [data-slot="trace-app-select"]');
+  const appSelect = page.locator('[data-slot="actions"] [data-slot="trace-app-select"]');
   await expect(appSelect).toBeVisible();
   await expect(appSelect.locator('option')).toHaveCount(3);
+  await expect(page.locator('[data-slot="trace-query-bar"] [data-slot="trace-app-select"]')).toHaveCount(0);
 
   // 智能提示下拉：聚焦后给出字段候选
   const input = page.getByRole('textbox', { name: 'TraceQL 语句' });

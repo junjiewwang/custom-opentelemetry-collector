@@ -22,16 +22,18 @@ export interface FilterTagsProps {
   onRemove: (key: string) => void;
   onClear: () => void;
   className?: string;
+  /** 汇总区标题；默认「筛选条件」，Traces 页用「生效条件」避免与左栏分组同名 */
+  label?: string;
 }
 
-export function FilterTags({ tags, onRemove, onClear, className }: FilterTagsProps) {
+export function FilterTags({ tags, onRemove, onClear, className, label = '筛选条件' }: FilterTagsProps) {
   if (tags.length === 0) return null;
   return (
     <div
       data-slot="filter-tags"
       className={cn('flex flex-wrap items-center gap-2', className)}
     >
-      <span className="text-xs text-ink-muted whitespace-nowrap">筛选条件</span>
+      <span className="text-xs text-ink-muted whitespace-nowrap">{label}</span>
       {tags.map(tag => (
         <span
           key={tag.key}

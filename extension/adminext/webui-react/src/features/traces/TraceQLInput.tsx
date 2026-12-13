@@ -1,24 +1,39 @@
 /**
  * TraceQLInput — 带智能提示下拉与轻量语法校验的语句输入框
  *
- * 候选按输入上下文分三段：字段名 → 运算符 → 该字段的真实候选值（来自 tag-values 端点）。
- * 校验是即时的轻量检查（括号/引号/字段/运算符/不支持的语法），最终正确性仍由后端
- * 的 TraceQL parser 保证；校验失败时 Run 仍可点击，后端会返回明确错误。
+ * 候选按输入上下文分三段：字段名 → 运算符 → 该字段的真实候选值。
+ * 字段是 TraceQL 表达式名，不等于存储里的 tag key，因此每个字段声明
+ * 取值方式：tagKey 走自有 tag-values 端点（当前时间范围的真实数据），
+ * values 是内在字段（status/kind/duration）的内置枚举。
+ * 下拉自带搜索框，键入即过滤候选；校验是即时的轻量检查，最终正确性
+ * 仍由后端 TraceQL parser 保证。
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { apiClient } from '@/api/client';
 
-const FIELDS = [
-  { key: 'resource.service.name', label: '服务名' },
-  { key: 'name', label: '接口名' },
-  { key: 'status', label: '状态' },
-  { key: 'kind', label: '调用角色' },
-  { key: 'duration', label: '耗时' },
-  { key: 'http.method', label: 'HTTP 方法' },
-  { key: 'http.status_code', label: 'HTTP 状态码' },
-  { key: 'status.code', label: '状态码' },
-  { key: 'span.kind', label: 'Span Kind' },
+interface FieldDef {
+  key: string;
+  label: string;
+  /** 从 tag-values 端点取候选值时使用的存储 tag key */
+  tagKey?: string;
+  /** 内在字段的内置枚举（后端没有对应 tag） */
+  values?: string[];
+  /** 取值是否需要引号；耗时、状态码、枚举一律不加引号 */
+  quote?: boolean;
+}
+
+const KINDS = ['unspecified', 'internal', 'server', 'client', 'producer', 'consumer'];
+const FIELDS: FieldDef[] = [
+  { key: 'resource.service.name', label: '服务名', tagKey: 'service.name', quote: true },
+  { key: 'name', label: '接口名', tagKey: 'name', quote: true },
+  { key: 'status', label: '状态', values: ['unset', 'ok', 'error'] },
+  { key: 'kind', label: '调用角色', values: KINDS },
+  { key: 'duration', label: '耗时', values: ['1ms', '10ms', '100ms', '500ms', '1s', '5s'] },
+  { key: 'http.method', label: 'HTTP 方法', tagKey: 'http.method', quote: true },
+  { key: 'http.status_code', label: 'HTTP 状态码', tagKey: 'http.status_code' },
+  { key: 'status.code', label: '状态码', values: ['STATUS_CODE_UNSET', 'STATUS_CODE_OK', 'STATUS_CODE_ERROR'] },
+  { key: 'span.kind', label: 'Span Kind', values: KINDS },
 ];
 const OPERATORS = ['=', '!=', '=~', '>', '<', '>=', '<='];
 const FIELD_KEYS = FIELDS.map(f => f.key);
@@ -80,7 +95,9 @@ export interface TraceQLInputProps {
 export function TraceQLInput({ value, onChange, onRun, loading, start, end }: TraceQLInputProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [query, setQuery] = useState('');
   const [valueOptions, setValueOptions] = useState<string[]>([]);
+  const [valuesLoading, setValuesLoading] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const validation = useMemo(() => validateTraceQL(value), [value]);
 
@@ -93,25 +110,43 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
         ? 'value'
         : 'field';
 
-  const activeField = FIELD_KEYS.find(f => value.includes(f));
+  // 取最近一个条件里的字段，不用 includes 猜，避免 status / status.code 互相误匹配。
+  const activeField = useMemo(
+    () => FIELDS.find(f => new RegExp(`(?:^|[\\s{&|])${f.key.replace(/\./g, '\\.')}\\s*(?:=~|!=|>=|<=|=|>|<)`).test(value)),
+    [value],
+  );
   useEffect(() => {
     if (stage !== 'value' || !activeField) return;
+    if (activeField.values) {
+      setValueOptions(activeField.values);
+      setValuesLoading(false);
+      return;
+    }
+    if (!activeField.tagKey) return;
+    const tagKey = activeField.tagKey;
     let cancelled = false;
-    void apiClient.getTraceTagValues(activeField, start, end)
+    setValuesLoading(true);
+    setValueOptions([]);
+    void apiClient.getTraceTagValues(tagKey, start, end)
       .then(resp => { if (!cancelled) setValueOptions(resp.data ?? []); })
-      .catch(() => { if (!cancelled) setValueOptions([]); });
+      .catch(() => { if (!cancelled) setValueOptions([]); })
+      .finally(() => { if (!cancelled) setValuesLoading(false); });
     return () => { cancelled = true; };
   }, [stage, activeField, start, end]);
 
   const suggestions = useMemo<Suggestion[]>(() => {
     if (stage === 'field') return FIELDS.map(f => ({ kind: 'field', text: f.key, label: f.label }));
     if (stage === 'operator') return OPERATORS.map(op => ({ kind: 'operator', text: op, label: '运算符' }));
-    return valueOptions.map(v => ({ kind: 'value', text: v, label: '候选值' }));
-  }, [stage, valueOptions]);
+    return valueOptions.map(v => ({ kind: 'value', text: v, label: activeField?.label ?? '候选值' }));
+  }, [stage, valueOptions, activeField]);
 
-  const tail = value.match(/(=~|!=|>=|<=|=|>|<)\s*"?([^"]*)$/)?.[2] ?? '';
-  const filtered = stage === 'value' && tail
-    ? suggestions.filter(s => s.text.toLowerCase().includes(tail.toLowerCase()))
+  // 输入框里正在敲的尾串也能过滤提示；下拉搜索框的 query 优先。
+  const tail = stage === 'value'
+    ? value.match(/(=~|!=|>=|<=|=|>|<)\s*"?([^"]*)$/)?.[2] ?? ''
+    : value.split(/(?:&&|\|\||\{|\s+)/).pop() ?? '';
+  const filterText = (query || tail).trim().toLowerCase();
+  const filtered = filterText
+    ? suggestions.filter(s => s.text.toLowerCase().includes(filterText))
     : suggestions;
 
   const accept = (suggestion: Suggestion) => {
@@ -120,13 +155,20 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
     } else if (suggestion.kind === 'operator') {
       onChange(`${value.replace(/\s*$/, '')} ${suggestion.text} `);
     } else {
-      const withQuote = /^[{a-zA-Z]/.test(suggestion.text) ? `"${suggestion.text}"` : suggestion.text;
-      onChange(value.replace(/("?[^"]*)$/, withQuote + ' }'));
+      const text = activeField?.quote ? `"${suggestion.text}"` : suggestion.text;
+      // 只替换最后一个运算符之后的输入尾串，保留已写好的字段与前缀。
+      const operatorTail = value.match(/(=~|!=|>=|<=|=|>|<)\s*"?[^"]*$/);
+      const prefix = operatorTail
+        ? value.slice(0, value.length - operatorTail[0].length) + operatorTail[1] + ' '
+        : value.replace(/\s*$/, '');
+      onChange(`${prefix}${text} }`);
       setOpen(false);
+      setQuery('');
       return;
     }
     setOpen(true);
     setActive(0);
+    setQuery('');
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -136,7 +178,10 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
       if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => (i - 1 + filtered.length) % filtered.length); return; }
       if (e.key === 'Enter') { e.preventDefault(); const picked = filtered[active]; if (picked) accept(picked); return; }
     }
-    if (e.key === 'Enter') { e.preventDefault(); onRun(); }
+    if (e.key === 'Enter' && e.currentTarget.getAttribute('data-slot') === 'traceql-input') {
+      e.preventDefault();
+      onRun();
+    }
   };
 
   useEffect(() => {
@@ -147,13 +192,18 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
     return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
+  const stageLabel = stage === 'field' ? '字段' : stage === 'operator' ? '运算符' : '候选值';
+  const sourceLabel = stage === 'value'
+    ? activeField?.tagKey ? '当前时间范围的真实数据' : '内置枚举'
+    : '';
+
   return (
     <div className="relative min-w-0 flex-1" ref={ref} data-slot="traceql-input-wrap">
       <div className="flex gap-2">
         <input
           type="text"
           value={value}
-          onChange={e => { onChange(e.target.value); setOpen(true); setActive(0); }}
+          onChange={e => { onChange(e.target.value); setOpen(true); setActive(0); setQuery(''); }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
           placeholder='{ resource.service.name = "customcol" && duration > 1ms }'
@@ -181,27 +231,53 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
       >
         {validation.message || (value ? '语法有效' : '输入 { 开始编写语句，或用左侧筛选条件')}
       </div>
-      {open && filtered.length > 0 && (
+      {open && (
         <div
           data-slot="traceql-suggestions"
-          className="absolute left-0 right-14 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+          className="absolute left-0 right-14 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-surface shadow-lg"
         >
-          {filtered.slice(0, 12).map((s, i) => (
-            <button
-              key={`${s.kind}:${s.text}`}
-              type="button"
-              data-slot="traceql-suggestion"
-              data-suggest-kind={s.kind}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => accept(s)}
-              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-xs ${
-                i === active ? 'bg-primary-50 text-primary-700' : 'text-ink-soft hover:bg-canvas'
-              }`}
-            >
-              <span>{s.text}</span>
-              <span className="ml-auto font-sans text-[10px] text-ink-faint">{s.label}</span>
-            </button>
-          ))}
+          <div className="flex items-center gap-2 border-b border-line px-2 py-1.5">
+            <i className="fas fa-search text-[10px] text-ink-faint" />
+            <input
+              type="text"
+              value={query}
+              onChange={e => { setQuery(e.target.value); setActive(0); }}
+              onKeyDown={onKeyDown}
+              aria-label="搜索语句候选"
+              data-slot="traceql-suggestion-search"
+              placeholder={`搜索${stageLabel}（键入即过滤）`}
+              className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-faint"
+            />
+            <span className="whitespace-nowrap font-sans text-[10px] text-ink-faint" data-slot="traceql-suggestion-meta">
+              {stageLabel}{sourceLabel ? ` · ${sourceLabel}` : ''} · {filtered.length}
+            </span>
+          </div>
+          <div className="max-h-52 overflow-y-auto p-1">
+            {valuesLoading && stage === 'value' && (
+              <div className="px-2 py-1.5 text-[11px] text-ink-faint">加载候选值…</div>
+            )}
+            {!valuesLoading && filtered.length === 0 && (
+              <div className="px-2 py-1.5 text-[11px] text-ink-faint">
+                {stage === 'value' && !query && !tail ? '当前时间范围没有候选值' : '没有匹配的候选项'}
+              </div>
+            )}
+            {filtered.slice(0, 12).map((s, i) => (
+              <button
+                key={`${s.kind}:${s.text}`}
+                type="button"
+                data-slot="traceql-suggestion"
+                data-suggest-kind={s.kind}
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => accept(s)}
+                className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-xs ${
+                  i === active ? 'bg-primary-50 text-primary-700' : 'text-ink-soft hover:bg-canvas'
+                }`}
+              >
+                <span>{s.text}</span>
+                <span className="ml-auto font-sans text-[10px] text-ink-faint">{s.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

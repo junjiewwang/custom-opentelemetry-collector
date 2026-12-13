@@ -2240,3 +2240,82 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - Span 平铺列表最多展示 100 行，不做虚拟滚动、排序或 span 级属性展开。
 - App 选择只影响 `app_id` 查询参数，不会联动过滤 Service 候选列表。
 - 左栏滚动区域固定 `calc(100vh-260px)`，是相对视口的经验值，未随顶部查询栏高度动态计算。
+
+## 第三十二批：左栏去重、App 归入页头操作区、语句候选值可搜索
+
+### 起因（用户三点反馈，逐条取证）
+
+1. 「筛选栏里是不是有重复的啊，你参考 tapm-web 的页面设计啊」——**属实**。
+   上一批左栏有 4 个分组：Service/Operation 在「基本条件」的 facet 里出现一次、
+   「快捷筛选」用结果集 top-N 又列一遍、「属性维度」的服务/接口名再列一遍，
+   底部的生效条件 tag 又回显一遍；App 还单独有「已选：全部应用」提示。
+   参考页 `SpanAdvancedSearchNew` 是**一个扁平维度列表**（调用角色、应用名称、
+   对端服务、接口、状态、Span 属性…），每个维度用 `SelectMultiple(searchable)`
+   自己显示已选值，按钮区汇总所有生效条件 tag；没有为同一维度另设快捷入口。
+2. 「应用 (Applications) 放不到顶端吗，和其他页面保持一致？」——**属实**。
+   Instances / Services 页的 App 选择都在 `PageHeader.actions` 的紧凑操作栏，
+   而 Traces 把它塞在页头下方的查询栏卡片里，与全站「右上角操作区」契约不一致。
+3. 「traceQL 怎么没有候选值的下拉框数据啊，键入可搜索的那种？」——**属实，且找到了根因**：
+   语句框的字段是 **TraceQL 表达式名**，不等于存储里的 **tag key**。
+   上一批直接把 `resource.service.name` 当 tagName 调 tag-values 端点，
+   Ingress 实测该 key 返回 `{"data":[]}`，而 `service.name` 返回 `["customcol"]`；
+   `status` / `kind` / `duration` 这类内在字段根本没有对应 tag，也必然空下拉。
+   实测各 key：`service.name→["customcol"]`、`http.method→["GET"]`、
+   `http.status_code→["200","500","401"]`，其余 7 个表达式名全为空。
+
+### 改动
+
+- **左栏扁平化**：删掉「快捷筛选」「属性维度」两个重复分组及其组件
+  （`TraceQuickFilters.tsx`、`TraceAttributeFilters.tsx`），
+  只留「筛选条件」+「高级条件」（耗时/Tags，默认折叠）两组。
+  「筛选条件」里是 4 个同构 facet：Service、Operation、HTTP 方法、HTTP 状态码；
+  后两个的候选值来自真实 tag-values 端点，点击生成一条 TraceQL 语句写入 `q`。
+  `TraceFacetGroup` 增加键入即过滤的搜索框（`trace-facet-search`），
+  保留「已选：X」摘要、勾选态与点击即写即查。
+  生效条件 tag 汇总移到顶部查询栏并改名「生效条件」（`FilterTags` 新增 `label`），
+  左栏不再重复回显；App 的「已选」提示行删除。
+- **App 归入页头操作区**：`PageTimeControls.leading` 承载 `trace-app-select`，
+  位于 `PageHeader.actions` 内、时间选择器左侧；与其他页面同位置同顺序。
+  查询栏变成一整条常驻 TraceQL 输入（真实页面输入框 1180px）。
+- **候选值真实化 + 键入可搜索**：`TraceQLInput` 的字段表改成带取值方式的声明：
+  `tagKey` 走端点（字段名 → tag key 映射，如 `resource.service.name → service.name`），
+  内在字段用内置枚举（`status`/`kind`/`duration`/`status.code`/`span.kind`），
+  并区分是否需要引号（耗时、HTTP 状态码不加引号）。
+  下拉新增常驻搜索框 `traceql-suggestion-search` + 阶段/数据来源/条数标注，
+  搜索框与语句框的尾串都参与过滤，方向键/Enter/Esc 两个输入框均可用；
+  0 候选时明确写「当前时间范围没有候选值」，而不是干脆不弹下拉。
+  `activeField` 改用「最近一个条件的字段 + 运算符」正则，避免 `status` 与
+  `status.code`、`kind` 与 `span.kind` 相互误匹配。
+
+### 边实施边发现并修的问题
+
+- 加严候选值验收用例后发现**上一批遗留的真实 bug**：值阶段接受候选项时用
+  `value.replace(/("?[^"]*)$/, …)`，`[^"]*` 会吞掉整个语句前缀，
+  接受后输入框只剩 `"POST" }`。改为只替换最后一个运算符之后的尾串，
+  实测接受结果 `{ http.method = "POST" }`、`{ resource.service.name = "customcol" }`。
+- 原用例按 4 个分组索引、快捷筛选、属性维度断言，改动后同步重写为
+  「维度去重、搜索与点击即查」「字段映射取到真实候选值并可键入搜索」两条新护栏；
+  顶部 App 相关断言改为 `[data-slot="actions"]`，并增加 y 坐标比较证明在顶端。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 通过；`grep -rn 'tapm-web' src/` = NONE（Tempo 兼容端点未改） |
+| Playwright（Ingress，minikube 部署版本） | **62/62 通过**（含 2 条新护栏） |
+| **真实页面（不 mock）** | App 选择父槽 = `page-time-controls`，`y=26` < 查询栏 `y=100`，选项 `全部应用 / collector-self / test102 / test003`；左栏分组仅 `['筛选条件','高级条件']`，4 个 facet 全带搜索框（service 已选 customcol、operation 128 项、http.method 1 项、http.status_code 4 项）；生效条件 tag 在查询栏、不在左栏；App 已选提示 0 处；`overflowY=auto` |
+| 候选值实测 | `{ resource.service.name = ` → 下拉 1 项 `customcol`，标注「候选值 · 当前时间范围的真实数据 · 1」；搜索框键入 `cust` 仍命中；回车接受得到 `{ resource.service.name = "customcol" }`；`{ http.status_code = ` → `200/500/401/400`；实际请求为 `/tags/service.name/values`、`/tags/http.method/values`、`/tags/http.status_code/values`（带 start/end） |
+| 截图人工查看 | `/tmp/b32-layout.png`、`b32-fields.png`、`b32-values.png` |
+| 运行时 | `console errors []`、`5xx []` |
+| 负向验证 | 临时去掉 `resource.service.name` 的 `tagKey` 映射，严格重建前端+镜像+pod 后 `-g '语句提示：字段映射取到真实候选值并可键入搜索'` 精确失败（候选值 `Expected: 1, Received: 0`）；恢复后全量 62/62 再次通过 |
+
+### 本批边界（如实记录）
+
+- 语句维度 facet 仍是单选；`HTTP 方法 / HTTP 状态码` 选中后写单条件 `q`，
+  取消选中会清空整条语句，不会保留手工拼的多条件语句。
+- 内置枚举字段（status/kind/duration 等）的候选是静态值，不是后端统计值；
+  `name` 字段走 `name` tag key，当前时间窗实测无数据时会提示「没有匹配的候选项」。
+- 候选值按当前时间窗整体拉取一次，下拉搜索是前端子串过滤，不做服务端模糊搜索。
+- App 选择仍只影响 `app_id` 查询参数，不联动过滤 Service/Operation 候选。
+- `FilterTags` 新增 `label`，其他页面保持默认「筛选条件」文案不变。

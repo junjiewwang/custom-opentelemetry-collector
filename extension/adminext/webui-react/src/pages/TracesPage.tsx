@@ -28,8 +28,6 @@ import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
 import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting';
 import { FilterGroup } from '@/components/ui/filter-group';
-import { TraceQuickFilters, type QuickFilterKind } from '@/features/traces/TraceQuickFilters';
-import { TraceAttributeFilters } from '@/features/traces/TraceAttributeFilters';
 import { TraceQLInput } from '@/features/traces/TraceQLInput';
 import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
 import type { App } from '@/types/api';
@@ -77,6 +75,26 @@ function mergeCurrentOption(options: string[], current: string): string[] {
   return Array.from(new Set(current ? [...options, current] : options)).sort();
 }
 
+/**
+ * 左栏除 Service/Operation 外的维度：候选值来自自有 tag-values 端点，
+ * 选中值生成一条 TraceQL 语句写进 q，和语句框共用同一套后端查询路径。
+ */
+const STATEMENT_FACETS = [
+  { facetKey: 'http.method', label: 'HTTP 方法', tagKey: 'http.method', field: 'http.method', quote: true },
+  { facetKey: 'http.status_code', label: 'HTTP 状态码', tagKey: 'http.status_code', field: 'http.status_code', quote: false },
+] as const;
+
+/** 从语句里读出某个字段的已选值，让 facet 与语句框的回显保持一致。 */
+function statementValue(statement: string, field: string): string {
+  const match = statement.match(new RegExp(`${field.replace(/\./g, '\\.')}\\s*=\\s*"?([^"&}\\s]+)"?`));
+  return match?.[1] ?? '';
+}
+
+function buildStatement(field: string, value: string, quote: boolean): string {
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `{ ${field} = ${quote ? `"${escaped}"` : escaped} }`;
+}
+
 export default function TracesPage() {
   // ========================================================================
   // URL 查询参数（支持从其他页面联动跳转）
@@ -113,6 +131,9 @@ export default function TracesPage() {
   const [traceQL, setTraceQL] = useState(() => searchParams.get('q') ?? '');
   const [apps, setApps] = useState<App[]>([]);
   const [selectedAppID, setSelectedAppID] = useState(() => searchParams.get('app_id') ?? '');
+  // 左栏语句维度的候选值：与语句提示共用同一个真实数据端点。
+  const [facetValues, setFacetValues] = useState<Record<string, string[]>>({});
+  const [facetLoading, setFacetLoading] = useState(false);
 
   // 异步接口回调可能晚于 URL 初始化，用 ref 读取最新选中值，避免把深链项覆盖掉。
   const selectedServiceRef = useRef('');
@@ -160,12 +181,29 @@ export default function TracesPage() {
     loadServices();
   }, [timeParams.start, timeParams.end]);
 
-  // 顶部 App 选择框的候选来自真实应用列表。
+  // 页头右上 App 选择框的候选来自真实应用列表，与其他页面共用操作区。
   useEffect(() => {
     void apiClient.getApps()
       .then(list => setApps(list))
       .catch(() => setApps([]));
   }, []);
+
+  // 语句维度的候选值随时间窗刷新；失败时保留空列表并给出「暂无候选值」。
+  useEffect(() => {
+    let cancelled = false;
+    setFacetLoading(true);
+    void Promise.all(STATEMENT_FACETS.map(async facet => {
+      try {
+        const resp = await apiClient.getTraceTagValues(facet.tagKey, timeParams.start, timeParams.end);
+        return [facet.facetKey, resp.data ?? []] as const;
+      } catch {
+        return [facet.facetKey, []] as const;
+      }
+    })).then(entries => {
+      if (!cancelled) setFacetValues(Object.fromEntries(entries));
+    }).finally(() => { if (!cancelled) setFacetLoading(false); });
+    return () => { cancelled = true; };
+  }, [timeParams.start, timeParams.end]);
 
   const loadServices = async () => {
     try {
@@ -409,16 +447,9 @@ export default function TracesPage() {
     window.addEventListener('pointerup', onUp);
   }, [bottomPaneHeight]);
 
-  /** 属性维度：候选值点击后生成 TraceQL 语句并立即重查。 */
-  const applyAttributeStatement = useCallback((statement: string) => {
+  /** 语句维度：选中值生成一条语句并立刻重查；取消选中则清空语句。 */
+  const applyFacetStatement = useCallback((statement: string) => {
     setTraceQL(statement);
-    setPendingAutoSearch(true);
-  }, []);
-
-  /** 快捷筛选：点击即写入条件并触发一次真实重查。 */
-  const applyQuickFilter = useCallback((kind: QuickFilterKind, value: string) => {
-    if (kind === 'operation') setSelectedOperation(value);
-    else setSelectedService(value);
     setPendingAutoSearch(true);
   }, []);
 
@@ -611,6 +642,18 @@ export default function TracesPage() {
         leading={<RefererBackLink />}
         actions={
           <PageTimeControls
+            leading={
+              <select
+                data-slot="trace-app-select"
+                aria-label="应用 App"
+                value={selectedAppID}
+                onChange={e => { setSelectedAppID(e.target.value); setPendingAutoSearch(true); }}
+                className="w-44 flex-shrink-0 rounded-lg border border-line bg-canvas px-2 py-2 text-xs text-ink-soft focus:ring-2 focus:ring-primary-500"
+              >
+                <option value="">全部应用</option>
+                {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+              </select>
+            }
             value={timeRange}
             onChange={changeTimeRange}
             onRefresh={refreshNow}
@@ -620,40 +663,33 @@ export default function TracesPage() {
         }
       />
 
-      {/* 顶部查询栏：应用选择（Applications，固定在上方）+ 带智能提示的 TraceQL 语句长条 */}
+      {/* 顶部查询栏：一长条常驻 TraceQL 语句；生效条件汇总成可单删的 tag */}
       <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar">
-        <div className="flex flex-col lg:flex-row items-start gap-3">
-          <div className="w-full lg:w-52 flex-shrink-0">
-            <label className="mb-1 block text-xs font-medium text-ink-soft">应用 (Applications)</label>
-            <select
-              data-slot="trace-app-select"
-              aria-label="应用 App"
-              value={selectedAppID}
-              onChange={e => { setSelectedAppID(e.target.value); setPendingAutoSearch(true); }}
-              className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-            >
-              <option value="">全部应用</option>
-              {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
-            </select>
-            <div className="mt-1 text-xs text-ink-faint" data-slot="traceql-validation-hint">
-              已选：{selectedAppID ? (apps.find(a => a.id === selectedAppID)?.name ?? selectedAppID) : '全部应用'}
-            </div>
+        <label className="mb-1 block text-xs font-medium text-ink-soft">TraceQL 语句</label>
+        <TraceQLInput
+          value={traceQL}
+          onChange={setTraceQL}
+          onRun={() => void searchTraces()}
+          loading={loading}
+          start={timeParams.start}
+          end={timeParams.end}
+        />
+        <FilterTags
+          tags={filterTags}
+          onRemove={removeFilter}
+          onClear={clearFilters}
+          label="生效条件"
+          className="mt-2"
+        />
+        {error && (
+          <div className="mt-3 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
+            <i className="fas fa-exclamation-circle mr-2" />
+            {error}
           </div>
-          <div className="min-w-0 flex-1">
-            <label className="mb-1 block text-xs font-medium text-ink-soft">TraceQL 语句</label>
-            <TraceQLInput
-              value={traceQL}
-              onChange={setTraceQL}
-              onRun={() => void searchTraces()}
-              loading={loading}
-              start={timeParams.start}
-              end={timeParams.end}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* 左侧筛选栏 + 右侧结果区：位置固定的筛选分组，结果区拿到首屏空间 */}
+      {/* 左侧筛选栏：一个扁平维度列表，每个维度自带已选值与搜索，不重复设入口 */}
       <div className="flex flex-col lg:flex-row items-start gap-6">
         <div
           className="w-full lg:w-[300px] lg:flex-shrink-0 lg:sticky lg:top-6 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto lg:pr-1"
@@ -661,9 +697,8 @@ export default function TracesPage() {
         >
       {/* Search Panel */}
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
-        <FilterGroup title="基本条件">
+        <FilterGroup title="筛选条件">
         <div className="grid grid-cols-1 gap-3">
-          {/* 每个维度展示候选值与已选值，点击即写筛选 */}
           <TraceFacetGroup
             facetKey="service"
             label="Service"
@@ -686,6 +721,17 @@ export default function TracesPage() {
             }}
             emptyText={selectedService ? '暂无候选值' : '先选择 Service'}
           />
+          {STATEMENT_FACETS.map(facet => (
+            <TraceFacetGroup
+              key={facet.facetKey}
+              facetKey={facet.facetKey}
+              label={facet.label}
+              options={mergeCurrentOption(facetValues[facet.facetKey] ?? [], statementValue(traceQL, facet.field))}
+              selected={statementValue(traceQL, facet.field)}
+              loading={facetLoading}
+              onSelect={value => applyFacetStatement(value ? buildStatement(facet.field, value, facet.quote) : '')}
+            />
+          ))}
 
           {/* 结果条数：不是筛选条件，保留下拉但不参与 facet 交互 */}
           <div>
@@ -747,32 +793,6 @@ export default function TracesPage() {
         </div>
 
         </FilterGroup>
-        <FilterGroup title="快捷筛选">
-          <TraceQuickFilters traces={traces} onPick={applyQuickFilter} />
-        </FilterGroup>
-        <FilterGroup title="属性维度" defaultOpen={false}>
-          <TraceAttributeFilters
-            start={timeParams.start}
-            end={timeParams.end}
-            onPick={applyAttributeStatement}
-          />
-        </FilterGroup>
-
-        {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
-        <FilterTags
-          tags={filterTags}
-          onRemove={removeFilter}
-          onClear={clearFilters}
-          className="mt-4"
-        />
-
-        {/* Error */}
-        {error && (
-          <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
-            <i className="fas fa-exclamation-circle mr-2" />
-            {error}
-          </div>
-        )}
       </div>
         </div>
 
