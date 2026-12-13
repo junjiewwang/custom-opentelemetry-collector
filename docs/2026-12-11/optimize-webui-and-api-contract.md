@@ -2673,3 +2673,35 @@ trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间�
 - `ColumnSetting` 的 `placement` 只影响弹层方向，其余语义与 Trace 列表列设置一致。
 - 优化项清单里剩余：Metrics 页旧表单、facet 多选、保存筛选视图、详情选中态 URL 化、
   `metric` 下钻参数消费、Span 树表列宽拖拽、列宽/排序偏好持久化，本批未动。
+
+## 第三十八批：Severity 分布并入左侧筛选栏
+
+### 起因
+
+用户指出「logs 页面的 Severity 分布能不能搞到左侧的筛选栏去，筛选栏也有 severity 啊」——
+与第 32 批 Traces 页「筛选栏有重复」同类问题：右结果区有一张独立的「Severity 分布」卡，
+左筛选栏又有 Severity 多选 facet，同一维度出现两遍。
+
+### 改动
+
+- `LogSeverityFacet` 新增可选 `counts?: Record<string, number>`，在每个候选项右侧显示
+  相对条 + 真实条数（`data-slot="log-severity-count"`，宽度按当前维度最大值归一）。
+- `LogsPage` 把 `/logs/stats` 的 `severityCounts` 键统一大写后传给 facet，
+  删除右侧独立的分布卡与 `severityEntries` 逻辑；`stats.totalCount` 仍用于页头「共 N 条日志」。
+- 「Logs 三段式布局」护栏改为断言 facet 内有 3 个计数（ERROR=3）、右侧无分布卡。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 | 全通过；Ingress `/ui/` assets 与 `dist/` 一致 |
+| Playwright（Ingress） | **70/70 通过** |
+| **真实页面** | 左栏 Severity 候选项显示 `ERROR 5` / `WARN 50` / `INFO 1,229` 及相对条；右侧 `panel-card` 只剩「时间密度」「日志结果」两张；50 行结果正常；`console errors []` |
+| 截图 | `/tmp/b39-logs-facet-counts.png` |
+| 负向验证 | 临时把传入 facet 的计数置空（保持 TS 严格通过），严格重建后目标用例精确失败（`log-severity-count` 期望 3 收到 0）；恢复后 70/70 |
+
+### 本批边界
+
+- 计数来自 `/logs/stats` 的全窗口统计，facet 候选是静态 6 个 severity；
+  没有数据的 severity 不显示计数条，避免用 0 撑满列表。
+- 计数条按当前维度最大值归一，不是占总日志数的比例；总量仍由页头提示。
