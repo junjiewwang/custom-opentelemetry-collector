@@ -36,7 +36,7 @@ export const METRIC_PANELS_LAYOUT_KEY = 'otel_admin_metric_panel_columns';
 export const DEFAULT_PANELS: MetricPanelConfig[] = [
   { id: 'panel-goroutines', title: 'Goroutines', metric: 'go_goroutines', labels: '', aggregation: 'avg', chartType: 'line', unit: 'none', threshold: '' },
   { id: 'panel-cpu', title: 'CPU', metric: 'process_cpu_seconds_total', labels: '', aggregation: 'avg', chartType: 'area', unit: 'none', threshold: '' },
-  { id: 'panel-http', title: 'HTTP Duration', metric: 'http_server_request_duration_seconds', labels: '', aggregation: 'avg', chartType: 'line', unit: 'seconds', threshold: '' },
+  { id: 'panel-memory', title: 'Memory RSS', metric: 'otelcol_process_memory_rss', labels: '', aggregation: 'avg', chartType: 'area', unit: 'bytes', threshold: '' },
 ];
 
 function readPanels(): MetricPanelConfig[] {

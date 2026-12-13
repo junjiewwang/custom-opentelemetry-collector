@@ -2871,3 +2871,59 @@ seriesLimit / app_id。缺的是「可增删、可保存的面板定义」这一
   变量但候选列表不重算。
 - 图表点击下钻复用 ±5min 的 `handleTraceClick`，用当前 Service 变量；
   面板拖拽排序、多查询表达式、PromQL、面板级时间覆盖、阈值告警都未实现。
+
+## 第四十二批：修通共享 App 筛选与 VM 指标的真实曲线链路
+
+### 起因与取证
+
+第 41 批做完 Grafana 风格面板网格，但真实页面 3 个面板全是 `No data`，只能验证布局与交互，
+验证不了"Grafana 那种"真正该有的曲线。取证定位到语义冲突：
+
+| 探测 | 结果 |
+|---|---|
+| `/metrics/labels/app_id/values` | 0 个值；VM 里几乎没有 `app_id` label |
+| `/metrics/labels/service_name/values` | `customcol` |
+| `query_range?metric=go_goroutines`（无 app_id） | 1 序列、108 个 goroutines、1h/24h 都有曲线 |
+| 同样带 `app_id=collector-self` | 0 序列 |
+| VM `buildSelector` | 把 AppID 变成 PromQL 精确匹配 `{app_id="..."}`，有大量单测覆盖多租户隔离 |
+| VM `ListLabelValues("app_id")` | **硬编码返回空**（"internal isolation label, never surface it to Grafana"） |
+
+即：`app_id` 在 ES（traces/logs）是索引路由，在 VM 里是 label；全站共享筛选把它带给所有信号，
+而当前 VM 的自监控/collector HTTP 指标没有该 label → 选择器永远落空。
+不能用 `ListLabelValues("app_id")` 判定（恒空会误判、破坏隔离），也不能改 VM provider。
+
+### 改动
+
+- 新增 `metric_app_scope.go`：`resolveMetricAppID` 用**按指标的**
+  `MetricReader.ListLabelNames(ctx, timeRange, metricName)` 判定是否含 `app_id` label，
+  按指标缓存 1 分钟（TTL）；含则保留 AppID（原隔离语义不变），不含则在 handler 边界剥离。
+  探测失败、缓存未初始化、AppID 为空、指标为空时一律**保守保留原值**。
+- `obsV2Handlers` 增加 `metricAppLabels` 缓存字段（构造函数初始化，单测直接构造的 handler 为 nil 时安全）。
+  `handleMetricQueryV2`（instant）与 `handleMetricQueryRangeV2`（range）在调用 reader 前做一次解析。
+  **不动 VM provider、不动 Tempo 兼容端点、不动 ES/traces/logs 路径，前端零改动**（仍显示 App/Service 变量、仍传 app_id）。
+- 新增 `metric_app_scope_test.go`：9 个子测试覆盖保留/剥离/失败保守/缓存命中/无筛选不探测/缓存未初始化，
+  以及 handler 级断言（range 与 instant 实际传给 reader 的 AppID）。
+- 默认面板第三项从 `http_server_request_duration_seconds`（直方图裸名，无序列）改成
+  `otelcol_process_memory_rss`（真实序列，单位 bytes、area 图），让首次进入的 3 个面板都有曲线。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| `go test ./extension/adminext/... ./extension/observabilitystorageext/...` / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress） | **74/74 通过** |
+| **真实页面** | 3 个面板全部出曲线：Goroutines / CPU / Memory RSS，每面板 1 序列 227–241 点、canvas 渲染、无 `No data`；图例 min/max/avg、DataZoom 滑块、Y 轴 MB 格式化均可见；请求全部带 `app_id`（前端一致性不变）；`console errors []`、同源 5xx [] |
+| HTTP 直测 | `go_goroutines`、`process_cpu_seconds_total` 带 app_id 从 0 序列 → 1 序列 61 点；Tempo 兼容端点 `/api/search`、`/api/v2/search/tag/.../values` 仍 404（该部署未注册，状态不变） |
+| 截图 | `/tmp/b43-curves.png` |
+| 负向验证 | 临时让 `resolveMetricAppID` 恒返回原 AppID，严格重建镜像后 HTTP 实测 `go_goroutines`/`process_cpu_seconds_total` 带 app_id 回到 0 序列；恢复后曲线与 74/74 再次通过 |
+
+### 本批边界（如实记录）
+
+- 判定按**指标名**缓存 1 分钟；新指标第一次查询会多一次 LabelNames 调用，之后命中缓存。
+- 探测失败保守保留 AppID，即宁可空结果也不悄悄放宽隔离；含 `app_id` label 的业务指标仍精确过滤。
+- 部分指标本身无序列或仍带 app_id label 过滤（如 `http_server_request_duration_seconds` 裸名、
+  `http_server_request_duration_seconds_count` 带 app_id 时为空），本批未逐个处理；
+  面板可选指标来自 `/metrics/names`（含自监控与直方图基名），不做"有数据"预筛。
+- 默认面板只在 localStorage 无已存视图时生效；已有自定义面板的用户不受影响。
+- 前端仍把 `app_id` 传给后端，语义调整只发生在 adminext 的 metric handler 边界。
