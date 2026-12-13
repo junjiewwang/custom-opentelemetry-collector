@@ -15,6 +15,7 @@ import { copyText } from '@/utils/clipboard';
 import { useNavigate } from 'react-router-dom';
 import { toMetricsRED, toTraces, currentReferer } from '@/lib/drilldown';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { TraceMinimap } from '@/features/traces/TraceMinimap';
 import {
   buildSpanTree,
   formatDuration,
@@ -33,9 +34,14 @@ import TraceGraphView from './TraceGraphView';
 // 类型定义
 // ============================================================================
 
+export type TraceDetailLayout = 'side' | 'bottom';
+
 interface TraceDetailProps {
   trace: OTelTrace;
   onClose?: () => void;
+  /** 详情容器布局：右侧沉浸式抽屉或底部可拖拽分栏 */
+  layout?: TraceDetailLayout;
+  onLayoutChange?: (layout: TraceDetailLayout) => void;
 }
 
 type ViewTab = 'timeline' | 'statistics' | 'table' | 'flamegraph' | 'graph' | 'json';
@@ -98,7 +104,7 @@ function isSpanError(span: OTelSpan): boolean {
 // TraceDetail 主组件
 // ============================================================================
 
-export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
+export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutChange }: TraceDetailProps) {
   const navigate = useNavigate();
   const spanTree = useMemo(() => buildSpanTree(trace), [trace]);
 
@@ -323,6 +329,30 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+            {onLayoutChange && (
+              <div
+                data-slot="trace-layout-switch"
+                className="inline-flex items-center rounded-lg border border-line bg-canvas p-0.5"
+                role="group"
+                aria-label="详情布局"
+              >
+                {(['side', 'bottom'] as const).map(option => (
+                  <button
+                    key={option}
+                    type="button"
+                    data-layout={option}
+                    aria-pressed={layout === option}
+                    title={option === 'side' ? '右侧抽屉' : '底部分栏'}
+                    onClick={() => onLayoutChange(option)}
+                    className={`px-2 py-1.5 rounded-md text-xs transition-colors ${
+                      layout === option ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <i className={option === 'side' ? 'fas fa-columns' : 'fas fa-window-maximize fa-rotate-180'} />
+                  </button>
+                ))}
+              </div>
+            )}
             {rootServiceName && (
               <button
                 onClick={() => navigate(toMetricsRED(rootServiceName, currentReferer()))}
@@ -427,6 +457,16 @@ export default function TraceDetail({ trace, onClose }: TraceDetailProps) {
       {activeTab === 'timeline' ? (
         <div className="flex-1 min-h-0 p-4 lg:p-5">
           <div className="h-full min-h-0 rounded-2xl border border-line bg-surface shadow-sm overflow-hidden flex flex-col">
+            {/* 鸟瞰图：点击条目定位到虚拟列表对应 span 并展开详情 */}
+            <TraceMinimap
+              spans={flattenedSpans}
+              traceDurationNano={traceDurationNano}
+              onPick={(index) => {
+                virtualizer.scrollToIndex(index, { align: 'start' });
+                const node = flattenedSpans[index];
+                if (node) setExpandedSpanIDs(prev => new Set(prev).add(node.span.spanId));
+              }}
+            />
             {/* Timeline Header */}
             <div className="flex-shrink-0 border-b border-line bg-canvas/85 px-4 lg:px-5 py-3 flex items-center text-[11px] font-medium text-ink-muted">
               <div className="w-[340px] xl:w-[380px] flex-shrink-0 pr-4">Service / Operation</div>

@@ -2084,3 +2084,82 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
 - 当前部署的 Tempo 兼容路由未注册（`/api/search` 404），Tempo 不受影响的证据来自
   等价抽取 + 专门单元测试 + 全量 Go 测试，而不是该端点的线上调用对比。
 - 真实数据只覆盖 `customcol` 自监控场景，复杂属性条件的语义正确性未逐一断言。
+
+## 第三十批：左侧筛选栏与链路详情抽屉设计
+
+用户要求分析借鉴「链路追踪页左侧的筛选栏/筛选器」与「链路详情的抽屉设计」。
+先做两路分析，再把设计意图落地（而不是照抄实现）。
+
+### 分析结论
+
+- 对照仓库**并不存在真正的左侧可折叠筛选分组/属性维度面板**：
+  `system/sidebar/Index.tsx`、`SystemDetail.tsx`、`tracing/Index.tsx` 全是注释死代码，
+  `application/sidebar/Index.tsx` 不存在。现有筛选形态是「表格上方 Dropdown 内嵌 Form +
+  按钮上挂可单删 Tag」、「TagSearchBox 属性键值输入」，以及诊断页
+  `diagnosis/Index.tsx:290-390` 的「左侧实例列表（244px、`calc(100vh-136px)`）+ 搜索排序 → 右内容」。
+  值得抄的是**设计意图**：单一 `searchValue` 对象派生 Tag 列表、单删走
+  「合并新值→提交→同步草稿」原子三步、`FilterTagSearch.tsx:182-196` 的**点击即写筛选**（无确认）、
+  以及左栏的尺寸约定。
+- 链路详情在对侧是**整页不是抽屉**（`span-detail/Detail.tsx`）：返回头 + 三视图 Segment +
+  **鸟瞰图（20px 轴 + 160px 小瀑布，点击 `idx*行高` 定位）** + 树表行内 LogView +
+  列宽持久化；`interface/InterfaceTab.tsx:308-408` 与 `LayoutStyleModal.tsx` 有
+  「右侧 Drawer ↔ 底部可拖拽 SplitPane（min240/max640）」布局偏好与图示 Radio，
+  但 `UserLatestLayout` **只写不读**（唯一读取已注释），偏好实际未持久化 —— 这是要修正的缺陷。
+- 我们侧（改动前）：筛选条件全在顶部约 350px 的大表单里，结果区首屏只剩 1 条 trace；
+  无左栏、无可折叠分组、无属性/候选维度；抽屉已是宽沉浸式 + 6 个视图 tab + 虚拟列表，
+  但无鸟瞰图、无布局偏好、列宽硬编码。
+
+### 改动
+
+- `TracesPage.tsx` 改成「左侧筛选栏 + 右侧结果区」：左栏 `lg:w-[300px] lg:sticky`，
+  筛选卡**继续用同一张 `bg-surface rounded-xl border-line` div**，因此
+  `tests/baseline.ts` 采集「第一张卡」与按索引取 select 的断言都不受影响。
+- 新增 `components/ui/filter-group.tsx`：可折叠分组（基本条件 / 高级条件默认折叠 / 快捷筛选），
+  `<section>` 不参与基线 div 选择器；表单在左栏内改单列排布。
+- 新增 `features/traces/TraceQuickFilters.tsx`：从**当前真实结果**聚合高频接口/服务，
+  带计数与进度条，点击即写条件并触发一次真实重查（复用 `pendingAutoSearch`）。
+- 新增 `features/traces/TraceMinimap.tsx`：`TraceDetail` 的 Timeline 顶部鸟瞰图，
+  用 `SpanTreeNode.relativeStartNano/percentOfTrace` 画迷你瀑布，点击
+  `virtualizer.scrollToIndex` 定位并展开该 span 详情。
+- 详情布局偏好：`TraceDetail` 头部加 `trace-layout-switch`；`TracesPage` 用
+  `otel_admin_trace_detail_layout` localStorage **写入且首屏读回**（修正只写不读的问题）；
+  `side` 用既有 `DetailDrawer`（动画/body 锁/浮动控件锁不动），`bottom` 用独立的
+  固定底部分栏 + 可拖拽调高柄（240–640px），不复用抽屉的沉浸式锁。
+- `tests/verify.spec.ts` 新增 2 例（左栏位置/分组/快捷筛选点击即查；鸟瞰图/布局切换/刷新读回），
+  共 59 例。
+
+### 边实施边发现的真实问题
+
+1. **布局收尾结构写坏**：第一次把根 `</div>);}` 替换成未闭合的 `<DetailDrawer`，
+   `npm run build` 直接报结构错误；立即修回正确闭合层级后才继续，严格构建检查再次生效。
+2. **新增护栏的 mock 缺 `getTrace`**：`traceID` 深链取单条 trace 时命中
+   `/api/v2/observability/traces/{id}`，mock 返回 `{"data":[]}` 导致抽屉打不开；
+   补上该路径返回 OTelTrace 后通过，不是产品缺陷。
+3. **刷新后偏好读回但分栏不显示**：真实页面复验发现 `stored=bottom` 而 pane=0，
+   原因是刷新后详情选中态不跨刷新恢复（没有 traceID 深链），符合既有语义；
+   偏好读回由带 traceID 深链的护栏覆盖，不是 bug，如实记录避免误判。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像重建 / pod 重建 | 通过；Ingress `/ui/` assets 与 `dist/` 逐项一致；既有 57 例一次未挂 |
+| Playwright（Ingress，minikube 部署版本） | **59/59 通过** |
+| `go test ./extension/adminext/...` / `go build ./...` / `git diff --check` | 全通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| **真实页面（不 mock）** | 左栏 `x=276,width=300`、3 个分组、快捷筛选项来自真实结果（`/v1/traces 2`、`customcol 20` 等）、`Found 20 traces`、无横向溢出；点击快捷项真实重查（请求 +1、`operation=/v1/traces`、chip 变 2 个）；抽屉鸟瞰图 2 条、布局默认 side；切到底部分栏 `1440×360`、鸟瞰图仍在、侧抽屉消失 |
+| 截图人工查看 | `/tmp/b30-sidebar.png`（左栏 + 右侧首屏 4 条 trace，改动前只有 1 条）、`b30-drawer-minimap.png`、`b30-bottom-pane.png`、`b30-traces-current.png`（改动前对照） |
+| 运行时 | `console errors []`、`5xx []` |
+| 负向验证 | 临时去掉 `applyQuickFilter` 的 `setPendingAutoSearch(true)`，严格重建前端 + 镜像 + pod 后 `-g '左侧筛选栏'` 精确失败（URL 无 `operation=`，即点击未触发重查）；恢复后 59/59 再次通过 |
+
+### 本批边界（如实记录）
+
+- 快捷筛选只用当前**采样结果**聚合（上限 `limit`），不是全量 facet 统计；
+  后端没有 tag-value 候选接口接入前端，属性维度筛选未实现。
+- 鸟瞰图只在 `flattenedSpans` 非空时渲染，条按 `depth % 4` 分层，不做缩放/框选；
+  点击定位依赖虚拟列表 `scrollToIndex`，展开详情是附加行为。
+- 底部分栏是独立固定面板，不复用 `DetailDrawer` 的退出动画与
+  `ShellChromeContext` 浮动控件锁（分栏不是沉浸式）；拖拽只调高度、不做左右分栏。
+- 布局偏好存 localStorage，不写 URL；详情选中态仍不跨刷新恢复，`referer`/`traceID`
+  深链行为不变。
+- 详情树表左列宽仍硬编码 `w-[340px] xl:w-[380px]`，未做列宽拖拽持久化；
+  对侧设计的「视图 Segment 写 store/URL」「行内 LogView 多 Tab」也未迁移。

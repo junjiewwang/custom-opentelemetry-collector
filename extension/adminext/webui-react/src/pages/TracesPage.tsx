@@ -7,7 +7,7 @@
  * - 点击展开 Trace Detail 时间轴
  */
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
 import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
@@ -17,7 +17,7 @@ import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
 import type { OTelTrace, TraceListItem, TraceSearchParams } from '@/types/trace';
-import TraceDetail from '@/components/TraceDetail';
+import TraceDetail, { type TraceDetailLayout } from '@/components/TraceDetail';
 import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
@@ -27,6 +27,8 @@ import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
 import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting';
+import { FilterGroup } from '@/components/ui/filter-group';
+import { TraceQuickFilters, type QuickFilterKind } from '@/features/traces/TraceQuickFilters';
 
 // ============================================================================
 // 排序选项
@@ -131,6 +133,11 @@ export default function TracesPage() {
   const [deeplinkTrace, setDeeplinkTrace] = useState<OTelTrace | null>(null);
   const [deeplinkError, setDeeplinkError] = useState('');
   const [deeplinkLoading, setDeeplinkLoading] = useState(false);
+  // 详情容器布局偏好：写入 localStorage 且首屏读回，避免偏好只写不读。
+  const [detailLayout, setDetailLayout] = useState<TraceDetailLayout>(() =>
+    window.localStorage.getItem('otel_admin_trace_detail_layout') === 'bottom' ? 'bottom' : 'side',
+  );
+  const [bottomPaneHeight, setBottomPaneHeight] = useState(360);
   const deeplinkSeq = useRef(0);
 
   // 排序
@@ -356,6 +363,34 @@ export default function TracesPage() {
     patch({ columns: keys.length === ALL_COLUMN_KEYS.length ? null : keys.join(',') });
   }, [patch]);
 
+  const changeDetailLayout = useCallback((value: TraceDetailLayout) => {
+    setDetailLayout(value);
+    window.localStorage.setItem('otel_admin_trace_detail_layout', value);
+  }, []);
+
+  /** 底部分栏的拖拽调高柄：范围 240–640px，与分栏布局的常见约束一致。 */
+  const startBottomResize = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = bottomPaneHeight;
+    const onMove = (event: PointerEvent) => {
+      setBottomPaneHeight(Math.max(240, Math.min(640, startHeight + startY - event.clientY)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [bottomPaneHeight]);
+
+  /** 快捷筛选：点击即写入条件并触发一次真实重查。 */
+  const applyQuickFilter = useCallback((kind: QuickFilterKind, value: string) => {
+    if (kind === 'operation') setSelectedOperation(value);
+    else setSelectedService(value);
+    setPendingAutoSearch(true);
+  }, []);
+
   /** 手动刷新与自动刷新共用一个 trigger，避免两套重取时序。 */
   const refreshNow = useCallback(() => {
     loadServices();
@@ -545,6 +580,12 @@ export default function TracesPage() {
         }
       />
 
+      {/* 左侧筛选栏 + 右侧结果区：位置固定的筛选分组，结果区拿到首屏空间 */}
+      <div className="flex flex-col lg:flex-row items-start gap-6">
+        <div
+          className="w-full lg:w-[300px] lg:flex-shrink-0 lg:sticky lg:top-6"
+          data-slot="trace-filter-sidebar"
+        >
       {/* Search Panel */}
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
         {/* 渐进复杂度：默认表单检索，展开后才暴露语句查询 */}
@@ -598,7 +639,8 @@ export default function TracesPage() {
             </div>
           )}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <FilterGroup title="基本条件">
+        <div className="grid grid-cols-1 gap-3">
           {/* Service */}
           <div>
             <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
@@ -649,10 +691,12 @@ export default function TracesPage() {
           </div>
         </div>
 
-        {/* Advanced: Tags, Duration — 与第一行保持 4 列对齐，Tags 占 2 列 */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
-          {/* Tags (占 2 列) */}
-          <div className="md:col-span-2">
+        </FilterGroup>
+        <FilterGroup title="高级条件" defaultOpen={false}>
+        {/* Advanced: Tags, Duration — 左栏单列排布 */}
+        <div className="grid grid-cols-1 gap-3">
+          {/* Tags */}
+          <div>
             <label className="block text-sm font-medium text-ink-soft mb-1">
               Tags <span className="text-ink-faint font-normal">(JSON)</span>
             </label>
@@ -690,6 +734,11 @@ export default function TracesPage() {
           </div>
         </div>
 
+        </FilterGroup>
+        <FilterGroup title="快捷筛选">
+          <TraceQuickFilters traces={traces} onPick={applyQuickFilter} />
+        </FilterGroup>
+
         {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
         <FilterTags
           tags={filterTags}
@@ -718,6 +767,10 @@ export default function TracesPage() {
           </div>
         )}
       </div>
+        </div>
+
+        {/* 右侧结果区 */}
+        <div className="min-w-0 flex-1">
 
       {/* Scatter Plot（搜索到结果后显示） */}
       {scatterOption && traces.length > 0 && (
@@ -785,22 +838,47 @@ export default function TracesPage() {
         </div>
       )}
 
-      {/* Trace Detail (右侧抽屉) */}
-      <DetailDrawer
-        open={detailTrace !== null}
-        onClose={closeDetail}
-        width="wide"
-        hideHeader
-        suppressShellFloatingUI
-        bodyClassName="p-0 overflow-hidden bg-canvas"
-      >
-        {detailTrace && (
-          <TraceDetail
-            trace={detailTrace}
-            onClose={closeDetail}
+      {/* Trace Detail：右侧沉浸式抽屉 或 底部可拖拽分栏（偏好持久化） */}
+      {detailLayout === 'side' ? (
+        <DetailDrawer
+          open={detailTrace !== null}
+          onClose={closeDetail}
+          width="wide"
+          hideHeader
+          suppressShellFloatingUI
+          bodyClassName="p-0 overflow-hidden bg-canvas"
+        >
+          {detailTrace && (
+            <TraceDetail
+              trace={detailTrace}
+              onClose={closeDetail}
+              layout="side"
+              onLayoutChange={changeDetailLayout}
+            />
+          )}
+        </DetailDrawer>
+      ) : detailTrace && (
+        <div
+          data-slot="trace-bottom-pane"
+          className="fixed bottom-0 left-0 right-0 z-[70] flex flex-col border-t border-line bg-canvas shadow-2xl"
+          style={{ height: `${bottomPaneHeight}px` }}
+        >
+          <div
+            data-slot="trace-bottom-resize"
+            onPointerDown={startBottomResize}
+            className="h-2 flex-shrink-0 cursor-ns-resize bg-line hover:bg-primary-400 transition-colors"
+            title="拖拽调整分栏高度"
           />
-        )}
-      </DetailDrawer>
+          <div className="min-h-0 flex-1">
+            <TraceDetail
+              trace={detailTrace}
+              onClose={closeDetail}
+              layout="bottom"
+              onLayoutChange={changeDetailLayout}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Results List */}
       {traces.length > 0 && (
@@ -846,6 +924,8 @@ export default function TracesPage() {
           />
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

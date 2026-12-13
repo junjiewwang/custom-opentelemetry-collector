@@ -1083,3 +1083,88 @@ test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) =
   await page.getByRole('button', { name: /Find Traces/ }).click();
   await expect(page.getByText(/invalid TraceQL query/)).toBeVisible({ timeout: 10_000 });
 });
+
+const TRACE_FIXTURE = {
+  traceId: 'abcdef1234567890abcdef1234567890', durationNano: '1000000', spanCount: 2,
+  serviceCount: 1, rootServiceName: 'svc-a', rootSpanName: '/v1/traces',
+  spans: [
+    { traceId: 'abcdef1234567890abcdef1234567890', spanId: 's1', name: '/v1/traces',
+      kind: 'SPAN_KIND_SERVER', startTimeUnixNano: String(Date.now() * 1_000_000),
+      endTimeUnixNano: String(Date.now() * 1_000_000 + 600_000), serviceName: 'svc-a' },
+    { traceId: 'abcdef1234567890abcdef1234567890', spanId: 's2', parentSpanId: 's1',
+      name: 'receiver/agent_gateway/TraceDataReceived', kind: 'SPAN_KIND_INTERNAL',
+      startTimeUnixNano: String(Date.now() * 1_000_000 + 200_000),
+      endTimeUnixNano: String(Date.now() * 1_000_000 + 1_000_000), serviceName: 'svc-a' },
+  ],
+};
+
+function mockTraces(page: Page, requests: string[]) {
+  return page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      requests.push(u.search);
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [TRACE_FIXTURE], total: 1 }) });
+    }
+    if (/^\/api\/v2\/observability\/traces\/[^/]+$/.test(u.pathname)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(TRACE_FIXTURE) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+}
+
+/** 左侧筛选栏：分组折叠、位置固定、快捷筛选点击即写条件并重查。 */
+test('Traces 左侧筛选栏：分组折叠与快捷筛选点击即查', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests);
+  await page.goto('/ui/traces?service=svc-a&lookback=1h');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+
+  const sidebar = page.locator('[data-slot="trace-filter-sidebar"]');
+  const box = await sidebar.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeLessThan(400); // 固定在左侧，不是顶部大表单
+  expect(box!.width).toBeLessThanOrEqual(320);
+  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(3);
+
+  // 高级条件默认折叠，展开后才出现输入
+  const groups = page.locator('[data-slot="filter-group"]');
+  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(0);
+  await groups.nth(1).getByRole('button').first().click();
+  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(1);
+
+  const before = requests.length;
+  const quick = page.locator('[data-slot="trace-quick-filter"]').first();
+  await expect(quick).toBeVisible();
+  await quick.click();
+  await expect(page).toHaveURL(/operation=/);
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(requests.at(-1)).get('operation')).toBeTruthy();
+});
+
+/** 详情抽屉：鸟瞰图、布局偏好切换与刷新读回。 */
+test('Traces 详情抽屉：鸟瞰图与布局偏好持久化', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests);
+  const tid = TRACE_FIXTURE.traceId;
+  await page.goto(`/ui/traces?traceID=${tid}`);
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+
+  const minimap = page.locator('[data-slot="trace-minimap"]');
+  await expect(minimap).toBeVisible();
+  await expect(page.locator('[data-slot="trace-minimap-bar"]')).toHaveCount(2);
+  await page.locator('[data-slot="trace-layout-switch"] [data-layout="bottom"]').click();
+  await expect(page.locator('[data-slot="trace-bottom-pane"]')).toBeVisible();
+  await expect(minimap).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-slot="trace-bottom-pane"]')).toBeVisible();
+  await page.locator('[data-slot="trace-layout-switch"] [data-layout="side"]').click();
+  await expect(page.locator('[data-slot="trace-bottom-pane"]')).toHaveCount(0);
+});
