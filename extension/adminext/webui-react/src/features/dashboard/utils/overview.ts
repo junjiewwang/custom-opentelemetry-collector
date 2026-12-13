@@ -67,13 +67,13 @@ export function traceBuckets(traces: TraceListItem[], bucketMs?: number): TraceB
   return result.slice(-120);
 }
 
-export function signalSummary(traces: TraceListItem[], logStats: LogStats | null): SignalSummary {
+export function signalSummary(traces: TraceListItem[], logStats: LogStats | null, traceTotal?: number): SignalSummary {
   const severity = logStats?.severityCounts ?? {};
   const warnCount = Object.entries(severity)
     .filter(([key]) => /warn|error|fatal/i.test(key))
     .reduce((sum, [, count]) => sum + count, 0);
   return {
-    traceCount: traces.length,
+    traceCount: traceTotal ?? traces.length,
     errorCount: traces.filter(t => t.hasError).length,
     logTotal: logStats?.totalCount ?? 0,
     warnCount,

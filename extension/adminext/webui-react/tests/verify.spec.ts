@@ -611,7 +611,7 @@ test('跨信号下钻：日志 Trace ID 链接经 router 跳转并携带 referer
 });
 
 /** 概览指标卡的落点与上下文由 drilldown 契约统一构造，目标页可返回来源。 */
-test('Dashboard 概览卡下钻带 metric 与 referer 且目标页可返回', async ({ page }) => {
+test('Dashboard 概览卡下钻带 referer 且目标页可返回', async ({ page }) => {
   await signIn(page);
   await page.goto('/ui/dashboard');
   await page.waitForLoadState('networkidle');
@@ -621,7 +621,8 @@ test('Dashboard 概览卡下钻带 metric 与 referer 且目标页可返回', as
 
   await cards.first().click();
   await expect(page).toHaveURL(/\/ui\/apps\?/);
-  await expect(page).toHaveURL(/metric=total_apps/);
+  // 统计卡是全局控制面数据，下钻不再带未被消费的 metric 假上下文
+  await expect(page).not.toHaveURL(/metric=/);
   await expect(page).toHaveURL(/referer=/);
   await expect(page.locator('[data-slot="referer-back"]')).toBeVisible();
   await page.locator('[data-slot="referer-back"]').click();
@@ -1902,4 +1903,50 @@ test('Metrics Dashboard 面板网格：编辑、变量与视图持久化', async
   await page.reload();
   await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
   await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '1');
+});
+
+/** Dashboard 口径标注、下钻上下文落地、统计卡全局语义与旧区块折叠。 */
+test('Dashboard 口径统一：真实总量、metric 上下文与信息层次', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const serviceCalls: string[] = [];
+  await page.route('**/api/v2/observability/traces/services**', route => {
+    serviceCalls.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+  });
+  await page.route('**/api/v2/observability/traces?**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ traces: [TRACE_FIXTURE], total: 137 }) }));
+  await page.route('**/api/v2/observability/logs/stats**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"totalCount":420,"severityCounts":{"info":400,"warn":20}}' }));
+
+  await page.goto('/ui/dashboard');
+  await expect(page.locator('[data-slot="overview-pill"]').first()).toBeVisible({ timeout: 10_000 });
+  // 胶囊用后端真实 total，而不是采样条数
+  await expect(page.locator('[data-slot="overview-pill"][data-metric="traces"]')).toContainText('137');
+  await expect(page.locator('[data-slot="overview-pill"][data-metric="logs"]')).toContainText('420');
+  await expect(page.locator('[data-slot="overview-scope-hint"]')).toContainText('后端返回的当前时间窗总量');
+  await expect(page.locator('[data-slot="dashboard-stats-scope"]')).toContainText('不随顶部应用筛选变化');
+  // 旧区块默认折叠
+  await expect(page.locator('[data-slot="dashboard-legacy-toggle"]')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('Quick Actions')).toHaveCount(0);
+  await page.locator('[data-slot="dashboard-legacy-toggle"]').click();
+  await expect(page.locator('[data-slot="dashboard-legacy-toggle"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('Quick Actions')).toBeVisible();
+
+  // App 落位前不发无 app_id 的候选请求
+  expect(serviceCalls.length).toBeGreaterThan(0);
+  expect(serviceCalls.every(q => new URLSearchParams(q).get('app_id'))).toBe(true);
+
+  // 胶囊下钻的 metric 上下文在目标页被消费并可单独清除
+  await page.locator('[data-slot="overview-pill"][data-metric="logs"]').click();
+  await expect(page).toHaveURL(/metric=log_count/);
+  const ctx = page.locator('[data-slot="drilldown-context"]');
+  await expect(ctx).toContainText('Logs');
+  await page.locator('[data-slot="drilldown-context-clear"]').click();
+  await expect(ctx).toHaveCount(0);
+  await expect(page).not.toHaveURL(/metric=/);
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect(page).toHaveURL(/referer=/);
 });

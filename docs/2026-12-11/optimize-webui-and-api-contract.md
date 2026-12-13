@@ -2985,3 +2985,57 @@ seriesLimit / app_id。缺的是「可增删、可保存的面板定义」这一
   用户仍可能选到无序列的指标，此时显示中性 `No data`。
 - 默认面板只在 localStorage 无已存视图时生效；面板拖拽排序、URL 分享、
   Service 候选随 App 刷新等第二梯队项本批未动。
+
+## 第四十四批：Dashboard 数据口径、下钻上下文与信息层次统一
+
+### 起因：Dashboard 页真实交互审计
+
+Traces / Logs / Metrics 各做过一次逐项审计都挖出真问题，Dashboard 是唯一还没做过的核心观测页。
+真实页面审计发现：
+
+| 现象 | 问题 |
+|---|---|
+| 胶囊 `Traces 100` / `Logs 10,000` 并排 | `limit=1000` 后端返回 100 条，Traces 用采样条数；Logs 用 `/logs/stats` 全窗口总量，口径不同却长得一样 |
+| 切到「近 15 分钟」 | Logs/Warn 变 0、Traces 仍 100（上限不是真实条数） |
+| 胶囊/Top5/统计卡下钻 | URL 带 `metric=...`，目标页从未消费（累积边界记了多批） |
+| App 切到 `test102` | 胶囊/Top5/图表正确空态，统计卡仍是全局 3 个应用 |
+| 首屏 | `/traces/services` 发两次（不带/带 app_id）；Quick Actions / System Info / Health Overview 三个旧区块与新信息层次并存 |
+
+### 改动
+
+- `useObservabilityOverview` 增加 `traceTotal`（`searchTraces.total`）与 `enabled` 门控；
+  `signalSummary` 用真实 total 生成胶囊，胶囊区新增 `overview-scope-hint` 明确
+  「趋势与高频接口基于最近 N 条采样；胶囊为后端返回的当前时间窗总量（Traces 受聚合上限影响）」。
+  门控由 `appsLoading` 驱动，避免 App 落位前先发无 `app_id` 的候选请求。
+- 新增 `DrilldownContext` 组件：Traces / Logs 页消费 `metric` 参数，显示
+  「来自 Dashboard 的「X」指标上下文」提示条，可单独清除该键而不影响其它筛选与 referer。
+  统计卡下钻不再带未被消费的 `metric`（只保留 referer），消除假上下文。
+- 统计卡区新增 `dashboard-stats-scope`：「全局控制面统计 · 不随顶部应用筛选变化」，
+  如实说明 `getDashboard()` 是 Redis 全局统计、无 app_id 维度，不改后端。
+- Quick Actions / System Info / Health Overview 三个旧区块收进默认折叠的
+  「系统信息与快捷入口」区（`dashboard-legacy-toggle`），保持「胶囊 → 图表 → Top5 → 下钻」首屏层次，内容仍可达。
+- 测试同步：统计卡下钻用例改为断言无 `metric`；新增 1 条综合护栏覆盖真实总量、口径说明、
+  全局标注、折叠、候选请求带 app_id、下钻上下文显示与清除。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **75/75 通过**（新增 1 条综合护栏） |
+| Go 测试 / `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | 胶囊 `Traces 100` / `Logs 10,000` / `Warn·Error 437` 与说明「最近 100 条采样…后端返回的当前时间窗总量（Traces 受聚合上限影响）」；全局标注可见；旧区块默认折叠（`aria-expanded=false`、Quick Actions 不在 DOM）、点击后可见；胶囊下钻到 Logs 显示「来自 Dashboard 的「Logs」指标上下文」，清除后 URL 无 `metric=` 且 `service`/`referer`/`app_id` 保留；`/traces/services` 只请求一次且带 `app_id`；0 console error |
+| 截图 | `/tmp/b46-dashboard-final.png` |
+| 负向验证 | 临时让 `signalSummary` 回到采样条数，严格重建后目标用例精确失败（胶囊期望 `137` 收到 `Traces1`）；恢复后 75/75 |
+
+### 本批边界（如实记录）
+
+- 后端 `searchTraces.total` 在当前 ES 部署仍受聚合上限影响（实测 `total=100`、返回 100 条），
+  所以文案如实写「受聚合上限影响」，不宣称是无限精确的全局计数。
+- 统计卡仍为全局数据，仅以标注消除语义误导；未给 `/dashboard/overview` 增加 app_id 维度。
+- `metric` 上下文只在 Traces / Logs 两个胶囊与 Top5 下钻目标页消费；管理页（/apps、/instances 等）
+  的下钻不再携带该参数。
+- 旧区块折叠状态是组件本地 state，不写 localStorage / URL。
+- 下一批方向：让 Metrics 更贴近 Grafana 呈现；本地 Grafana 12.2.0 运行在 `127.0.0.1:3000`
+  （`/api/health` ok，1Panel 容器 `1Panel-grafana-fncD`，已运行 5 周，用户说明其上配了 collector 数据源），
+  可作为页面呈现的参考取证来源。

@@ -5,7 +5,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import PageHeader from '@/components/PageHeader';
@@ -120,7 +120,9 @@ export default function DashboardPage() {
   }, [patch]);
 
   // 一个刷新 trigger 同时驱动计数卡与概览区，避免两套重取时序。
-  const overview = useObservabilityOverview(timeParams, appId);
+  const overview = useObservabilityOverview(timeParams, appId, !appsLoading);
+  // 下半部分旧区块默认折叠，保持「胶囊 → 图表 → Top5 → 下钻」的信息层次
+  const [legacyOpen, setLegacyOpen] = useState(false);
   const refreshCallback = useCallback(() => {
     void execute();
     overview.refresh();
@@ -165,6 +167,9 @@ export default function DashboardPage() {
           </div>
         }
       >
+        <div className="mb-2 text-xs text-ink-faint" data-slot="dashboard-stats-scope">
+          全局控制面统计 · 不随顶部应用筛选变化
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           {STAT_CARDS.map(card => (
             <div
@@ -173,9 +178,7 @@ export default function DashboardPage() {
               tabIndex={0}
               data-slot="dashboard-stat-card"
               data-metric={card.metric}
-              onClick={() => navigate(buildDrilldown(card.path, {
-                [DRILLDOWN.metric]: card.metric,
-              }, currentReferer()))}
+              onClick={() => navigate(buildDrilldown(card.path, {}, currentReferer()))}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
@@ -212,6 +215,21 @@ export default function DashboardPage() {
         timeRange={timeRange}
       />
 
+      {/* 下半部分：旧区块默认折叠，避免与概览信息层次争抢首屏 */}
+      <section className="mb-6" data-slot="dashboard-legacy-section">
+        <button
+          type="button"
+          data-slot="dashboard-legacy-toggle"
+          aria-expanded={legacyOpen}
+          onClick={() => setLegacyOpen(v => !v)}
+          className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink-soft hover:bg-canvas"
+        >
+          <i className="fas fa-cog text-ink-faint" />
+          系统信息与快捷入口
+          <i className={`fas fa-chevron-${legacyOpen ? 'up' : 'down'} ml-auto text-[10px] text-ink-faint`} />
+        </button>
+        {legacyOpen && (
+          <>
       {/* 下半部分：Quick Actions + 系统信息 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Quick Actions — 占 2 列 */}
@@ -367,6 +385,9 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }

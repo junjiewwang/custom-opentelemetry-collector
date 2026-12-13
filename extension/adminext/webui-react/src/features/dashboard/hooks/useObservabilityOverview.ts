@@ -23,6 +23,8 @@ export const OVERVIEW_TRACE_LIMIT = 1000;
 
 export interface OverviewData {
   service: string;
+  /** searchTraces 的真实总量；traces 只是采样结果，用于趋势/Top5 */
+  traceTotal: number;
   traces: TraceListItem[];
   logStats: LogStats | null;
 }
@@ -34,13 +36,14 @@ export interface UseObservabilityOverviewReturn {
   refresh: () => void;
 }
 
-export function useObservabilityOverview(time: TimeParams, appId = ''): UseObservabilityOverviewReturn {
+export function useObservabilityOverview(time: TimeParams, appId = '', enabled = true): UseObservabilityOverviewReturn {
   const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
+    if (!enabled) return;
     const id = ++seq.current;
     setLoading(true);
     setError(null);
@@ -60,6 +63,7 @@ export function useObservabilityOverview(time: TimeParams, appId = ''): UseObser
       if (id !== seq.current) return;
       setData({
         service,
+        traceTotal: tracesResp.total ?? (tracesResp.traces ?? []).length,
         traces: (tracesResp.traces ?? []).map(traceToListItem),
         logStats,
       });
@@ -68,7 +72,7 @@ export function useObservabilityOverview(time: TimeParams, appId = ''): UseObser
     } finally {
       if (id === seq.current) setLoading(false);
     }
-  }, [time.start, time.end, appId]);
+  }, [time.start, time.end, appId, enabled]);
 
   useEffect(() => {
     void load();

@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import PageTimeControls from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
+import DrilldownContext from '@/components/DrilldownContext';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
 import { FilterGroup } from '@/components/ui/filter-group';
@@ -276,6 +277,8 @@ export default function LogsPage() {
           />
         }
       />
+
+      <DrilldownContext />
 
       {/* 顶部查询栏：整条条件输入 + 生效条件汇总（放在标题行，不被浮层遮挡） */}
       <div className="rounded-lg shadow-sm border border-line bg-surface p-4" data-slot="log-query-bar">

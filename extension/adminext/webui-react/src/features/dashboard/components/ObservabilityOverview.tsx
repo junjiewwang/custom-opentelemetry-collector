@@ -39,7 +39,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
     return {
       top: topOperations(data.traces),
       buckets: traceBuckets(data.traces),
-      signals: signalSummary(data.traces, data.logStats),
+      signals: signalSummary(data.traces, data.logStats, data.traceTotal),
     };
   }, [data]);
 
@@ -101,7 +101,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
     <div data-slot="observability-overview" className="mb-6 space-y-4">
       {/* 健康度胶囊：数字即下钻入口 */}
       <div className="flex flex-wrap items-center gap-2" data-slot="overview-pills">
-        <span className="mr-1 text-xs text-ink-muted">{rangeLabel} 信号</span>
+        <span className="mr-1 text-xs text-ink-muted">{rangeLabel} 信号（当前时间窗总量）</span>
         {pills.map(pill => (
           <button
             key={pill.key}
@@ -116,6 +116,9 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
             <i className="fas fa-arrow-right text-[10px] text-ink-faint" />
           </button>
         ))}
+        <span className="w-full text-[11px] text-ink-faint" data-slot="overview-scope-hint">
+          趋势与高频接口基于最近 {data.traces.length} 条采样；胶囊为后端返回的当前时间窗总量（Traces 受聚合上限影响）。
+        </span>
         {signals.errorCount > 0 && (
           <button
             type="button"

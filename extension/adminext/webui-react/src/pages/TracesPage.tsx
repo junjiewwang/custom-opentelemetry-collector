@@ -24,6 +24,7 @@ import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import PageTimeControls from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
+import DrilldownContext from '@/components/DrilldownContext';
 import { useAppFilter } from '@/hooks/useAppFilter';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
@@ -719,6 +720,8 @@ export default function TracesPage() {
           />
         }
       />
+
+      <DrilldownContext />
 
       {/* 顶部查询栏：一长条常驻 TraceQL 语句；生效条件放在标题行，不被提示下拉遮挡 */}
       <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar">
