@@ -1,0 +1,71 @@
+/**
+ * LogSeverityFacet — 左栏多选 Severity 维度
+ *
+ * 与 Service/Operation facet 同构：自己显示已选值、可键入搜索、点击即写即查。
+ * Severity 天生多选，因此用 string[] 而非单选值。
+ */
+
+import { useMemo, useState } from 'react';
+import { SEVERITY_COLORS } from '@/types/log';
+
+export interface LogSeverityFacetProps {
+  options: string[];
+  selected: string[];
+  onToggle: (value: string) => void;
+}
+
+export function LogSeverityFacet({ options, selected, onToggle }: LogSeverityFacetProps) {
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? options.filter(o => o.toLowerCase().includes(q)) : options;
+  }, [options, query]);
+
+  return (
+    <div data-slot="log-severity-facet">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-ink-soft">Severity</span>
+        <span className="truncate text-[10px] text-ink-faint" data-slot="log-severity-selected">
+          已选：{selected.length ? selected.join(', ') : '全部'}
+        </span>
+      </div>
+      <div className="relative mb-1">
+        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-faint" />
+        <input
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          aria-label="搜索Severity候选值"
+          data-slot="log-severity-search"
+          placeholder="搜索Severity"
+          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-primary-500"
+        />
+      </div>
+      <div className="space-y-0.5 rounded-md border border-line bg-canvas p-1">
+        {filtered.length === 0 && <div className="px-1.5 py-1 text-[11px] text-ink-faint">没有匹配的候选值</div>}
+        {filtered.map(option => {
+          const isSelected = selected.includes(option);
+          return (
+            <button
+              key={option}
+              type="button"
+              data-slot="log-severity-option"
+              data-selected={isSelected}
+              aria-pressed={isSelected}
+              onClick={() => onToggle(option)}
+              className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] transition-colors ${
+                isSelected ? 'bg-primary-50 font-medium text-primary-700' : 'text-ink-soft hover:bg-surface'
+              }`}
+            >
+              <i className={`far ${isSelected ? 'fa-check-square' : 'fa-square'} text-[10px]`} />
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: SEVERITY_COLORS[option] || '#6b7280' }} />
+              <span>{option}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default LogSeverityFacet;

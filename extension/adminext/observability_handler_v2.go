@@ -421,7 +421,7 @@ func (h *obsV2Handlers) handleListLogFields(w http.ResponseWriter, r *http.Reque
 }
 
 // handleGetLogStats returns log statistics (counts, severity distribution, etc.).
-// GET /api/v2/observability/logs/stats?service=xxx&start=xxx&end=xxx&groupBy=severity
+// GET /api/v2/observability/logs/stats?service=xxx&start=xxx&end=xxx&groupBy=severity&app_id=xxx
 func (h *obsV2Handlers) handleGetLogStats(w http.ResponseWriter, r *http.Request) {
 	if h.logReader == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Log reader not available")
@@ -429,6 +429,7 @@ func (h *obsV2Handlers) handleGetLogStats(w http.ResponseWriter, r *http.Request
 	}
 
 	query := observabilitystorageext.LogStatsQuery{
+		AppID:       r.URL.Query().Get("app_id"),
 		ServiceName: r.URL.Query().Get("service"),
 		TimeRange:   parseTimeRange(r),
 		GroupBy:     r.URL.Query().Get("groupBy"),

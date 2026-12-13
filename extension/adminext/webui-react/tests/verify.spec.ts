@@ -719,7 +719,8 @@ test('筛选 Tag：Logs 单删条件会重新搜索并写回 URL', async ({ page
   await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
   const tags = page.locator('[data-slot="filter-tag"]');
   await expect(tags).toHaveCount(4);
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"]):not([data-slot="app-filter-select"])').first()).toHaveValue('svc-a');
+  // Service 由左栏 facet 承载，回显与 chip 必须一致
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -921,8 +922,8 @@ test('统一右上角时间控件：三页同形态且 Metrics 切范围写回 r
       if (c.getAttribute('title') === 'Refresh' || c.querySelector('[title="Refresh"]')) return 'refresh';
       return 'other';
     }));
-    // 允许 leading 辅助项（如 Logs 的结果计数）在前，末尾顺序必须固定
-    expect(order.length, `${path} 控件数量`).toBeLessThanOrEqual(4);
+    // 允许 leading 辅助项（App 选择 + Logs 的结果计数）在前，末尾顺序必须固定
+    expect(order.length, `${path} 控件数量`).toBeLessThanOrEqual(5);
     expect(order.slice(-3), `${path} 控件顺序`).toEqual(['time', 'auto', 'refresh']);
     await expect(group.locator('[data-slot="time-range-control"]')).toBeVisible();
     const box = await group.boundingBox();
@@ -1558,4 +1559,107 @@ test('候选服务接口失败才显示 Trace Storage Not Available', async ({ p
   await page.goto('/ui/traces?app_id=app-3');
   await expect(page.getByText('Trace Storage Not Available')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('当前应用暂无 Trace 数据')).toHaveCount(0);
+});
+
+/** Logs 三段式布局：首屏默认查询、左栏维度与结果区可视化。 */
+test('Logs 三段式布局：默认查询、筛选栏与结果可视化', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const searches: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' }));
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"totalCount":120,"severityCounts":{"error":3,"info":100,"warn":17}}' });
+    }
+    searches.push(u.search);
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: [{
+        id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+        severityNumber: 9, severityText: 'INFO', body: 'hello log',
+        serviceName: 'svc-a', attributes: [],
+      }], total: 1 }) });
+  });
+
+  await page.goto('/ui/logs');
+  // 首屏自动带默认条件查一次，不再等用户点「搜索」
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(new URLSearchParams(searches[0]!).get('app_id')).toBe('app-2');
+  await expect(page.locator('[data-slot="log-query-bar"]')).toBeVisible();
+  await expect(page.locator('[data-slot="log-query-input"]')).toBeVisible();
+  await expect(page.locator('[data-slot="log-filter-sidebar"]')).toBeVisible();
+  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="log-result-toolbar"]')).toBeVisible();
+  await expect(page.locator('[data-slot="log-result-row"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="log-severity-distribution"]')).toBeVisible();
+  await expect(page.locator('[data-slot="log-density"]')).toBeVisible();
+
+  // 左栏 Service facet 点击即写即查，Severity 多选写回 URL
+  const before = searches.length;
+  await page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]').first().click();
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(searches.at(-1)).get('service')).toBe('svc-a');
+
+  await page.locator('[data-slot="log-severity-option"]', { hasText: 'ERROR' }).click();
+  await expect(page).toHaveURL(/severity=ERROR/);
+  await expect(page.locator('[data-slot="log-severity-selected"]')).toContainText('ERROR');
+  await page.locator('[data-slot="log-severity-search"]').fill('WA');
+  await expect(page.locator('[data-slot="log-severity-option"]')).toHaveCount(1);
+});
+
+/** Logs 切换 Applications：清理失效条件、重查新 App、空态不误报存储不可用。 */
+test('Logs 应用切换清理筛选且空态区分原因', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"},{"id":"app-3","name":"gamma"}],"total":2}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: new URL(route.request().url()).searchParams.get('app_id') === 'app-2'
+        ? '{"data":[{"name":"svc-a"}]}' : '{"data":[]}' }));
+  const statRequests: string[] = [];
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      statRequests.push(u.search);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    searches.push(u.search);
+    const hasData = u.searchParams.get('app_id') === 'app-2';
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: hasData ? '{"logs":[],"total":0}' : '{"logs":[],"total":0}' });
+  });
+
+  await page.goto('/ui/logs?service=svc-a&query=boom');
+  await expect(page.locator('[data-filter-key="service"]')).toBeVisible();
+  const before = searches.length;
+  await page.locator('[data-slot="app-filter-select"]').selectOption('app-3');
+  await expect(page).toHaveURL(/app_id=app-3/);
+  await expect(page).not.toHaveURL(/service=/);
+  await expect(page).not.toHaveURL(/query=/);
+  await expect(page.locator('[data-filter-key="service"]')).toHaveCount(0);
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('全部');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(searches.at(-1)).get('app_id')).toBe('app-3');
+  expect(new URLSearchParams(searches.at(-1)).get('service')).toBeNull();
+  // 统计接口也必须按 App 过滤，否则会显示别的 App 的 Severity 分布
+  expect(new URLSearchParams(statRequests.at(-1)!).get('app_id')).toBe('app-3');
+  await expect(page.getByText('当前应用暂无日志数据')).toBeVisible();
+  await expect(page.getByText('日志存储不可用')).toHaveCount(0);
 });

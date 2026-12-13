@@ -1,127 +1,104 @@
 /**
- * Logs 页面 - 日志查询与可视化
+ * Logs 页面 — 借鉴链路追踪页已验证的三段式布局
  *
- * 功能：
- * - 搜索面板（全文搜索、Service、Severity、时间范围、TraceID）
- * - 日志列表（Timestamp、Severity、Service、Body）
- * - 日志详情展开（Attributes、Resource、Context）
- * - 统计面板（Severity 分布、时间直方图）
+ * 页头操作区（Applications + 时间控件）→ 顶部查询栏（全文条件 + 生效条件）
+ * → 左筛选栏（Service / Severity / Trace ID）+ 右结果区（分布、密度、结果列表）。
+ * 页面进入即带默认查询条件，切换 Applications 会清掉依赖旧 App 的筛选条件。
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import PageTimeControls from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
-import { useAppFilter } from '@/hooks/useAppFilter';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
-import { toTraceDetail, currentReferer, DRILLDOWN } from '@/lib/drilldown';
+import { FilterGroup } from '@/components/ui/filter-group';
+import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
+import { LogSeverityFacet } from '@/features/logs/LogSeverityFacet';
+import { LogDensityChart } from '@/features/logs/LogDensityChart';
+import { LogRow } from '@/features/logs/LogRow';
+import { useAppFilter } from '@/hooks/useAppFilter';
 import { useUrlState } from '@/hooks/useUrlState';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
-import type {
-  LogRecord,
-  LogSearchResult,
-  LogSearchParams,
-  LogStats,
-} from '@/types/log';
+import { DRILLDOWN } from '@/lib/drilldown';
+import type { LogSearchResult, LogSearchParams, LogStats } from '@/types/log';
 import { SEVERITY_COLORS } from '@/types/log';
-import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
-
-// ============================================================================
-// 常量
-// ============================================================================
 
 const SEVERITY_OPTIONS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
-
 const PAGE_SIZE = 50;
-
-// ============================================================================
-// Component
-// ============================================================================
 
 export default function LogsPage() {
   const [searchParams] = useSearchParams();
   const { patch } = useUrlState();
-  // 全站共享的单选应用筛选：页头操作区统一，日志查询与统计按同一 app_id 过滤。
   const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
+  const appIdRef = useRef(appId);
+  appIdRef.current = appId;
 
-  // ========================================================================
-  // State
-  // ========================================================================
-
-  // Search form
+  // 筛选条件（与 URL 即状态契约保持一致）
   const [queryInput, setQueryInput] = useState(searchParams.get('query') || '');
   const [selectedService, setSelectedService] = useState(searchParams.get('service') || '');
   const [selectedSeverities, setSelectedSeverities] = useState<string[]>(
     searchParams.get('severity')?.split(',').filter(Boolean) || [],
   );
   const [traceIdInput, setTraceIdInput] = useState(searchParams.get('traceId') || '');
-  // 时间范围与 Traces/Metrics 共用单一事实源（预设 + custom_ 绝对范围编码）
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '1h',
   );
 
-  // Results
   const [result, setResult] = useState<LogSearchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
-
-  // Detail
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
-
-  // Stats
   const [stats, setStats] = useState<LogStats | null>(null);
 
-  // Available services (from trace services endpoint or log fields)
-  // 深链里的 service 先作为可选项，避免「筛选 Tag 已选中、下拉框显示全部」的矛盾。
   const [services, setServices] = useState<string[]>(() => {
     const fromURL = searchParams.get('service');
     return fromURL ? [fromURL] : [];
   });
-
-  // Availability check
-  const [logsAvailable, setLogsAvailable] = useState<boolean | null>(null);
-
+  // 只有候选接口失败才是「存储不可用」；app-scoped 返回空列表只是该应用无数据。
+  const [servicesUnavailable, setServicesUnavailable] = useState(false);
+  const [pendingTagSearch, setPendingTagSearch] = useState(false);
   const searchTriggeredRef = useRef(false);
 
   // ========================================================================
-  // Load services on mount
+  // 候选 Service 列表（按共享 App 与时间窗）
   // ========================================================================
 
   useEffect(() => {
-    // 尝试获取 log services（复用 trace services 接口）
-    apiClient.getTraceServices(undefined, undefined, appId)
+    if (appsLoading) return;
+    const requestApp = appIdRef.current;
+    let cancelled = false;
+    void apiClient.getTraceServices(String(timeParams.start), String(timeParams.end), requestApp)
       .then(res => {
-        if (res.data) {
-          // 合并而非覆盖：接口响应可能晚于深链初始化，且不一定包含深链的 service。
-          setServices(prev => Array.from(new Set([
-            ...prev, ...res.data.map(s => s.name),
-          ])).sort());
-        }
-        setLogsAvailable(true);
+        if (cancelled || requestApp !== appIdRef.current) return;
+        setServicesUnavailable(false);
+        const fromURL = searchParams.get('service');
+        setServices(prev => Array.from(new Set([
+          ...prev.filter(v => v !== fromURL),
+          ...(res.data ?? []).map(s => s.name),
+          ...(fromURL ? [fromURL] : []),
+        ])).sort());
       })
       .catch(() => {
-        // Fallback: try log fields
-        setLogsAvailable(true);
+        if (cancelled || requestApp !== appIdRef.current) return;
+        setServicesUnavailable(true);
       });
-  }, [appId]);
+    return () => { cancelled = true; };
+  }, [timeParams.start, timeParams.end, appId, appsLoading, searchParams]);
 
   // ========================================================================
-  // Search
+  // 查询
   // ========================================================================
 
   const doSearch = useCallback(async (page: number = 0) => {
     setLoading(true);
     setError('');
-
-    const start = timeParams.start;
-    const end = timeParams.end;
 
     const params: LogSearchParams = {
       app_id: appId || undefined,
@@ -129,8 +106,8 @@ export default function LogsPage() {
       service: selectedService || undefined,
       severity: selectedSeverities.length > 0 ? selectedSeverities.join(',') : undefined,
       traceId: traceIdInput || undefined,
-      start,
-      end,
+      start: timeParams.start,
+      end: timeParams.end,
       limit: PAGE_SIZE,
       offset: page * PAGE_SIZE,
     };
@@ -141,17 +118,17 @@ export default function LogsPage() {
         apiClient.getLogStats({
           app_id: appId || undefined,
           service: selectedService || undefined,
-          start,
-          end,
+          start: timeParams.start,
+          end: timeParams.end,
           groupBy: 'severity',
         }),
       ]);
       setResult(searchResult);
       setStats(statsResult);
       setCurrentPage(page);
-      setLogsAvailable(true);
+      setExpandedLogId(null);
 
-      // 只改筛选条件相关的键，保留 referer 等下钻上下文（原实现用整体覆盖会清掉它们）
+      // 只改筛选条件相关的键，保留 referer 等下钻上下文（整体覆盖会清掉它们）
       patch({
         query: queryInput || null,
         service: selectedService || null,
@@ -161,38 +138,37 @@ export default function LogsPage() {
       });
     } catch (err: unknown) {
       const e = err as { status?: number; message?: string };
-      if (e.status === 503) {
-        setLogsAvailable(false);
-      } else {
-        setError(e.message || 'Failed to search logs');
-      }
+      if (e.status === 503) setServicesUnavailable(true);
+      else setError(e.message || 'Failed to search logs');
     } finally {
       setLoading(false);
     }
-  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange, timeParams.start, timeParams.end, patch, appId]);
+  }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange,
+    timeParams.start, timeParams.end, patch, appId]);
 
-  // Auto-search on initial load if URL has params
+  // 页面进入即带默认查询条件：当前 App + 默认时间窗，深链条件由 state 初值带进来。
   useEffect(() => {
-    if (!searchTriggeredRef.current && searchParams.has('service')) {
-      searchTriggeredRef.current = true;
-      doSearch();
-    }
-  }, [searchParams, doSearch]);
+    if (appsLoading || searchTriggeredRef.current) return;
+    searchTriggeredRef.current = true;
+    void doSearch();
+  }, [appsLoading, doSearch]);
 
-  // ========================================================================
-  // 筛选条件回显与单删
-  // ========================================================================
-
-  const [pendingTagSearch, setPendingTagSearch] = useState(false);
-
-  // 依赖 doSearch（它本身依赖全部筛选 state），保证 state 落位后才发起新查询，
-  // 不用 setTimeout 猜测时序；doSearch 内部会把生效条件写回 URL。
+  // 单删 Tag / 时间范围 / App 切换后按最新条件真实重查一次。
   useEffect(() => {
     if (pendingTagSearch) {
       setPendingTagSearch(false);
       void doSearch(0);
     }
   }, [pendingTagSearch, doSearch]);
+
+  const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(
+    useCallback(() => { void doSearch(currentPage); }, [doSearch, currentPage]),
+    'off',
+  );
+
+  // ========================================================================
+  // 生效条件回显与单删
+  // ========================================================================
 
   const filterTags: FilterTagItem[] = useMemo(() => {
     const items: FilterTagItem[] = [];
@@ -203,71 +179,70 @@ export default function LogsPage() {
     return items;
   }, [queryInput, selectedService, selectedSeverities, traceIdInput]);
 
-  /** 时间范围变化后按最新 timeParams 真实重查一次（与单删 Tag 复用同一机制）。 */
-  const handleTimeRangeChange = useCallback((value: string) => {
-    setTimeRange(value);
-    setPendingTagSearch(true);
-  }, []);
-
-  /** 手动刷新与自动刷新共用同一条重查链。 */
-  const refreshCallback = useCallback(() => { void doSearch(0); }, [doSearch]);
-  const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshCallback, 'off');
-
-  const removeLogFilter = useCallback((key: string) => {
+  const removeFilter = useCallback((key: string) => {
     switch (key) {
       case 'query': setQueryInput(''); break;
       case 'service': setSelectedService(''); break;
       case 'severity': setSelectedSeverities([]); break;
       case 'traceId': setTraceIdInput(''); break;
     }
+    patch({ [key]: null });
     setPendingTagSearch(true);
-  }, []);
+  }, [patch]);
 
-  const clearLogFilters = useCallback(() => {
+  const clearFilters = useCallback(() => {
     setQueryInput('');
     setSelectedService('');
     setSelectedSeverities([]);
     setTraceIdInput('');
+    patch({ query: null, service: null, severity: null, traceId: null });
+    setPendingTagSearch(true);
+  }, [patch]);
+
+  const handleTimeRangeChange = useCallback((value: string) => {
+    setTimeRange(value);
     setPendingTagSearch(true);
   }, []);
 
-  // ========================================================================
-  // Severity toggle
-  // ========================================================================
-
-  const toggleSeverity = (severity: string) => {
+  const toggleSeverity = useCallback((severity: string) => {
     setSelectedSeverities(prev =>
-      prev.includes(severity)
-        ? prev.filter(s => s !== severity)
-        : [...prev, severity],
+      prev.includes(severity) ? prev.filter(s => s !== severity) : [...prev, severity],
     );
-  };
+    setPendingTagSearch(true);
+  }, []);
 
-  // ========================================================================
-  // Render: Not Available
-  // ========================================================================
+  /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
+  const changeApp = useCallback((id: string) => {
+    if (id === appId) return;
+    selectApp(id, {
+      app_id: id,
+      query: null,
+      service: null,
+      severity: null,
+      traceId: null,
+    });
+    setQueryInput('');
+    setSelectedService('');
+    setSelectedSeverities([]);
+    setTraceIdInput('');
+    setServices([]);
+    setResult(null);
+    setStats(null);
+    setError('');
+    setPendingTagSearch(true);
+  }, [appId, selectApp]);
 
-  if (logsAvailable === false) {
-    return (
-      <div className="p-6">
-        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-yellow-800">
-          <h3 className="font-semibold text-lg mb-2">日志查询不可用</h3>
-          <p className="text-sm">
-            日志查询需要配置 <code className="bg-yellow-100 px-1 rounded">observability.storage_extension</code>。
-            请确保 observabilitystorageext 扩展已启用并正确配置。
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const severityEntries = useMemo(() => {
+    const counts = stats?.severityCounts ?? {};
+    return Object.entries(counts)
+      .map(([sev, count]) => ({ sev: sev.toUpperCase(), count }))
+      .sort((a, b) => SEVERITY_OPTIONS.indexOf(a.sev) - SEVERITY_OPTIONS.indexOf(b.sev));
+  }, [stats]);
 
-  // ========================================================================
-  // Render
-  // ========================================================================
+  const noDataForApp = !servicesUnavailable && services.length === 0 && !appsLoading;
 
   return (
     <div className="p-6 space-y-4">
-      {/* Page Header */}
       <PageHeader
         title="日志查询"
         icon="fas fa-file-alt"
@@ -277,7 +252,7 @@ export default function LogsPage() {
           <PageTimeControls
             value={timeRange}
             onChange={handleTimeRangeChange}
-            onRefresh={refreshCallback}
+            onRefresh={() => void doSearch(currentPage)}
             refreshInterval={refreshInterval}
             onRefreshIntervalChange={setRefreshInterval}
             leading={
@@ -286,7 +261,7 @@ export default function LogsPage() {
                   apps={apps}
                   value={appId}
                   loading={appsLoading}
-                  onChange={id => { selectApp(id); setPendingTagSearch(true); }}
+                  onChange={changeApp}
                 />
                 {stats && (
                   <span className="text-sm text-ink-muted whitespace-nowrap">
@@ -299,326 +274,173 @@ export default function LogsPage() {
         }
       />
 
-      {/* Search Panel */}
-      <div className="bg-surface rounded-lg shadow-sm border border-line p-4 space-y-3">
-        {/* Row 1: Query + Service */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-ink-soft mb-1">
-              全文搜索
-            </label>
-            <input
-              type="text"
-              value={queryInput}
-              onChange={e => setQueryInput(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && doSearch()}
-              placeholder="输入关键词搜索日志内容..."
-              className="w-full px-3 py-2 border border-line rounded-md
-                bg-surface text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-ink-soft mb-1">
-              Service
-            </label>
-            <select
-              value={selectedService}
-              onChange={e => setSelectedService(e.target.value)}
-              className="w-full px-3 py-2 border border-line rounded-md
-                bg-surface text-sm"
-            >
-              <option value="">全部 Service</option>
-              {services.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
+      {/* 顶部查询栏：整条条件输入 + 生效条件汇总（放在标题行，不被浮层遮挡） */}
+      <div className="rounded-lg shadow-sm border border-line bg-surface p-4" data-slot="log-query-bar">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <label className="text-xs font-medium text-ink-soft" htmlFor="log-query-input">日志查询</label>
+          <FilterTags tags={filterTags} onRemove={removeFilter} onClear={clearFilters} label="生效条件" />
         </div>
-
-        {/* Row 2: Severity + TraceID（时间范围统一在页头右上角） */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-ink-soft mb-1">
-              Severity
-            </label>
-            <div className="flex flex-wrap gap-1">
-              {SEVERITY_OPTIONS.map(sev => (
-                <button
-                  key={sev}
-                  onClick={() => toggleSeverity(sev)}
-                  className={`px-2 py-0.5 text-xs rounded-full border transition-colors ${
-                    selectedSeverities.includes(sev)
-                      ? 'text-white border-transparent'
-                      : 'text-ink-soft border-line hover:border-gray-400'
-                  }`}
-                  style={selectedSeverities.includes(sev) ? { backgroundColor: SEVERITY_COLORS[sev] || '#6b7280' } : {}}
-                >
-                  {sev}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-ink-soft mb-1">
-              Trace ID
-            </label>
-            <input
-              type="text"
-              value={traceIdInput}
-              onChange={e => setTraceIdInput(e.target.value)}
-              placeholder="按 Trace ID 关联..."
-              className="w-full px-3 py-2 border border-line rounded-md
-                bg-surface text-sm"
-            />
-          </div>
-        </div>
-
-        {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
-        <FilterTags
-          tags={filterTags}
-          onRemove={removeLogFilter}
-          onClear={clearLogFilters}
-        />
-
-        {/* Search Button */}
-        <div className="flex justify-end">
+        <div className="flex gap-2">
+          <input
+            id="log-query-input"
+            type="text"
+            value={queryInput}
+            onChange={e => setQueryInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && void doSearch()}
+            placeholder="输入关键词搜索日志内容..."
+            aria-label="日志查询条件"
+            data-slot="log-query-input"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+          />
           <button
-            onClick={() => doSearch(0)}
+            type="button"
+            data-slot="log-query-run"
+            onClick={() => void doSearch()}
             disabled={loading}
-            className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md
-              hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed
-              transition-colors"
+            className="flex-shrink-0 rounded-lg bg-primary-600 px-5 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
           >
-            {loading ? '搜索中...' : '搜索'}
+            <i className="fas fa-play text-xs mr-1.5" />搜索
           </button>
         </div>
-      </div>
-
-      {/* Stats Bar */}
-      {stats && stats.severityCounts && Object.keys(stats.severityCounts).length > 0 && (
-        <div className="bg-surface rounded-lg shadow-sm border border-line p-3">
-          <div className="flex items-center gap-4 text-sm">
-            <span className="text-ink-muted font-medium">Severity 分布:</span>
-            {Object.entries(stats.severityCounts)
-              .sort(([a], [b]) => (SEVERITY_OPTIONS.indexOf(a) - SEVERITY_OPTIONS.indexOf(b)))
-              .map(([sev, count]) => (
-                <span
-                  key={sev}
-                  className="flex items-center gap-1"
-                >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: SEVERITY_COLORS[sev] || '#6b7280' }}
-                  />
-                  <span className="text-ink-soft">{sev}: {count.toLocaleString()}</span>
-                </span>
-              ))}
+        {error && (
+          <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
+            {error}
           </div>
-        </div>
-      )}
-
-      {/* Error */}
-      {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
-      {/* Results */}
-      {result && result.logs.length > 0 ? (
-        <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush>
-          {/* Log list */}
-          <div className="divide-y divide-gray-100">
-            {result.logs.map(log => (
-              <LogRow
-                key={log.id}
-                log={log}
-                expanded={expandedLogId === log.id}
-                onToggle={() => setExpandedLogId(expandedLogId === log.id ? null : log.id)}
-              />
-            ))}
-          </div>
-
-          {/* Pagination */}
-          {result.total > PAGE_SIZE && (
-            <div className="px-4 py-3 border-t border-line flex items-center justify-between">
-              <span className="text-sm text-ink-muted">
-                第 {currentPage * PAGE_SIZE + 1} - {Math.min((currentPage + 1) * PAGE_SIZE, result.total)} 条，
-                共 {result.total.toLocaleString()} 条
-              </span>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => doSearch(currentPage - 1)}
-                  disabled={currentPage === 0 || loading}
-                  className="px-3 py-1 text-sm border border-line rounded
-                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-canvas"
-                >
-                  上一页
-                </button>
-                <button
-                  onClick={() => doSearch(currentPage + 1)}
-                  disabled={(currentPage + 1) * PAGE_SIZE >= result.total || loading}
-                  className="px-3 py-1 text-sm border border-line rounded
-                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-canvas"
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
-          )}
-        </PanelCard>
-      ) : result && result.logs.length === 0 ? (
-        <EmptyState
-          icon="📋"
-          title="未找到日志"
-          description="调整搜索条件后重试"
-        />
-      ) : !loading && !error && (
-        <EmptyState
-          icon="🔍"
-          title="搜索日志"
-          description="输入查询条件后点击搜索按钮"
-        />
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// Log Row Component
-// ============================================================================
-
-interface LogRowProps {
-  log: LogRecord;
-  expanded: boolean;
-  onToggle: () => void;
-}
-
-function LogRow({ log, expanded, onToggle }: LogRowProps) {
-  const timestamp = formatTimestamp(log.timeUnixNano);
-
-  return (
-    <div className="group">
-      {/* Main row */}
-      <div
-        className="px-4 py-2 flex items-start gap-3 cursor-pointer hover:bg-canvas transition-colors"
-        onClick={onToggle}
-      >
-        {/* Severity badge */}
-        <span
-          className="flex-shrink-0 px-1.5 py-0.5 text-[10px] font-bold rounded text-white mt-0.5"
-          style={{ backgroundColor: SEVERITY_COLORS[log.severityText] || '#6b7280' }}
-        >
-          {log.severityText}
-        </span>
-
-        {/* Timestamp */}
-        <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-36">
-          {timestamp}
-        </span>
-
-        {/* Service */}
-        <span className="flex-shrink-0 text-xs text-blue-600 font-medium mt-0.5 w-32 truncate">
-          {log.serviceName}
-        </span>
-
-        {/* Body */}
-        <span className="flex-1 text-sm text-ink truncate font-mono">
-          {log.body}
-        </span>
-
-        {/* Expand indicator */}
-        <span className="flex-shrink-0 text-ink-faint mt-0.5">
-          {expanded ? '▾' : '▸'}
-        </span>
-      </div>
-
-      {/* Expanded detail */}
-      {expanded && (
-        <div className="px-4 py-3 bg-canvas border-t border-gray-100">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            {/* Metadata */}
-            <div className="space-y-2">
-              <h4 className="font-medium text-ink-soft">元数据</h4>
-              <dl className="space-y-1">
-                <LogDetailField label="Log ID" value={log.id} mono />
-                <LogDetailField label="Timestamp" value={timestamp} />
-                <LogDetailField label="Service" value={log.serviceName} />
-                <LogDetailField label="Severity" value={`${log.severityText} (${log.severityNumber})`} />
-                {log.traceId && <LogDetailField label="Trace ID" value={log.traceId} mono link={toTraceDetail(log.traceId, currentReferer())} />}
-                {log.spanId && <LogDetailField label="Span ID" value={log.spanId} mono />}
-                {log.appId && <LogDetailField label="App ID" value={log.appId} />}
-              </dl>
-            </div>
-
-            {/* Body */}
-            <div className="space-y-2">
-              <h4 className="font-medium text-ink-soft">日志内容</h4>
-              <pre className="text-xs bg-surface border border-line rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap font-mono">
-                {log.body}
-              </pre>
-            </div>
-          </div>
-
-          {/* Attributes */}
-          {log.attributes && log.attributes.length > 0 && (
-            <div className="mt-3 space-y-1">
-              <h4 className="font-medium text-ink-soft text-sm">Attributes</h4>
-              <div className="flex flex-wrap gap-1">
-                {log.attributes.map(attr => (
-                  <span
-                    key={attr.key}
-                    className="inline-flex items-center px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded"
-                  >
-                    <span className="font-medium">{attr.key}:</span>
-                    <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Resource */}
-          {log.resource && log.resource.length > 0 && (
-            <div className="mt-3 space-y-1">
-              <h4 className="font-medium text-ink-soft text-sm">Resource</h4>
-              <div className="flex flex-wrap gap-1">
-                {log.resource.map(attr => (
-                  <span
-                    key={attr.key}
-                    className="inline-flex items-center px-2 py-0.5 text-xs bg-green-50 text-green-700 rounded"
-                  >
-                    <span className="font-medium">{attr.key}:</span>
-                    <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// Helper Components
-// ============================================================================
-
-function LogDetailField({ label, value, mono, link }: { label: string; value: string; mono?: boolean; link?: string }) {
-  const valueClass = `text-ink ${mono ? 'font-mono text-xs' : ''}`;
-  return (
-    <div className="flex">
-      <dt className="w-24 flex-shrink-0 text-ink-muted">{label}:</dt>
-      <dd className={valueClass}>
-        {link ? (
-          // 用 router Link 而非 <a href>：BrowserRouter basename="/ui" 需要由路由补前缀，
-          // 原生 href 会跳到根路径 /traces 造成死链。
-          <Link to={link} className="text-blue-600 hover:underline">{value}</Link>
-        ) : (
-          value
         )}
-      </dd>
+      </div>
+
+      <div className="flex flex-col lg:flex-row items-start gap-6">
+        {/* 左侧筛选栏：扁平维度，每个维度自带已选值与搜索 */}
+        <div
+          className="w-full lg:w-[300px] lg:flex-shrink-0 lg:sticky lg:top-6 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto lg:pr-1"
+          data-slot="log-filter-sidebar"
+        >
+          <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
+            <FilterGroup title="筛选条件">
+              <div className="grid grid-cols-1 gap-3">
+                <TraceFacetGroup
+                  facetKey="service"
+                  label="Service"
+                  options={services}
+                  selected={selectedService}
+                  onSelect={value => { setSelectedService(value ?? ''); setPendingTagSearch(true); }}
+                  emptyText={servicesUnavailable ? '服务接口不可用' : '暂无候选值'}
+                />
+                <LogSeverityFacet
+                  options={SEVERITY_OPTIONS}
+                  selected={selectedSeverities}
+                  onToggle={toggleSeverity}
+                />
+                <div>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Trace ID</label>
+                  <input
+                    type="text"
+                    value={traceIdInput}
+                    onChange={e => setTraceIdInput(e.target.value)}
+                    placeholder="按 Trace ID 关联..."
+                    data-slot="log-traceid-input"
+                    className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                  />
+                </div>
+              </div>
+            </FilterGroup>
+          </div>
+        </div>
+
+        {/* 右侧结果区 */}
+        <div className="min-w-0 flex-1">
+          {severityEntries.length > 0 && (
+            <PanelCard title="Severity 分布" description={`共 ${stats?.totalCount.toLocaleString() ?? 0} 条日志`}>
+              <div className="space-y-2" data-slot="log-severity-distribution">
+                {severityEntries.map(({ sev, count }) => (
+                  <div key={sev} className="flex items-center gap-2 text-xs">
+                    <span className="w-14 flex-shrink-0 text-ink-soft">{sev}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-canvas">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(2, (count / Math.max(1, stats?.totalCount ?? 1)) * 100)}%`,
+                          backgroundColor: SEVERITY_COLORS[sev] || '#6b7280',
+                        }}
+                      />
+                    </div>
+                    <span className="w-16 flex-shrink-0 text-right text-ink-muted tabular-nums">{count.toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            </PanelCard>
+          )}
+
+          {result && result.logs.length > 0 && (
+            <LogDensityChart logs={result.logs} start={timeParams.start} end={timeParams.end} />
+          )}
+
+          {result && result.logs.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="log-result-toolbar">
+              <span className="text-sm font-medium text-ink-soft">
+                Found {result.total.toLocaleString()} log{result.total !== 1 ? 's' : ''}
+              </span>
+            </div>
+          )}
+
+          {result && result.logs.length > 0 ? (
+            <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush>
+              <div className="divide-y divide-gray-100">
+                {result.logs.map(log => (
+                  <LogRow
+                    key={log.id}
+                    log={log}
+                    expanded={expandedLogId === log.id}
+                    onToggle={() => setExpandedLogId(expandedLogId === log.id ? null : log.id)}
+                  />
+                ))}
+              </div>
+              {result.total > PAGE_SIZE && (
+                <div className="px-4 py-3 border-t border-line flex items-center justify-between">
+                  <span className="text-sm text-ink-muted">
+                    第 {currentPage * PAGE_SIZE + 1} - {Math.min((currentPage + 1) * PAGE_SIZE, result.total)} 条，
+                    共 {result.total.toLocaleString()} 条
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => void doSearch(currentPage - 1)}
+                      disabled={currentPage === 0 || loading}
+                      className="px-3 py-1 text-sm border border-line rounded disabled:opacity-50 hover:bg-canvas"
+                    >上一页</button>
+                    <button
+                      onClick={() => void doSearch(currentPage + 1)}
+                      disabled={(currentPage + 1) * PAGE_SIZE >= result.total || loading}
+                      className="px-3 py-1 text-sm border border-line rounded disabled:opacity-50 hover:bg-canvas"
+                    >下一页</button>
+                  </div>
+                </div>
+              )}
+            </PanelCard>
+          ) : result && result.logs.length === 0 && !loading ? (
+            <div className="bg-surface rounded-lg shadow-sm border border-line">
+              <EmptyState
+                icon="fas fa-search"
+                title={noDataForApp ? '当前应用暂无日志数据' : '未找到日志'}
+                description={noDataForApp
+                  ? `应用「${apps.find(a => a.id === appId)?.name ?? (appId || '当前应用')}」在当前时间范围没有日志，可切换顶部应用或调整时间范围。`
+                  : '调整搜索条件或时间范围后重试'}
+                size="lg"
+              />
+            </div>
+          ) : servicesUnavailable && !loading && !result ? (
+            <div className="bg-surface rounded-lg shadow-sm border border-line">
+              <EmptyState
+                icon="fas fa-exclamation-triangle"
+                iconColor="text-yellow-500"
+                iconBg="bg-yellow-50"
+                title="日志存储不可用"
+                description="日志查询需要配置 observability_storage 扩展，或服务接口当前不可用。"
+                size="lg"
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

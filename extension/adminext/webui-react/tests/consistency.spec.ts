@@ -80,7 +80,8 @@ test('筛选回显：Logs 的 service chip 与下拉框值一致', async ({ page
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.goto('/ui/logs?service=svc-a&query=boom');
   await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"]):not([data-slot="app-filter-select"])').first()).toHaveValue('svc-a');
+  // Logs 的 Service 与 Traces 一样由 facet 承载，chip 与已选摘要必须一致
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
 });
 
 /** RED 图表点下钻的 ±5min 绝对窗口必须在 Traces 真正生效，不能退回默认 1h。 */

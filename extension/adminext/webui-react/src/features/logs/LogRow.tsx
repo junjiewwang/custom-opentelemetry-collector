@@ -1,0 +1,126 @@
+/**
+ * LogRow — 日志结果行与可展开详情
+ *
+ * 从旧 LogsPage 原样抽出，保持行的 DOM 与跨信号下钻链接不变。
+ */
+
+import { Link } from 'react-router-dom';
+import { toTraceDetail, currentReferer } from '@/lib/drilldown';
+import { SEVERITY_COLORS } from '@/types/log';
+import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
+import type { LogRecord } from '@/types/log';
+
+interface LogRowProps {
+  log: LogRecord;
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+export function LogRow({ log, expanded, onToggle }: LogRowProps) {
+  const timestamp = formatTimestamp(log.timeUnixNano);
+
+  return (
+    <div className="group" data-slot="log-result-row">
+      <div
+        className="px-4 py-2 flex items-start gap-3 cursor-pointer hover:bg-canvas transition-colors"
+        onClick={onToggle}
+      >
+        <span
+          className="flex-shrink-0 px-1.5 py-0.5 text-[10px] font-bold rounded text-white mt-0.5"
+          style={{ backgroundColor: SEVERITY_COLORS[log.severityText?.toUpperCase()] || '#6b7280' }}
+        >
+          {log.severityText}
+        </span>
+        <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-36">
+          {timestamp}
+        </span>
+        <span className="flex-shrink-0 text-xs text-blue-600 font-medium mt-0.5 w-32 truncate">
+          {log.serviceName}
+        </span>
+        <span className="flex-1 text-sm text-ink truncate font-mono">
+          {log.body}
+        </span>
+        <span className="flex-shrink-0 text-ink-faint mt-0.5">
+          {expanded ? '▾' : '▸'}
+        </span>
+      </div>
+
+      {expanded && (
+        <div className="px-4 py-3 bg-canvas border-t border-gray-100">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div className="space-y-2">
+              <h4 className="font-medium text-ink-soft">元数据</h4>
+              <dl className="space-y-1">
+                <LogDetailField label="Log ID" value={log.id} mono />
+                <LogDetailField label="Timestamp" value={timestamp} />
+                <LogDetailField label="Service" value={log.serviceName} />
+                <LogDetailField label="Severity" value={`${log.severityText} (${log.severityNumber})`} />
+                {log.traceId && <LogDetailField label="Trace ID" value={log.traceId} mono link={toTraceDetail(log.traceId, currentReferer())} />}
+                {log.spanId && <LogDetailField label="Span ID" value={log.spanId} mono />}
+                {log.appId && <LogDetailField label="App ID" value={log.appId} />}
+              </dl>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="font-medium text-ink-soft">日志内容</h4>
+              <pre className="text-xs bg-surface border border-line rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-all">
+                {log.body}
+              </pre>
+              {log.attributes && log.attributes.length > 0 && (
+                <div className="mt-3 space-y-1">
+                  <h4 className="font-medium text-ink-soft text-sm">Attributes</h4>
+                  <div className="flex flex-wrap gap-1">
+                    {log.attributes.map(attr => (
+                      <span
+                        key={attr.key}
+                        className="inline-flex items-center px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded"
+                      >
+                        <span className="font-medium">{attr.key}:</span>
+                        <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {log.resource && log.resource.length > 0 && (
+                <div className="mt-3 space-y-1">
+                  <h4 className="font-medium text-ink-soft text-sm">Resource</h4>
+                  <div className="flex flex-wrap gap-1">
+                    {log.resource.map(attr => (
+                      <span
+                        key={attr.key}
+                        className="inline-flex items-center px-2 py-0.5 text-xs bg-green-50 text-green-700 rounded"
+                      >
+                        <span className="font-medium">{attr.key}:</span>
+                        <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LogDetailField({ label, value, mono, link }: { label: string; value: string; mono?: boolean; link?: string }) {
+  const valueClass = `text-ink ${mono ? 'font-mono text-xs' : ''}`;
+  return (
+    <div className="flex">
+      <dt className="w-24 flex-shrink-0 text-ink-muted">{label}:</dt>
+      <dd className={valueClass}>
+        {link ? (
+          // 用 router Link 而非 <a href>：BrowserRouter basename="/ui" 需要由路由补前缀。
+          <Link to={link} className="text-blue-600 hover:underline">{value}</Link>
+        ) : (
+          value
+        )}
+      </dd>
+    </div>
+  );
+}
+
+export default LogRow;

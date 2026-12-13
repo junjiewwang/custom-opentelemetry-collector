@@ -2552,3 +2552,75 @@ trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间�
   若其它端点先失败会由查询栏的 error 展示，不落入这个空态。
 - 新 App 无候选服务时不自动发查询，也不自动切回有数据的应用；由空态文案引导。
 - 默认查询按 App 重置（同一 App 内用户主动清空筛选不会再次自动选服务）。
+
+## 第三十六批：Logs 页三段式重做（优化项主线第 1 项）
+
+### 起因与取证
+
+上一批分析结论：Traces / Dashboard 已闭环，页头统一操作区也已在 4 个观测页对齐，
+但 **Logs / Metrics 仍是旧表单形态、首屏空态**，是最明显的"不好的页面设计"。
+用户「开始实施优化项吧」→ 按建议主线先做 Logs 页。
+
+取证实测（1h 窗口）：`/logs` 返回 1028+ 条（行含 `attributes` / `resource` /
+`serviceName` / `appId`），`/logs/stats` 返回 `totalCount` / `severityCounts` /
+`serviceCounts`，**不返回 `timeHistogram`**（前端类型有但后端没填）。
+参考页的 `FilterTagSearch`（键值式复合筛选）与 `SpanColumnsSetting`（列设置持久化）
+本批只借鉴了"扁平维度 + 已选值 + 搜索"的形态，列设置留到后续。
+
+### 改动
+
+- `LogsPage` 重写为三段式：页头操作区（Applications + 时间控件）→ 顶部查询栏
+  （整条条件输入 + 搜索按钮 + 标题行的生效条件 tag）→ 左筛选栏（300px sticky、
+  可滚动，一个「筛选条件」组：Service facet 复用 `TraceFacetGroup`、Severity 多选
+  facet `LogSeverityFacet`、Trace ID 输入）+ 右结果区（Severity 分布条、时间密度图、
+  结果工具栏、日志行、分页、详情展开）。
+- **首屏默认查询**：当前 App + 默认时间窗自动查一次，不再显示「输入查询条件后点击搜索按钮」；
+  深链条件由 state 初值带入，URL 即状态、`referer` / `traceID` 下钻、单删 Tag、
+  时间范围归一等既有契约保持不变。
+- 抽出 `features/logs/LogRow.tsx`（保持行 DOM 与跨信号下钻链接）、
+  `LogSeverityFacet.tsx`、`LogDensityChart.tsx`；日志行 severity 颜色按大写规范化，
+  分布卡按 `severityCounts` 键大写规范化并着色。
+- **App 切换与空态复用第 35 批修好的契约**：`selectApp(id, clear)` 一次 patch 清
+  `query` / `service` / `severity` / `traceId`，候选请求带 `appIdRef` 竞态保护；
+  候选接口失败才显示「日志存储不可用」，app-scoped 空列表显示「当前应用暂无日志数据」。
+- **后端补一处真实缺口**：`handleGetLogStats` 构造 `LogStatsQuery` 时没读 `app_id`
+  （`LogStatsQuery.AppID` 与 ES 的 `indexPatternForRange` 本来就支持），
+  导致切到无索引 App 后 `/logs` 返回 0 条，但 `/logs/stats` 仍返回全局 1158 条、
+  Severity 分布卡与空态自相矛盾。补上 `AppID: r.URL.Query().Get("app_id")` 后一致。
+  该改动只在自有 observability 端点，不涉及 Tempo 兼容层。
+
+### 边实施边发现并修的问题
+
+- 旧 Logs 页的 Service 是 `<select>`，两处 e2e 断言 `select...toHaveValue('svc-a')`；
+  换成 facet 后改为 `[data-facet-key="service"] [data-slot="trace-facet-selected"]` 断言
+  （与第 32 批 Traces 一致）。
+- 「统一右上角时间控件：三页同形态」用例按 `page-time-controls` children 数断言 `<= 4`；
+  Logs 页 leading 现在是 App 选择 + 结果计数两个，合理上界改为 `<= 5`，末尾顺序断言不变。
+- 后端 stats 修复后真实页面复审：切到 `test003` 时 `/logs/stats` 从 1158 → 0，
+  分布卡与密度图一并消失，只留新空态；`console errors []`、同源 `4xx/5xx []`。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| Go 测试（含 storage 层）/ `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress） | **69/69 通过**（新增 2 条：Logs 三段式布局、Logs 应用切换清理与空态） |
+| **真实页面** | 首屏 `?app_id=z1...&range=1h` 自动查询 50 条；左栏 1 组、Service 候选 `customcol`、Severity 6 项、侧栏 `overflowY=auto`；Severity 分布（ERROR 6 / WARN 45 / INFO 1107）、时间密度、Found 1158 logs、50 行结果全部渲染 |
+| 切换 App 实测 | 切到 `test003`：`/traces/services`、`/logs`、`/logs/stats` 都带 `app_id` 且分别返回 0 / 0 / 0；条件与 chip 清空、facet「已选：全部」、显示「当前应用暂无日志数据」；切回后恢复 1159 条与全部可视化 |
+| 后端直测 | `/logs/stats?app_id=test003` → `totalCount=0`，`?app_id=collector-self` → 1159 |
+| 截图人工查看 | `/tmp/b37-logs-layout.png`、`b37-logs-empty.png` |
+| 负向验证 1（前端） | 临时去掉首屏默认查询 effect，严格重建后 `-g 'Logs 三段式布局'` 精确失败（`Expected > 0, Received 0`） |
+| 负向验证 2（后端） | 临时去掉 `LogStatsQuery.AppID`，严格重建镜像后两个 App 的 `/logs/stats` 都返回全局 1158；恢复后 0 / 1159，全量 69/69 再次通过 |
+
+### 本批边界（如实记录）
+
+- 时间密度图用**当前页结果集**（`limit=50`）按 24 桶聚合，不是全量直方图；
+  后端 ES 的 `time_histogram` 聚合存在但 `convertLogStats` 未把它转成前端
+  `LogStats.timeHistogram`，本批未改这条链路。
+- Severity 分布来自 `/logs/stats` 的全窗口统计，与结果行采样不是同一口径，已在标题区分。
+- 候选值/统计的 app 过滤靠 ES 索引路由；只验证了 ES 后端，PG 后端的
+  `GetLogStats` 未做同等实测。
+- 结果区仍用行展开详情、50 条分页；参考页的列设置持久化、虚拟滚动、
+  `FilterTagSearch` 式键值复合条件、LogQL 语句输入都未实现，留给后续优化项。
+- Metrics 页的旧表单形态仍是同一类问题，本批未动。
