@@ -12,14 +12,17 @@ export interface LogSeverityFacetProps {
   options: string[];
   selected: string[];
   onToggle: (value: string) => void;
+  /** 各 severity 在当前 App/时间窗的真实条数（来自 /logs/stats） */
+  counts?: Record<string, number>;
 }
 
-export function LogSeverityFacet({ options, selected, onToggle }: LogSeverityFacetProps) {
+export function LogSeverityFacet({ options, selected, onToggle, counts = {} }: LogSeverityFacetProps) {
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? options.filter(o => o.toLowerCase().includes(q)) : options;
   }, [options, query]);
+  const maxCount = Math.max(1, ...options.map(o => counts[o] ?? 0));
 
   return (
     <div data-slot="log-severity-facet">
@@ -60,6 +63,17 @@ export function LogSeverityFacet({ options, selected, onToggle }: LogSeverityFac
               <i className={`far ${isSelected ? 'fa-check-square' : 'fa-square'} text-[10px]`} />
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: SEVERITY_COLORS[option] || '#6b7280' }} />
               <span>{option}</span>
+              {(counts[option] ?? 0) > 0 && (
+                <span className="ml-auto flex flex-shrink-0 items-center gap-1.5" data-slot="log-severity-count" data-severity={option}>
+                  <span className="h-1 w-10 overflow-hidden rounded-full bg-line">
+                    <span
+                      className="block h-full rounded-full"
+                      style={{ width: `${Math.max(4, ((counts[option] ?? 0) / maxCount) * 100)}%`, backgroundColor: SEVERITY_COLORS[option] || '#6b7280' }}
+                    />
+                  </span>
+                  <span className="w-8 text-right text-[10px] tabular-nums text-ink-faint">{counts[option]?.toLocaleString()}</span>
+                </span>
+              )}
             </button>
           );
         })}

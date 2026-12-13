@@ -1600,7 +1600,10 @@ test('Logs 三段式布局：默认查询、筛选栏与结果可视化', async 
   await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(1);
   await expect(page.locator('[data-slot="log-result-toolbar"]')).toBeVisible();
   await expect(page.locator('[data-slot="log-result-row"]')).toHaveCount(1);
-  await expect(page.locator('[data-slot="log-severity-distribution"]')).toBeVisible();
+  // Severity 分布并入左栏 facet 的候选项，不再另设右侧分布卡
+  await expect(page.locator('[data-slot="log-severity-count"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="log-severity-count"][data-severity="ERROR"]')).toContainText('3');
+  await expect(page.locator('[data-slot="log-severity-distribution"]')).toHaveCount(0);
   await expect(page.locator('[data-slot="log-density"]')).toBeVisible();
 
   // 左栏 Service facet 点击即写即查，Severity 多选写回 URL

@@ -27,7 +27,6 @@ import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import { DRILLDOWN } from '@/lib/drilldown';
 import type { LogSearchResult, LogSearchParams, LogStats } from '@/types/log';
-import { SEVERITY_COLORS } from '@/types/log';
 
 const SEVERITY_OPTIONS = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
 const PAGE_SIZE = 50;
@@ -232,11 +231,13 @@ export default function LogsPage() {
     setPendingTagSearch(true);
   }, [appId, selectApp]);
 
-  const severityEntries = useMemo(() => {
-    const counts = stats?.severityCounts ?? {};
-    return Object.entries(counts)
-      .map(([sev, count]) => ({ sev: sev.toUpperCase(), count }))
-      .sort((a, b) => SEVERITY_OPTIONS.indexOf(a.sev) - SEVERITY_OPTIONS.indexOf(b.sev));
+  // 分布直接体现在左栏 Severity facet 的每个候选项上，不再另设右侧分布卡
+  const severityCounts = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [sev, count] of Object.entries(stats?.severityCounts ?? {})) {
+      out[sev.toUpperCase()] = count;
+    }
+    return out;
   }, [stats]);
 
   const noDataForApp = !servicesUnavailable && services.length === 0 && !appsLoading;
@@ -330,6 +331,7 @@ export default function LogsPage() {
                   options={SEVERITY_OPTIONS}
                   selected={selectedSeverities}
                   onToggle={toggleSeverity}
+                  counts={severityCounts}
                 />
                 <div>
                   <label className="block text-xs font-medium text-ink-soft mb-1">Trace ID</label>
@@ -349,28 +351,6 @@ export default function LogsPage() {
 
         {/* 右侧结果区 */}
         <div className="min-w-0 flex-1">
-          {severityEntries.length > 0 && (
-            <PanelCard title="Severity 分布" description={`共 ${stats?.totalCount.toLocaleString() ?? 0} 条日志`}>
-              <div className="space-y-2" data-slot="log-severity-distribution">
-                {severityEntries.map(({ sev, count }) => (
-                  <div key={sev} className="flex items-center gap-2 text-xs">
-                    <span className="w-14 flex-shrink-0 text-ink-soft">{sev}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-canvas">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.max(2, (count / Math.max(1, stats?.totalCount ?? 1)) * 100)}%`,
-                          backgroundColor: SEVERITY_COLORS[sev] || '#6b7280',
-                        }}
-                      />
-                    </div>
-                    <span className="w-16 flex-shrink-0 text-right text-ink-muted tabular-nums">{count.toLocaleString()}</span>
-                  </div>
-                ))}
-              </div>
-            </PanelCard>
-          )}
-
           {result && result.logs.length > 0 && (
             <LogDensityChart logs={result.logs} start={timeParams.start} end={timeParams.end} />
           )}
