@@ -2405,3 +2405,86 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
   `storage` 事件只负责跨标签页同步，跨标签页不会自动改写已打开页面的 URL。
 - 选择无观测索引的应用现在返回空结果而不是 500，但页面会显示空态；
   未做「自动切回有数据应用」的额外引导。
+
+## 第三十四批：筛选栏查询闭环（候选值应用 Applications、交互缺陷修复、逐项护栏）
+
+### 起因：先审计再动手
+
+上一批结束后用户追问「有没有验证筛选栏的所有查询都是正常且符合预期的？筛选栏有没有应用顶上的 Applications 过滤啊」。
+坦白：此前 63 条 e2e 是功能护栏（多为 mock 断言请求参数），**没有**逐项在真实页面跑完筛选栏的每条查询链路。
+于是在 Ingress 真实页面做了一次逐项审计（9 步交互、16 个请求，记录 URL / 参数 / 状态 / 返回条数），结论：
+
+- 主查询 `/observability/traces` 正常：`app_id` / `service` / `operation` / `q` / `tags` / `minDuration`
+  都正确写入并触发重查；后端 q 真实生效（`POST`/`999` 返回 0 条，`GET`/`200` 返回 20 条），
+  `operation + q` 组合 0 条是 AND 语义下的真实数据结果。
+- **候选值链路完全没有应用 Applications 过滤**：`/traces/services`、
+  `/traces/services/{svc}/operations`、`/traces/tags/{key}/values` 都不带 `app_id`，
+  后端 3 个 handler 也不读它；直接给端点传有数据的 `collector-self` 与无索引的 `test003`，
+  返回完全相同（services 1 项、operations 132 项、tag values 1/4 项）。
+- 审计顺带发现两处缺陷：未闭合语句 `{ http.method = ` 被自动重查/Run 发出 →
+  后端 400 且产生 console error；语句提示下拉遮住生效条件 tag 的删除按钮
+  （Playwright 点击 30s 超时，pointer events 被 `traceql-suggestion-search` 拦截）。
+
+### 改动
+
+**1. 候选值链路按 Applications 过滤（后端 + 前端）**
+
+- 后端新增可选能力接口 `appScopedTraceReader`（`GetServicesForApp` /
+  `GetOperationsForApp` / `GetTagValuesForApp`），**不改 `TraceReader` 接口签名**，
+  Tempo 兼容层与 `mcpext` 等现有调用点一行未动。
+- ES `TraceReader` 把 3 个候选值方法抽成接收 index pattern 的私有实现，
+  新增 `...ForApp` 变体调用 `candidateIndexPattern(appID, timeRange)`
+  （appID 为空仍是原来的全局 `indexPattern()`，非空走按天收窄的
+  `IndexPatternForRange`）。`traceReaderAdapter` 实现该能力；PG adapter 不实现，
+  handler 类型断言失败时自动退回全局结果（PG 的 GetTagValues 本就未实现）。
+- 3 个自有 handler 读 `app_id`，仅在能力存在且 appID 非空时走 app-scoped 分支，
+  否则原路径逐字不变。
+- 前端 `getTraceServices` / `getTraceOperations` / `getTraceTagValues` 增加可选 appId；
+  Traces 的 services / operations / facet 候选 / 语句提示候选、Logs 的 services、
+  Dashboard 概览的 services、Metrics RED 的 services fallback 全部传入共享 `appId`，
+  且 effects 依赖 `appId`，切换 App 后重新取候选。
+- 首屏加 `appsLoading` 门控：共享 App 筛选落位前不发无 `app_id` 的候选请求
+  （首版曾出现 3 个无 app_id 的初始请求，被新护栏抓到并修）。
+
+**2. 两处交互缺陷**
+
+- `TraceQLInput` 导出 `isTraceQLDraft`；`searchTraces` 在未闭合语句时只提示
+  「TraceQL 语句尚未写完，请补全后再查询」并 return，不发请求。
+  已闭合但语法非法的语句仍照常交给后端返回权威错误，不改变既有反馈链。
+- 生效条件 `FilterTags` 从输入框下方移到查询栏**标题行**（label 右侧），
+  语句提示下拉不再覆盖可单删的 tag。
+
+**3. 逐项 e2e 护栏（2 条新用例）**
+
+- 「候选值按 App 过滤并随选择刷新」：mock 按 `app_id` 返回不同候选，
+  断言全部候选请求带 app_id、左栏呈现该 App 候选、切换 App 后重新发起且带新 app_id。
+- 「未完成语句与下拉遮挡」：断言 Run + 自动重查不发主查询、显示未完成提示；
+  下拉展开时仍能点掉生效条件 tag。
+
+顺带修复 `useObservabilityOverview` 的过期请求竞态：
+`getTraceServices` 回来后先检查 seq，时间窗/App 已变就不再发出上一轮的
+trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间范围用例偶发失败）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| `go test ./extension/observabilitystorageext/... ./extension/adminext/...` / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress，minikube 部署版本） | **65/65 通过**（新增 2 条闭环护栏） |
+| **真实页面逐项复审**（同一审计脚本） | 21 个请求全部 200；20 个带 `app_id`，唯一不带的是用于判定默认 App 的 `disk-usage/daily`（非筛选查询）；14 个候选值请求**全部**带 `app_id`；切到无索引 `test003` 后 4 个候选端点都返回 0 项，切回 `collector-self` 恢复 1/5/116 项；`console errors []` |
+| 后端直测 | 不带 app_id → 全局候选（原行为）；带 `collector-self` → 与全局一致；带 `test003` → 全部 0 项；Tempo 兼容端点 `/api/search`、`/api/v2/search/tag/.../values` 仍 404（该部署未注册，状态不变） |
+| 截图人工查看 | `/tmp/b34-final-layout.png`、`b34-final-suggestions.png`（生效条件 tag 在标题行、下拉不遮挡） |
+| 负向验证 | 临时去掉 facet 候选请求的 `appId` 参数，严格重建前端+镜像+pod 后 `-g '候选值按 App 过滤并随选择刷新'` 精确失败；恢复后全量 65/65 再次通过 |
+
+### 本批边界（如实记录）
+
+- app 过滤靠 ES **索引名路由**（`{prefix}-{appID}-{date}*`），不是给候选值加
+  `app_id` 字段过滤；无索引的 App 返回空候选而不是报错。
+- 能力接口只由 ES adapter 实现；PG 后端仍返回全局候选（其 `GetTagValues` 本就未实现），
+  handler 自动退回原路径，如实记录不冒充已过滤。
+- 语句提示下拉仍会覆盖左栏上部的部分 facet（常规 popover 行为），
+  但生效条件 tag 已移到下拉之上；关闭下拉后左栏可正常操作。
+- `isTraceQLDraft` 只拦「未闭合」，不重复实现完整 parser；
+  已闭合的非法语句仍由后端 400 + 统一错误信封反馈。
+- `disk-usage/daily` 用于选默认 App，按设计不带 `app_id`。

@@ -46,7 +46,10 @@ export function useObservabilityOverview(time: TimeParams, appId = ''): UseObser
     setError(null);
     try {
       const { start, end } = time;
-      const svcResp = await apiClient.getTraceServices(String(start), String(end));
+      const svcResp = await apiClient.getTraceServices(String(start), String(end), appId || undefined);
+      // 时间窗或 App 已变时，不再发出上一轮的 trace/log 请求，避免过期窗口
+      // 的请求落在后面、让最后一次可见查询看起来还是旧范围。
+      if (id !== seq.current) return;
       const service = svcResp.data?.[0]?.name ?? '';
       const [tracesResp, logStats] = await Promise.all([
         service

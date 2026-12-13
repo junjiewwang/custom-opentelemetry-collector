@@ -55,7 +55,7 @@ func (h *obsV2Handlers) handleSearchTracesV2(w http.ResponseWriter, r *http.Requ
 }
 
 // handleTraceTagValuesV2 returns distinct values for a trace tag key.
-// GET /api/v2/observability/traces/tags/{tagName}/values?start=xxx&end=xxx
+// GET /api/v2/observability/traces/tags/{tagName}/values?start=xxx&end=xxx&app_id=xxx
 func (h *obsV2Handlers) handleTraceTagValuesV2(w http.ResponseWriter, r *http.Request) {
 	if h.traceReader == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Trace reader not available")
@@ -68,12 +68,20 @@ func (h *obsV2Handlers) handleTraceTagValuesV2(w http.ResponseWriter, r *http.Re
 	}
 
 	timeRange := parseTimeRange(r)
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	scoped, appScoped := h.traceReader.(appScopedTraceReader)
 	seen := make(map[string]struct{})
 	values := make([]string, 0)
 	// Span attributes and resource attributes live in different scopes; try both
 	// so the filter panel can discover values without knowing which scope owns a key.
 	for _, scope := range []string{"span", "resource"} {
-		found, err := h.traceReader.GetTagValues(r.Context(), tagName, timeRange, scope, nil)
+		var found []string
+		var err error
+		if appScoped && appID != "" {
+			found, err = scoped.GetTagValuesForApp(r.Context(), tagName, timeRange, scope, nil, appID)
+		} else {
+			found, err = h.traceReader.GetTagValues(r.Context(), tagName, timeRange, scope, nil)
+		}
 		if err != nil {
 			continue
 		}
@@ -127,7 +135,14 @@ func (h *obsV2Handlers) handleGetTraceServicesV2(w http.ResponseWriter, r *http.
 	}
 
 	timeRange := parseTimeRange(r)
-	services, err := h.traceReader.GetServices(r.Context(), timeRange)
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	var services []observabilitystorageext.Service
+	var err error
+	if scoped, ok := h.traceReader.(appScopedTraceReader); ok && appID != "" {
+		services, err = scoped.GetServicesForApp(r.Context(), timeRange, appID)
+	} else {
+		services, err = h.traceReader.GetServices(r.Context(), timeRange)
+	}
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -153,7 +168,14 @@ func (h *obsV2Handlers) handleGetTraceOperationsV2(w http.ResponseWriter, r *htt
 	}
 
 	timeRange := parseTimeRange(r)
-	operations, err := h.traceReader.GetOperations(r.Context(), service, timeRange)
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	var operations []observabilitystorageext.Operation
+	var err error
+	if scoped, ok := h.traceReader.(appScopedTraceReader); ok && appID != "" {
+		operations, err = scoped.GetOperationsForApp(r.Context(), service, timeRange, appID)
+	} else {
+		operations, err = h.traceReader.GetOperations(r.Context(), service, timeRange)
+	}
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return

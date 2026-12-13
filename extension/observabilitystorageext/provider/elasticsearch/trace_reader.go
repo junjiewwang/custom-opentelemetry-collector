@@ -480,6 +480,16 @@ func (r *TraceReader) hitsToStoredSpans(hits []SearchHit) ([]StoredSpan, error) 
 
 // GetServices returns all service names within the time range.
 func (r *TraceReader) GetServices(ctx context.Context, timeRange TimeRange) ([]Service, error) {
+	return r.getServices(ctx, timeRange, r.indexPattern())
+}
+
+// GetServicesForApp narrows the service aggregation to one app's daily indices.
+// appID == "" keeps the global pattern so callers can share one implementation.
+func (r *TraceReader) GetServicesForApp(ctx context.Context, timeRange TimeRange, appID string) ([]Service, error) {
+	return r.getServices(ctx, timeRange, r.candidateIndexPattern(appID, timeRange))
+}
+
+func (r *TraceReader) getServices(ctx context.Context, timeRange TimeRange, indexPattern string) ([]Service, error) {
 	searchReq := &SearchRequest{
 		Query: r.timeRangeQuery(timeRange),
 		Size:  0,
@@ -494,7 +504,7 @@ func (r *TraceReader) GetServices(ctx context.Context, timeRange TimeRange) ([]S
 	}
 	searchReq.TenantID = tenantctx.TenantIDFromContext(ctx)
 
-	resp, err := r.searcher.Search(ctx, r.indexPattern(), searchReq)
+	resp, err := r.searcher.Search(ctx, indexPattern, searchReq)
 	if err != nil {
 		return nil, fmt.Errorf("get services failed: %w", err)
 	}
@@ -504,6 +514,15 @@ func (r *TraceReader) GetServices(ctx context.Context, timeRange TimeRange) ([]S
 
 // GetOperations returns operations for a given service.
 func (r *TraceReader) GetOperations(ctx context.Context, service string, timeRange TimeRange) ([]Operation, error) {
+	return r.getOperations(ctx, service, timeRange, r.indexPattern())
+}
+
+// GetOperationsForApp narrows the operation aggregation to one app's daily indices.
+func (r *TraceReader) GetOperationsForApp(ctx context.Context, service string, timeRange TimeRange, appID string) ([]Operation, error) {
+	return r.getOperations(ctx, service, timeRange, r.candidateIndexPattern(appID, timeRange))
+}
+
+func (r *TraceReader) getOperations(ctx context.Context, service string, timeRange TimeRange, indexPattern string) ([]Operation, error) {
 	esQuery := esq.NewBuilder().
 		Term(FieldServiceName, service).
 		Raw(esq.TimeRangeFilter(FieldStartTimeUnixNano, timeRange)).
@@ -531,7 +550,7 @@ func (r *TraceReader) GetOperations(ctx context.Context, service string, timeRan
 	}
 	searchReq.TenantID = tenantctx.TenantIDFromContext(ctx)
 
-	resp, err := r.searcher.Search(ctx, r.indexPattern(), searchReq)
+	resp, err := r.searcher.Search(ctx, indexPattern, searchReq)
 	if err != nil {
 		return nil, fmt.Errorf("get operations failed: %w", err)
 	}
@@ -563,6 +582,17 @@ func (r *TraceReader) indexPattern(appID ...string) string {
 // cause of ES heap OOM on long-retention clusters.
 func (r *TraceReader) indexPatternForRange(appID string, start, end time.Time) string {
 	return esq.IndexPatternForRange(r.config.Traces.IndexPrefix, appID, start, end)
+}
+
+// candidateIndexPattern keeps candidate-value queries global when no app is
+// selected (identical to the original indexPattern()), and app-scoped by day
+// when one is. Used only by the ...ForApp variants; the public TraceReader
+// methods and the Tempo compatibility layer keep their original behaviour.
+func (r *TraceReader) candidateIndexPattern(appID string, timeRange TimeRange) string {
+	if appID == "" {
+		return r.indexPattern()
+	}
+	return r.indexPatternForRange(appID, timeRange.Start, timeRange.End)
 }
 
 // eventFieldPath resolves a TraceQL event-scoped key to its ES field path
@@ -1383,6 +1413,15 @@ func (r *TraceReader) extractTagKeysFromResponse(resp *SearchResponse, fieldPref
 // scope: "resource" or "span".
 // filterTags: optional filter conditions to narrow the aggregation scope (e.g. service.name=X).
 func (r *TraceReader) GetTagValues(ctx context.Context, tagKey string, timeRange TimeRange, scope string, filterTags map[string]string) ([]string, error) {
+	return r.getTagValues(ctx, tagKey, timeRange, scope, filterTags, r.indexPattern())
+}
+
+// GetTagValuesForApp narrows the tag-value aggregation to one app's daily indices.
+func (r *TraceReader) GetTagValuesForApp(ctx context.Context, tagKey string, timeRange TimeRange, scope string, filterTags map[string]string, appID string) ([]string, error) {
+	return r.getTagValues(ctx, tagKey, timeRange, scope, filterTags, r.candidateIndexPattern(appID, timeRange))
+}
+
+func (r *TraceReader) getTagValues(ctx context.Context, tagKey string, timeRange TimeRange, scope string, filterTags map[string]string, indexPattern string) ([]string, error) {
 	fieldPrefix := FieldAttributes
 	if scope == "resource" {
 		fieldPrefix = FieldResource
@@ -1417,7 +1456,7 @@ func (r *TraceReader) GetTagValues(ctx context.Context, tagKey string, timeRange
 		},
 	}
 
-	resp, err := r.searcher.Search(ctx, r.indexPattern(), searchReq)
+	resp, err := r.searcher.Search(ctx, indexPattern, searchReq)
 	if err != nil {
 		return nil, fmt.Errorf("get tag values failed (key=%s, scope=%s): %w", tagKey, scope, err)
 	}

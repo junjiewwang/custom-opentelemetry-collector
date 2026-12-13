@@ -96,7 +96,7 @@ export default function LogsPage() {
 
   useEffect(() => {
     // 尝试获取 log services（复用 trace services 接口）
-    apiClient.getTraceServices()
+    apiClient.getTraceServices(undefined, undefined, appId)
       .then(res => {
         if (res.data) {
           // 合并而非覆盖：接口响应可能晚于深链初始化，且不一定包含深链的 service。
@@ -110,7 +110,7 @@ export default function LogsPage() {
         // Fallback: try log fields
         setLogsAvailable(true);
       });
-  }, []);
+  }, [appId]);
 
   // ========================================================================
   // Search

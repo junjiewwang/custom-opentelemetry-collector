@@ -44,6 +44,12 @@ export interface ValidationResult {
 }
 
 /** 轻量语法校验：不重复实现完整 parser，只拦截明显错误与自有 API 不支持的语法。 */
+/** 语句写到一半（尚未闭合）：不应拿去发请求，交给提示下拉继续补全。 */
+export function isTraceQLDraft(raw: string): boolean {
+  const value = raw.trim();
+  return value.length > 0 && !value.endsWith('}');
+}
+
 export function validateTraceQL(raw: string): ValidationResult {
   const value = raw.trim();
   if (!value) return { ok: true, message: '' };
@@ -90,9 +96,10 @@ export interface TraceQLInputProps {
   loading?: boolean;
   start: number;
   end: number;
+  appId?: string;
 }
 
-export function TraceQLInput({ value, onChange, onRun, loading, start, end }: TraceQLInputProps) {
+export function TraceQLInput({ value, onChange, onRun, loading, start, end, appId }: TraceQLInputProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState('');
@@ -127,12 +134,12 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end }: Tr
     let cancelled = false;
     setValuesLoading(true);
     setValueOptions([]);
-    void apiClient.getTraceTagValues(tagKey, start, end)
+    void apiClient.getTraceTagValues(tagKey, start, end, appId)
       .then(resp => { if (!cancelled) setValueOptions(resp.data ?? []); })
       .catch(() => { if (!cancelled) setValueOptions([]); })
       .finally(() => { if (!cancelled) setValuesLoading(false); });
     return () => { cancelled = true; };
-  }, [stage, activeField, start, end]);
+  }, [stage, activeField, start, end, appId]);
 
   const suggestions = useMemo<Suggestion[]>(() => {
     if (stage === 'field') return FIELDS.map(f => ({ kind: 'field', text: f.key, label: f.label }));

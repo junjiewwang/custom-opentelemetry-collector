@@ -504,19 +504,21 @@ class ApiClient {
   // ========================================================================
 
   /** 获取所有可用的 Service 列表 */
-  getTraceServices(start?: string, end?: string): Promise<{ data: Service[] }> {
+  getTraceServices(start?: string, end?: string, appId?: string): Promise<{ data: Service[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', start);
     if (end) params.set('end', end);
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: Service[] }>('GET', `/observability/traces/services${qs ? `?${qs}` : ''}`);
   }
 
   /** 获取指定 Service 的所有 Operation */
-  getTraceOperations(service: string, start?: string, end?: string): Promise<{ data: Operation[] }> {
+  getTraceOperations(service: string, start?: string, end?: string, appId?: string): Promise<{ data: Operation[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', start);
     if (end) params.set('end', end);
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: Operation[] }>(
       'GET',
@@ -623,10 +625,11 @@ class ApiClient {
   }
 
   /** 获取指定 trace 标签的候选值（属性维度筛选） */
-  getTraceTagValues(tagName: string, start?: number, end?: number): Promise<{ data: string[] }> {
+  getTraceTagValues(tagName: string, start?: number, end?: number, appId?: string): Promise<{ data: string[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', String(start));
     if (end) params.set('end', String(end));
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: string[] }>(
       'GET',

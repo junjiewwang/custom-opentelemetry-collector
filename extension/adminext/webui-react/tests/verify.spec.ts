@@ -1399,3 +1399,91 @@ test('应用筛选共享：默认第一个、localStorage 持久化与跨页面�
   await expect(page.locator('[data-slot="app-filter-select"]')).toHaveValue('app-1');
   expect(await page.evaluate(() => localStorage.getItem('otel_admin_selected_app_id'))).toBe('app-1');
 });
+
+/** 筛选栏候选值链路按 Applications 过滤；切换 App 后候选值真的随 app_id 变化。 */
+test('Traces 筛选栏查询闭环：候选值按 App 过滤并随选择刷新', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const candidates: { path: string; app_id: string | null }[] = [];
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ apps: [{ id: 'app-2', name: 'beta' }, { id: 'app-3', name: 'gamma' }], total: 2 }),
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    const app = u.searchParams.get('app_id');
+    if (u.pathname === '/api/v2/observability/traces') {
+      queries.push(u.search);
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [TRACE_FIXTURE], total: 1 }) });
+    }
+    candidates.push({ path: u.pathname, app_id: app });
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ data: [{ name: 'svc-' + (app ?? 'global') }] }) });
+    }
+    if (u.pathname.includes('/operations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ data: [{ name: 'op-' + (app ?? 'global') }] }) });
+    }
+    if (u.pathname.includes('/tags/')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ data: ['val-' + (app ?? 'global')] }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/traces');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  // 首屏所有候选值请求都带共享 app_id，且左栏呈现该 App 的候选
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]')).toContainText(['svc-app-2']);
+  await expect(page.locator('[data-facet-key="operation"] [data-slot="trace-facet-option"]')).toContainText(['op-app-2']);
+  await expect(page.locator('[data-facet-key="http.method"] [data-slot="trace-facet-option"]')).toContainText(['val-app-2']);
+  await expect.poll(() => candidates.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+  expect(candidates.filter(c => !c.app_id), '候选值请求必须全部带 app_id').toEqual([]);
+
+  // 切换 App：候选值请求重新发起、带新 app_id，左栏候选随之变化
+  const before = candidates.length;
+  await page.locator('[data-slot="app-filter-select"]').selectOption('app-3');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]')).toContainText(['svc-app-3']);
+  await expect(page.locator('[data-facet-key="http.method"] [data-slot="trace-facet-option"]')).toContainText(['val-app-3']);
+  await expect.poll(() => candidates.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const after = candidates.slice(before);
+  expect(after.length).toBeGreaterThan(0);
+  expect(after.every(c => c.app_id === 'app-3')).toBe(true);
+  expect(new URLSearchParams(queries.at(-1)).get('app_id')).toBe('app-3');
+});
+
+/** 未完成语句不发请求；语句提示下拉展开时生效条件 tag 仍可点击删除。 */
+test('Traces 筛选栏查询闭环：未完成语句与下拉遮挡', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.goto('/ui/traces?service=svc-a');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+
+  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  await input.fill('{ http.method = ');
+  await expect(page.locator('[data-slot="traceql-suggestions"]')).toBeVisible();
+
+  // 未完成语句：Run、切换 facet 等自动重查都不产生主查询请求
+  const before = requests.length;
+  await page.locator('[data-slot="traceql-run"]').click();
+  await page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]').first().click();
+  await page.waitForTimeout(600);
+  expect(requests.length, '语句未写完不应发出查询').toBe(before);
+  await expect(page.getByText('TraceQL 语句尚未写完，请补全后再查询')).toBeVisible();
+
+  // 下拉仍展开时，生效条件 tag 的删除按钮不能被提示层拦截
+  await input.press('Escape');
+  await page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]').first().click();
+  await input.fill('{ ');
+  await expect(page.locator('[data-slot="traceql-suggestion-search"]')).toBeVisible();
+  await page.locator('[data-filter-key="service"] [data-slot="filter-tag-remove"]').click();
+  await expect(page.locator('[data-filter-key="service"]')).toHaveCount(0);
+});

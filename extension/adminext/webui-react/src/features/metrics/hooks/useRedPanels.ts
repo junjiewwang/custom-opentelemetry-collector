@@ -58,7 +58,7 @@ export function useRedPanels(
       }
     } catch {
       try {
-        const resp = await apiClient.getTraceServices();
+        const resp = await apiClient.getTraceServices(undefined, undefined, appId || undefined);
         setServices(resp.data.map(s => s.name).sort());
       } catch {
         setServices([]);

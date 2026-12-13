@@ -182,6 +182,39 @@ func (a *traceReaderAdapter) GetOperations(ctx context.Context, service string, 
 	return ops, nil
 }
 
+// App-scoped candidate discovery: the adminext handlers use these via an
+// optional capability interface when app_id is present. Global callers (e.g.
+// the Tempo compatibility layer) keep using the original methods unchanged.
+func (a *traceReaderAdapter) GetServicesForApp(ctx context.Context, timeRange TimeRange, appID string) ([]Service, error) {
+	esTimeRange := elasticsearch.TimeRange{Start: timeRange.Start, End: timeRange.End}
+	result, err := a.inner.GetServicesForApp(ctx, esTimeRange, appID)
+	if err != nil {
+		return nil, err
+	}
+	services := make([]Service, len(result))
+	for i, s := range result {
+		services[i] = Service{Name: s.Name}
+	}
+	return services, nil
+}
+
+func (a *traceReaderAdapter) GetOperationsForApp(ctx context.Context, service string, timeRange TimeRange, appID string) ([]Operation, error) {
+	esTimeRange := elasticsearch.TimeRange{Start: timeRange.Start, End: timeRange.End}
+	result, err := a.inner.GetOperationsForApp(ctx, service, esTimeRange, appID)
+	if err != nil {
+		return nil, err
+	}
+	ops := make([]Operation, len(result))
+	for i, o := range result {
+		ops[i] = Operation{Name: o.Name, SpanKind: NormalizeSpanKind(o.SpanKind)}
+	}
+	return ops, nil
+}
+
+func (a *traceReaderAdapter) GetTagValuesForApp(ctx context.Context, tagKey string, timeRange TimeRange, scope string, filterTags map[string]string, appID string) ([]string, error) {
+	return a.inner.GetTagValuesForApp(ctx, tagKey, elasticsearch.TimeRange{Start: timeRange.Start, End: timeRange.End}, scope, filterTags, appID)
+}
+
 func (a *traceReaderAdapter) GetDependencies(ctx context.Context, timeRange TimeRange) ([]Dependency, error) {
 	esTimeRange := elasticsearch.TimeRange{Start: timeRange.Start, End: timeRange.End}
 	result, err := a.inner.GetDependencies(ctx, esTimeRange)

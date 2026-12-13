@@ -30,7 +30,7 @@ import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
 import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting';
 import { FilterGroup } from '@/components/ui/filter-group';
-import { TraceQLInput } from '@/features/traces/TraceQLInput';
+import { TraceQLInput, isTraceQLDraft } from '@/features/traces/TraceQLInput';
 import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
 
 // ============================================================================
@@ -179,16 +179,19 @@ export default function TracesPage() {
   // ========================================================================
 
   useEffect(() => {
+    // 等共享 App 筛选落位再取候选，避免首屏先发一批无 app_id 的全局请求。
+    if (appsLoading) return;
     loadServices();
-  }, [timeParams.start, timeParams.end]);
+  }, [timeParams.start, timeParams.end, appId, appsLoading]);
 
   // 语句维度的候选值随时间窗刷新；失败时保留空列表并给出「暂无候选值」。
   useEffect(() => {
+    if (appsLoading) return;
     let cancelled = false;
     setFacetLoading(true);
     void Promise.all(STATEMENT_FACETS.map(async facet => {
       try {
-        const resp = await apiClient.getTraceTagValues(facet.tagKey, timeParams.start, timeParams.end);
+        const resp = await apiClient.getTraceTagValues(facet.tagKey, timeParams.start, timeParams.end, appId);
         return [facet.facetKey, resp.data ?? []] as const;
       } catch {
         return [facet.facetKey, []] as const;
@@ -197,13 +200,14 @@ export default function TracesPage() {
       if (!cancelled) setFacetValues(Object.fromEntries(entries));
     }).finally(() => { if (!cancelled) setFacetLoading(false); });
     return () => { cancelled = true; };
-  }, [timeParams.start, timeParams.end]);
+  }, [timeParams.start, timeParams.end, appId, appsLoading]);
 
   const loadServices = async () => {
     try {
       const resp = await apiClient.getTraceServices(
         String(timeParams.start),
         String(timeParams.end),
+        appId,
       );
       const svcList = (resp.data ?? []).map(s => s.name);
       // 深链指定的 service 可能不在当前时间窗的服务列表里（无数据/接口不可用），
@@ -254,12 +258,13 @@ export default function TracesPage() {
   // ========================================================================
 
   useEffect(() => {
+    if (appsLoading) return;
     if (!selectedService) {
       setOperations([]);
       return;
     }
     loadOperations(selectedService);
-  }, [selectedService, timeParams.start, timeParams.end]);
+  }, [selectedService, timeParams.start, timeParams.end, appId, appsLoading]);
 
   // ========================================================================
   // traceID 深链：跨信号下钻（Logs / Metrics → 直接打开 Trace 详情）
@@ -299,6 +304,7 @@ export default function TracesPage() {
         service,
         String(timeParams.start),
         String(timeParams.end),
+        appId,
       );
       const ops = (resp.data ?? []).map(op => op.name);
       setOperations(mergeCurrentOption(ops, selectedOperationRef.current));
@@ -325,6 +331,11 @@ export default function TracesPage() {
     const statement = traceQL.trim();
     if (!selectedService && !statement) {
       setError('Please select a service or enter a TraceQL statement');
+      return;
+    }
+    // 未闭合的语句只是输入中间态，不发给后端产生 400。
+    if (isTraceQLDraft(statement)) {
+      setError('TraceQL 语句尚未写完，请补全后再查询');
       return;
     }
 
@@ -652,9 +663,17 @@ export default function TracesPage() {
         }
       />
 
-      {/* 顶部查询栏：一长条常驻 TraceQL 语句；生效条件汇总成可单删的 tag */}
+      {/* 顶部查询栏：一长条常驻 TraceQL 语句；生效条件放在标题行，不被提示下拉遮挡 */}
       <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar">
-        <label className="mb-1 block text-xs font-medium text-ink-soft">TraceQL 语句</label>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <label className="text-xs font-medium text-ink-soft">TraceQL 语句</label>
+          <FilterTags
+            tags={filterTags}
+            onRemove={removeFilter}
+            onClear={clearFilters}
+            label="生效条件"
+          />
+        </div>
         <TraceQLInput
           value={traceQL}
           onChange={setTraceQL}
@@ -662,13 +681,7 @@ export default function TracesPage() {
           loading={loading}
           start={timeParams.start}
           end={timeParams.end}
-        />
-        <FilterTags
-          tags={filterTags}
-          onRemove={removeFilter}
-          onClear={clearFilters}
-          label="生效条件"
-          className="mt-2"
+          appId={appId}
         />
         {error && (
           <div className="mt-3 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
