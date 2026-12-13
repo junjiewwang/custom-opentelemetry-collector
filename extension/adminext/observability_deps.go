@@ -20,19 +20,19 @@ type obsV2Handlers struct {
 	admin        observabilitystorageext.StorageAdmin
 	storage      *observabilitystorageext.ObservabilityStorage
 	logger       *zap.Logger
-	// 按指标缓存「是否带 app_id label」，见 metric_app_scope.go
-	metricAppLabels *metricAppLabelCache
+	// 按指标缓存隔离 label（app_id / service_name）是否存在，见 metric_app_scope.go
+	metricScope *metricScopeCache
 }
 
 func newObsV2Handlers(e *Extension) *obsV2Handlers {
 	return &obsV2Handlers{
-		traceReader:     e.storageTraceReader,
-		metricReader:    e.storageMetricReader,
-		logReader:       e.storageLogReader,
-		admin:           e.storageAdmin,
-		storage:         e.observabilityStorage,
-		logger:          e.logger,
-		metricAppLabels: newMetricAppLabelCache(),
+		traceReader:  e.storageTraceReader,
+		metricReader: e.storageMetricReader,
+		logReader:    e.storageLogReader,
+		admin:        e.storageAdmin,
+		storage:      e.observabilityStorage,
+		logger:       e.logger,
+		metricScope:  newMetricScopeCache(),
 	}
 }
 

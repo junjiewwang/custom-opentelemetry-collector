@@ -2927,3 +2927,61 @@ seriesLimit / app_id。缺的是「可增删、可保存的面板定义」这一
   面板可选指标来自 `/metrics/names`（含自监控与直方图基名），不做"有数据"预筛。
 - 默认面板只在 localStorage 无已存视图时生效；已有自定义面板的用户不受影响。
 - 前端仍把 `app_id` 传给后端，语义调整只发生在 adminext 的 metric handler 边界。
+
+## 第四十三批：隔离 label 通用探测与面板交互精修
+
+### 起因：真实曲线下的逐项交互审计
+
+第 42 批修通曲线后做了一次真实页面审计（Service 变量 / 阈值编辑 / Add panel / 布局持久化），
+发现三个与「效果符合预期」相关的问题：
+
+| 交互 | 审计结果 |
+|---|---|
+| Service 变量选 `customcol` | Goroutines / CPU 两面板变 `No data`（自监控指标不带 `service_name` label），Memory RSS 正常 |
+| 编辑阈值/标题 | 触发 3 个面板全部重查；纯可视化配置不该发请求 |
+| Add panel | 默认取 `metricNames[0]`（`flag`，字母序第一），带 service 时 0 序列 → 新面板一加进来就是 `No data` |
+
+第一条与第 42 批的 `app_id` 是**同一类根因**：VM 用 label 精确匹配，而共享变量把 label 强加给所有指标。
+
+### 改动
+
+- `metric_app_scope.go` 泛化：缓存从「app_id 是否存在」改为**按指标缓存整个 label names 集合**，
+  一次 `ListLabelNames(metric)` 同时服务多个隔离 label 判定；`applyMetricScope` 统一处理
+  `app_id` 与 `service_name`（instant / range 两个 handler）。指标确实带 label 才传，
+  不带则剥离；探测失败、缓存未初始化、无筛选一律保守保留原值。
+  `metric_app_scope_test.go` 更新为覆盖两个 label、缓存复用、失败保守与 handler 级断言。
+- `useMetricPanels`：`load` 依赖改为**查询签名**（`id:metric:labels:aggregation` +
+  App/Service/时间范围），内部用 `panelsRef` 读最新可视化字段。
+  改标题、单位、阈值、图表类型不再触发 `query_range`。
+- Add panel 不再预选指标（去掉 `metricNames` 参数），`MetricPanelCard` 对空指标自动展开
+  编辑器并显示「在上方编辑器里选择一个指标」引导，替代误导性的 `No data`。
+- Dashboard 护栏同步：断言新面板引导可见、在编辑器选指标后才发查询、
+  改标题/阈值不产生新请求；并修复两个编辑区同时打开时的 locator 严格模式冲突。
+
+### 环境事件（影响实施中断，已处理）
+
+实施期间 `/` 再次 100% 占满，工具临时文件全部 ENOSPC。定位到
+`/tmp/verify-collector.log` 被 `customcol` 进程以 deleted-open 方式持有 **43.6GB**
+（`lsof +L1` 可见、`du` 统计不到、`df` 仍算已用），truncate 其 fd 1/2 后 `/` 回到 60%/41G 可用。
+第 42 批的 rsyslog 治本仍有效（`/var/log` 从 18G 降到 4.1G）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| `go test ./extension/adminext/... ./extension/observabilitystorageext/...` / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress） | **74/74 通过** |
+| **真实曲线逐项复测** | 选 `service=customcol` 后 3 面板全部仍有曲线（各 1 序列 240–241 点、图例 min/max/avg 保留）；改标题+阈值 **0 个新请求**；Add panel 显示引导，选 `http_server_request_body_size_count` 后第 4 面板出 1 序列 240 点、图例 `min:13`；0 console error |
+| 截图 | `/tmp/b45-threshold.png` |
+| 负向验证 | 临时让 `applyMetricScope` 不处理 `service_name`，严格重建镜像后 HTTP 实测 `go_goroutines` / `process_cpu_seconds_total` 带 service 回到 0 序列（带 label 的 Memory RSS 仍 1）；恢复后曲线与 74/74 再次通过 |
+| 兼容 | Tempo 兼容端点仍 404（该部署未注册）；含 `app_id`/`service_name` label 的业务指标仍精确过滤 |
+
+### 本批边界（如实记录）
+
+- 判定按指标缓存 1 分钟；探测失败保守保留条件，宁可空结果也不悄悄放宽隔离。
+- Add panel 会改变查询签名（含面板 id），仍触发已有面板重查一次；编辑可视化字段不会。
+- 编辑器候选来自 `/metrics/names`（含自监控与直方图基名），不做「有序列」预筛；
+  用户仍可能选到无序列的指标，此时显示中性 `No data`。
+- 默认面板只在 localStorage 无已存视图时生效；面板拖拽排序、URL 分享、
+  Service 候选随 App 刷新等第二梯队项本批未动。

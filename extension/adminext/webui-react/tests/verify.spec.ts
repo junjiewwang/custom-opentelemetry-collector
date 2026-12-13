@@ -1861,17 +1861,26 @@ test('Metrics Dashboard 面板网格：编辑、变量与视图持久化', async
   expect(queries.every(q => new URLSearchParams(q).get('app_id') === 'app-2')).toBe(true);
   expect(queries.some(q => new URLSearchParams(q).get('metric') === 'go_goroutines')).toBe(true);
 
-  // 添加面板 → 面板定义写入 localStorage 并触发新指标查询
+  // 添加面板 → 默认不预选指标，给出明确引导而不是空曲线
   await page.locator('[data-slot="metric-add-panel"]').click();
   await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
-  expect((await page.evaluate(() => localStorage.getItem('otel_admin_metric_panels')))!).toContain('metric-a');
-  await expect.poll(() => queries.some(q => new URLSearchParams(q).get('metric') === 'metric-a'), { timeout: 10_000 }).toBe(true);
+  expect((await page.evaluate(() => localStorage.getItem('otel_admin_metric_panels')))!).toContain('Panel 4');
+  await expect(page.locator('[data-slot="metric-panel-needs-metric"]')).toBeVisible();
 
-  // 编辑面板：改标题与指标
-  await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-edit"]').click();
+  // 在编辑器里选指标后才发查询
   const editor = page.locator('[data-slot="metric-panel-editor"]');
   await expect(editor).toBeVisible();
-  await editor.locator('input').first().fill('My Panel');
+  await editor.getByPlaceholder('搜索指标...').fill('metric-a');
+  await expect.poll(() => queries.some(q => new URLSearchParams(q).get('metric') === 'metric-a'), { timeout: 10_000 }).toBe(true);
+
+  // 可视化配置（标题/阈值）不触发任何新的 query_range 请求
+  const beforeEdit = queries.length;
+  await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-edit"]').click();
+  const firstEditor = page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-editor"]');
+  await firstEditor.locator('input').first().fill('My Panel');
+  await firstEditor.locator('input[type="number"]').fill('110');
+  await page.waitForTimeout(700);
+  expect(queries.length, '改标题/阈值不应重新查询').toBe(beforeEdit);
   await expect(page.locator('[data-slot="metric-panel"]').first()).toContainText('My Panel');
 
   // Service 变量 → 写 URL 且面板请求带上 service

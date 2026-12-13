@@ -6,7 +6,7 @@
  * 与 useAsync 同样的竞态序号/卸载保护，避免旧窗口响应覆盖新结果。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
@@ -71,7 +71,6 @@ export function useMetricPanels(
   getTimeParams: () => TimeParams,
   appId: string,
   service: string,
-  metricNames: string[],
   enabled: boolean,
   /** 时间范围值；变化即刷新所有面板，避免把每次渲染都变的时间戳放进依赖 */
   refreshKey: string,
@@ -83,6 +82,14 @@ export function useMetricPanels(
   const [states, setStates] = useState<Record<string, MetricPanelState>>({});
   const [saved, setSaved] = useState(false);
   const seq = useRef(0);
+  // load 内部读最新面板（含可视化字段），但只在「查询签名」变化时重取，
+  // 改标题/单位/阈值/图表类型不再触发无谓的 query_range 请求。
+  const panelsRef = useRef(panels);
+  panelsRef.current = panels;
+  const querySignature = useMemo(
+    () => panels.map(p => [p.id, p.metric, p.labels, p.aggregation].join(':')).join('|'),
+    [panels],
+  );
 
   const persist = useCallback((next: MetricPanelConfig[]) => {
     try { window.localStorage.setItem(METRIC_PANELS_STORAGE_KEY, JSON.stringify(next)); } catch { /* 退化为内存态 */ }
@@ -94,13 +101,13 @@ export function useMetricPanels(
       const next = [...prev, {
         id: `panel-${Date.now()}`,
         title: `Panel ${prev.length + 1}`,
-        metric: metricNames[0] ?? '',
+        metric: '',  // 新面板先引导选指标，不默认落到字母序第一（可能是无序列的 flag）
         labels: '', aggregation: 'avg', chartType: 'line' as const, unit: 'none', threshold: '',
       }];
       persist(next);
       return next;
     });
-  }, [metricNames, persist]);
+  }, [persist]);
 
   const removePanel = useCallback((id: string) => {
     setPanels(prev => {
@@ -142,7 +149,7 @@ export function useMetricPanels(
     if (!enabled) return;
     const id = ++seq.current;
     const { start, end, step } = getTimeParams();
-    const targets = panels.filter(p => p.metric.trim());
+    const targets = panelsRef.current.filter(p => p.metric.trim());
 
     if (targets.length === 0) {
       setStates({});
@@ -173,7 +180,7 @@ export function useMetricPanels(
         setStates(prev => ({ ...prev, [panel.id]: { series: [], loading: false, error: message } }));
       }
     }));
-  }, [panels, appId, service, getTimeParams, enabled, refreshKey]);
+  }, [querySignature, appId, service, getTimeParams, enabled, refreshKey]);
 
   const refresh = useCallback(() => { void load(); }, [load]);
 

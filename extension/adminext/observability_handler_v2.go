@@ -235,7 +235,7 @@ func (h *obsV2Handlers) handleMetricQueryV2(w http.ResponseWriter, r *http.Reque
 	}
 
 	query := parseMetricQuery(r)
-	query.AppID = h.resolveMetricAppID(r.Context(), query.AppID, query.MetricName, parseTimeRange(r))
+	h.applyMetricScope(r.Context(), &query.AppID, &query.ServiceName, query.MetricName, parseTimeRange(r))
 	result, err := h.metricReader.Query(r.Context(), query)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
@@ -254,7 +254,7 @@ func (h *obsV2Handlers) handleMetricQueryRangeV2(w http.ResponseWriter, r *http.
 	}
 
 	query := parseMetricRangeQuery(r)
-	query.AppID = h.resolveMetricAppID(r.Context(), query.AppID, query.MetricName, query.TimeRange)
+	h.applyMetricScope(r.Context(), &query.AppID, &query.ServiceName, query.MetricName, query.TimeRange)
 
 	// Warn if the user-specified step would produce an excessive number of
 	// buckets — the MetricReader will clamp safely, but early detection

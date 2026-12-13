@@ -80,7 +80,7 @@ export default function MetricsPage() {
   const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
-  const metricPanels = useMetricPanels(getParams, appId, service, metricNames,
+  const metricPanels = useMetricPanels(getParams, appId, service,
     activeTab === 'dashboard' && available === true, timeRange);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */

@@ -26,7 +26,7 @@ export interface MetricPanelCardProps {
 export function MetricPanelCard({
   panel, state, metricNames, onChange, onRemove, onChartClick,
 }: MetricPanelCardProps) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(!panel.metric);
   const thresholdValue = Number(panel.threshold);
 
   return (
@@ -101,18 +101,24 @@ export function MetricPanelCard({
       )}
 
       <div className="p-2">
-        <TimeSeriesChart
-          series={state?.series ?? []}
-          chartType={panel.chartType}
-          unit={panel.unit}
-          loading={state?.loading ?? false}
-          height={220}
-          showLegendStats
-          threshold={panel.threshold !== '' && Number.isFinite(thresholdValue)
-            ? { value: thresholdValue, label: 'Threshold' }
-            : undefined}
-          onChartClick={onChartClick}
-        />
+        {panel.metric ? (
+          <TimeSeriesChart
+            series={state?.series ?? []}
+            chartType={panel.chartType}
+            unit={panel.unit}
+            loading={state?.loading ?? false}
+            height={220}
+            showLegendStats
+            threshold={panel.threshold !== '' && Number.isFinite(thresholdValue)
+              ? { value: thresholdValue, label: 'Threshold' }
+              : undefined}
+            onChartClick={onChartClick}
+          />
+        ) : (
+          <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" data-slot="metric-panel-needs-metric">
+            在上方编辑器里选择一个指标
+          </div>
+        )}
         {state?.error && <p className="px-2 pb-2 text-xs text-red-600">{state.error}</p>}
       </div>
     </section>
