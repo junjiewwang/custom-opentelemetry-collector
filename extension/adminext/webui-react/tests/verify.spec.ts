@@ -1248,8 +1248,11 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   await mockTraces(page, requests, ['svc-a']);
   await page.route('**/api/v2/apps**', route => route.fulfill({
     status: 200, contentType: 'application/json',
-    body: '{"apps":[{"id":"app-1","name":"collector-self","token":"t","created_at":"2026-01-01T00:00:00Z"}],"total":1}',
+    body: '{"apps":[{"id":"app-1","name":"collector-self","token":"t","created_at":"2026-01-01T00:00:00Z"},{"id":"app-2","name":"test102"}],"total":2}',
   }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-1":1024}}]}' }));
 
   await page.goto('/ui/traces');
   // 页头操作区：App 选择与时间控件同处顶端；查询栏是一长条常驻语句输入
@@ -1257,7 +1260,7 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   await expect(bar).toBeVisible();
   const appSelect = page.locator('[data-slot="actions"] [data-slot="app-filter-select"]');
   await expect(appSelect).toBeVisible();
-  await expect(appSelect.locator('option')).toHaveCount(1); // 单选 Applications，无「全部应用」
+  await expect(appSelect.locator('option')).toHaveCount(2); // 单选 Applications，无「全部应用」
   const headerBox = (await appSelect.boundingBox())!;
   const barBox = (await bar.boundingBox())!;
   expect(headerBox.y).toBeLessThan(barBox.y);
@@ -1280,12 +1283,13 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   await page.locator('[data-slot="span-result-row"]').first().click();
   await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
 
-  // App 选择写入 URL 并触发重查
+  // 真正切到另一个 App：写入 URL、清理旧 service 并用新 App 的默认条件重查
   await page.getByRole('button', { name: 'Close trace detail' }).click();
   const before = requests.length;
-  await appSelect.selectOption('app-1');
-  await expect(page).toHaveURL(/app_id=app-1/);
+  await appSelect.selectOption('app-2');
+  await expect(page).toHaveURL(/app_id=app-2/);
   await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(requests.at(-1)).get('app_id')).toBe('app-2');
 });
 
 /** 语句智能提示/校验、左栏滚动、facet 已选、App 来源与位置。 */
@@ -1486,4 +1490,72 @@ test('Traces 筛选栏查询闭环：未完成语句与下拉遮挡', async ({ p
   await expect(page.locator('[data-slot="traceql-suggestion-search"]')).toBeVisible();
   await page.locator('[data-filter-key="service"] [data-slot="filter-tag-remove"]').click();
   await expect(page.locator('[data-filter-key="service"]')).toHaveCount(0);
+});
+
+/** 切换 Applications：本页筛选条件作废、空态按真实原因区分。 */
+test('应用切换清理筛选条件且空态不误报存储不可用', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const queries: { app: string | null; service: string | null }[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ apps: [{ id: 'app-2', name: 'beta' }, { id: 'app-3', name: 'gamma' }], total: 2 }),
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    const app = u.searchParams.get('app_id');
+    if (u.pathname === '/api/v2/observability/traces') {
+      queries.push({ app, service: u.searchParams.get('service') });
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: app === 'app-2' ? JSON.stringify({ traces: [TRACE_FIXTURE], total: 1 }) : '{"traces":[],"total":0}' });
+    }
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: app === 'app-2' ? '{"data":[{"name":"svc-a"}]}' : '{"data":[]}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/traces');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect(page.locator('[data-filter-key="service"]')).toBeVisible();
+
+  // 切到无数据的 App：旧的 service 条件与 URL 一起清掉
+  await page.locator('[data-slot="app-filter-select"]').selectOption('app-3');
+  await expect(page).toHaveURL(/app_id=app-3/);
+  await expect(page).not.toHaveURL(/service=/);
+  await expect(page.locator('[data-filter-key="service"]')).toHaveCount(0);
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('全部');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]')).toHaveCount(0);
+  expect(queries.at(-1)).toEqual({ app: 'app-2', service: 'svc-a' }); // 不再用旧 service 发新 App 查询
+  // 空态要说「当前应用暂无数据」，不能误报「请配置 observability_storage」
+  await expect(page.getByText('当前应用暂无 Trace 数据')).toBeVisible();
+  await expect(page.getByText('Trace Storage Not Available')).toHaveCount(0);
+
+  // 切回有数据的 App：候选回来后自动重新带默认条件查一次
+  const before = queries.length;
+  await page.locator('[data-slot="app-filter-select"]').selectOption('app-2');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(queries.at(-1)).toEqual({ app: 'app-2', service: 'svc-a' });
+});
+
+/** 候选接口真的失败时，才显示「存储不可用」提示。 */
+test('候选服务接口失败才显示 Trace Storage Not Available', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"},{"id":"app-3","name":"gamma"}],"total":2}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' }));
+  await page.goto('/ui/traces?app_id=app-3');
+  await expect(page.getByText('Trace Storage Not Available')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('当前应用暂无 Trace 数据')).toHaveCount(0);
 });

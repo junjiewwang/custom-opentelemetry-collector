@@ -135,6 +135,11 @@ export default function TracesPage() {
   // 左栏语句维度的候选值：与语句提示共用同一个真实数据端点。
   const [facetValues, setFacetValues] = useState<Record<string, string[]>>({});
   const [facetLoading, setFacetLoading] = useState(false);
+  // 候选接口失败才是「存储不可用」；app-scoped 返回空列表只是该应用无数据。
+  const [servicesUnavailable, setServicesUnavailable] = useState(false);
+  const appIdRef = useRef(appId);
+  appIdRef.current = appId;
+  const defaultQueryApplied = useRef(false);
 
   // 异步接口回调可能晚于 URL 初始化，用 ref 读取最新选中值，避免把深链项覆盖掉。
   const selectedServiceRef = useRef('');
@@ -203,18 +208,23 @@ export default function TracesPage() {
   }, [timeParams.start, timeParams.end, appId, appsLoading]);
 
   const loadServices = async () => {
+    const requestApp = appIdRef.current;
     try {
       const resp = await apiClient.getTraceServices(
         String(timeParams.start),
         String(timeParams.end),
-        appId,
+        requestApp,
       );
+      if (requestApp !== appIdRef.current) return; // 旧 App 的响应不能覆盖新 App 候选
+      setServicesUnavailable(false);
       const svcList = (resp.data ?? []).map(s => s.name);
       // 深链指定的 service 可能不在当前时间窗的服务列表里（无数据/接口不可用），
       // 仍保留为可选项，否则会出现「筛选 Tag 已显示选中、下拉框却显示未选」的矛盾。
       setServices(mergeCurrentOption(svcList, selectedServiceRef.current));
     } catch {
-      // Storage backend 未配置或不可用，静默处理
+      if (requestApp !== appIdRef.current) return;
+      // 只有接口失败才是存储不可用；返回 200 空列表表示该应用无数据。
+      setServicesUnavailable(true);
       setServices(mergeCurrentOption([], selectedServiceRef.current));
     }
   };
@@ -299,16 +309,19 @@ export default function TracesPage() {
   }, [traceIDFromURL]);
 
   const loadOperations = async (service: string) => {
+    const requestApp = appIdRef.current;
     try {
       const resp = await apiClient.getTraceOperations(
         service,
         String(timeParams.start),
         String(timeParams.end),
-        appId,
+        requestApp,
       );
+      if (requestApp !== appIdRef.current) return;
       const ops = (resp.data ?? []).map(op => op.name);
       setOperations(mergeCurrentOption(ops, selectedOperationRef.current));
     } catch {
+      if (requestApp !== appIdRef.current) return;
       setOperations(mergeCurrentOption([], selectedOperationRef.current));
     }
   };
@@ -394,7 +407,6 @@ export default function TracesPage() {
 
   // 页面进入即带默认查询条件：无深链时用服务列表的第一个服务自动查一次，
   // 不让用户面对空白结果区再手动点查询。
-  const defaultQueryApplied = useRef(false);
   useEffect(() => {
     if (defaultQueryApplied.current || services.length === 0) return;
     const hasDeepLink = Boolean(traceIDFromURL || searchParams.get('q') || searchParams.get('service'));
@@ -405,6 +417,40 @@ export default function TracesPage() {
     setSelectedService(firstService);
     setPendingAutoSearch(true);
   }, [services, selectedService, traceQL, searchParams, traceIDFromURL]);
+
+  /**
+   * 切换顶部 Applications：候选值会按新 App 重取，旧的 service/operation/语句/
+   * 高级条件全部作废并写回 URL，避免「已选的 service 在新 App 里根本不存在」。
+   * referer / traceID / lookback / range 等上下文保留。
+   */
+  const changeApp = useCallback((id: string) => {
+    if (id === appId) return;
+    // 一次 patch 完成 App 写入与旧条件清理，避免两个 useUrlState 实例互相覆盖
+    selectApp(id, {
+      [DRILLDOWN.service]: null,
+      operation: null,
+      q: null,
+      tags: null,
+      minDuration: null,
+      maxDuration: null,
+      app_id: id,
+    });
+    setSelectedService('');
+    setSelectedOperation('');
+    setTraceQL('');
+    setTagsInput('');
+    setMinDuration('');
+    setMaxDuration('');
+    setServices([]);
+    setOperations([]);
+    setFacetValues({});
+    setSelectedTraceID(null);
+    setTraces([]);
+    setRawTraces([]);
+    setError('');
+    setPendingAutoSearch(false);
+    defaultQueryApplied.current = false; // 新 App 的候选回来后重新带默认条件查一次
+  }, [appId, selectApp]);
 
   /** 关闭详情：深链场景同时清掉 traceID，但保留 referer 以便返回来源页。 */
   const closeDetail = useCallback(() => {
@@ -651,7 +697,7 @@ export default function TracesPage() {
                 apps={apps}
                 value={appId}
                 loading={appsLoading}
-                onChange={id => { selectApp(id); setPendingAutoSearch(true); }}
+                onChange={changeApp}
               />
             }
             value={timeRange}
@@ -962,21 +1008,38 @@ export default function TracesPage() {
         </div>
       )}
 
-      {/* Initial State */}
-      {!selectedService && services.length === 0 && !loading && !traceIDFromURL && !deeplinkLoading && !traceQL.trim() && (
+      {/* 无候选服务：区分「存储接口失败」与「当前应用/时间窗没有数据」 */}
+      {!selectedService && services.length === 0 && !loading && !appsLoading && !facetLoading &&
+        !traceIDFromURL && !deeplinkLoading && !traceQL.trim() && !error && (
         <div className="bg-surface rounded-xl shadow-sm border border-line">
-          <EmptyState
-            icon="fas fa-exclamation-triangle"
-            iconColor="text-yellow-500"
-            iconBg="bg-yellow-50"
-            title="Trace Storage Not Available"
-            description={
-              <span>
-                Please configure <code className="bg-canvas px-1 rounded">observability_storage</code> extension to enable Trace querying.
-              </span>
-            }
-            size="lg"
-          />
+          {servicesUnavailable ? (
+            <EmptyState
+              icon="fas fa-exclamation-triangle"
+              iconColor="text-yellow-500"
+              iconBg="bg-yellow-50"
+              title="Trace Storage Not Available"
+              description={
+                <span>
+                  Please configure <code className="bg-canvas px-1 rounded">observability_storage</code> extension to enable Trace querying.
+                </span>
+              }
+              size="lg"
+            />
+          ) : (
+            <EmptyState
+              icon="fas fa-database"
+              iconColor="text-ink-faint"
+              iconBg="bg-canvas"
+              title="当前应用暂无 Trace 数据"
+              description={
+                <span>
+                  应用「{apps.find(a => a.id === appId)?.name ?? (appId || '当前应用')}」在当前时间范围没有可用的服务与 Trace，
+                  可切换顶部应用或调整时间范围。
+                </span>
+              }
+              size="lg"
+            />
+          )}
         </div>
       )}
         </div>

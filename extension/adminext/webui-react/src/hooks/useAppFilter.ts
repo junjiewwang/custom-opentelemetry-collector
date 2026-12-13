@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/api/client';
-import { useUrlState } from '@/hooks/useUrlState';
+import { useUrlState, type UrlPatch } from '@/hooks/useUrlState';
 import type { App } from '@/types/api';
 
 export const APP_FILTER_STORAGE_KEY = 'otel_admin_selected_app_id';
@@ -29,7 +29,8 @@ export function writeAppFilterPreference(id: string): void {
 export interface AppFilter {
   apps: App[];
   appId: string;
-  selectApp: (id: string) => void;
+  /** clear 让页面在一次 patch 里同时清掉依赖旧 App 的 URL 筛选键，避免两个 hook 实例各自写 URL 互相覆盖 */
+  selectApp: (id: string, clear?: UrlPatch) => void;
   loading: boolean;
 }
 
@@ -95,11 +96,11 @@ export function useAppFilter(): AppFilter {
     };
   }, []);
 
-  const selectApp = useCallback((id: string) => {
+  const selectApp = useCallback((id: string, clear?: UrlPatch) => {
     if (!id) return;
     setAppId(id);
     writeAppFilterPreference(id);
-    patch({ app_id: id });
+    patch({ ...(clear ?? {}), app_id: id });
     window.dispatchEvent(new CustomEvent(APP_FILTER_EVENT, { detail: id }));
   }, [patch]);
 

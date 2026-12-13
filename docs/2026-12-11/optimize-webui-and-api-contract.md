@@ -2488,3 +2488,67 @@ trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间�
 - `isTraceQLDraft` 只拦「未闭合」，不重复实现完整 parser；
   已闭合的非法语句仍由后端 400 + 统一错误信封反馈。
 - `disk-usage/daily` 用于选默认 App，按设计不带 `app_id`。
+
+## 第三十五批：App 切换的筛选条件失效与空态误报
+
+### 起因（用户两个具体问题，先复现再修）
+
+用户问：「`Trace Storage Not Available / Please configure observability_storage extension to enable Trace querying` 空态是不是有问题，为啥切换了顶部的 App，service 的筛选条件还保留了？」
+
+在 Ingress 真实页面复现两条路径：
+
+- 直接切 App（保留 `service=customcol`）→ 新 App 的 `/traces/services` 返回 200 + 0 项，
+  但 URL 仍是 `?app_id=xUX...&service=customcol&limit=20`、facet 仍「已选：customcol」、
+  生效条件 tag 仍在；`mergeCurrentOption` 还把旧选中值硬塞回候选列表，
+  主查询用「旧 service + 新 app_id」必然 0 条，页面显示 `No Traces Found`。
+- 先删掉 service chip 再切 App → `!selectedService && services.length === 0` 命中旧的
+  「Initial State」分支，误报 `Trace Storage Not Available / Please configure observability_storage...`。
+  实际存储完全正常（所有端点 200），只是这个 App 没有观测索引/没有候选服务。
+
+根因：`selectApp` 只改 `app_id` 与 localStorage，页面里依赖该 App 的筛选 state/URL 键
+完全保留；空态把「接口失败」和「app-scoped 返回空列表」混为一谈。
+
+### 改动
+
+- `useAppFilter.selectApp(id, clear?)` 支持在同一次 `patch` 里附带要清的 URL 键。
+  此前两个 `useUrlState` 实例（hook 内 / 页面内）各自 `patch`，后一次会覆盖前一次，
+  实测清理根本没落到 URL；现在只写一次，避免跨实例竞态。
+- `TracesPage.changeApp`：切换时清 `service` / `operation` / `q` / `tags` /
+  `minDuration` / `maxDuration` 及对应 URL 键，清结果与旧候选，重置默认查询标记；
+  保留 `referer` / `traceID` / `lookback` / `range` 等上下文。
+  新 App 的候选回来后自动选第一个服务并查一次；无候选就不发无 service 的空条件查询。
+- `loadServices` / `loadOperations` 增加 `appIdRef` 竞态保护，旧 App 的在途响应不再覆盖新候选；
+  只有候选接口**失败**才置 `servicesUnavailable`，200 空列表不算存储不可用。
+- 空态拆成两支：接口失败仍显示 `Trace Storage Not Available`；
+  当前 App 无数据则显示「当前应用暂无 Trace 数据」并提示切换应用或调整时间范围，
+  且等 `appsLoading` / `facetLoading` 结束后再显示，避免闪现。
+
+### 边实施边发现的问题
+
+- 首版把 App 写入与条件清理分成两个 patch，6 条既有/新增用例失败（URL 里 `service` 未清、
+  `hasDeepLink` 因此仍为真、默认查询不重跑）。改成单一 patch 后全部收敛。
+- 既有「三段式布局」用例的 `/api/v2/apps` mock 只有 1 个应用，而首屏默认 App 已是它；
+  `selectOption` 选同一个值根本不触发 onChange，旧断言靠首屏异步重查"碰巧"通过。
+  改为 2 个应用并真正切到 `app-2`，断言新 `app_id` 与重查，用例才名副其实。
+- 「候选接口失败」用例的 mock glob 少了尾部 `**`，带查询串的请求没被拦截，
+  走了真实 200；补 `**` 后精确验证失败分支。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| Go 测试 / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress） | **67/67 通过**（新增 2 条：切换清理+空态区分、接口失败才显示存储不可用） |
+| **真实页面两条路径复测** | 直接切 App 与先清 chip 再切 App，均得到 `?app_id=xUX...&limit=20`（无 service）、facet「已选：全部」、候选 0 项、chip 0 个、空态「当前应用暂无 Trace 数据」；切回 `collector-self` 后自动恢复 `service=customcol` 并带默认查询 |
+| 请求侧 | 切到无数据 App 只发 3 个候选值请求（都 200 + 0 项），不再发「旧 service + 新 app」的无效主查询 |
+| 截图人工查看 | `/tmp/b36-after.png`（新空态与清空后的左栏） |
+| 负向验证 | 临时把 `selectApp(id, {...})` 改回 `selectApp(id)`，严格重建后目标用例精确失败（`?app_id=app-3&service=svc-a&limit=20`）；恢复后全量 67/67 |
+
+### 本批边界（如实记录）
+
+- 清理范围只限依赖 App 的筛选键；`referer` / `traceID` / 时间范围 / 排序 / 列设置 / 视图等上下文保留。
+- 「存储不可用」判定只看候选服务接口是否失败，不探测后端扩展配置；
+  若其它端点先失败会由查询栏的 error 展示，不落入这个空态。
+- 新 App 无候选服务时不自动发查询，也不自动切回有数据的应用；由空态文案引导。
+- 默认查询按 App 重置（同一 App 内用户主动清空筛选不会再次自动选服务）。
