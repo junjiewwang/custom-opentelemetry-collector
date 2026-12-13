@@ -16,7 +16,7 @@ import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
-import type { OTelTrace, TraceListItem, TraceSearchParams } from '@/types/trace';
+import type { OTelTrace, OTelSpan, TraceListItem, TraceSearchParams } from '@/types/trace';
 import TraceDetail, { type TraceDetailLayout } from '@/components/TraceDetail';
 import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
@@ -29,6 +29,10 @@ import { PanelCard } from '@/components/ui/panel-card';
 import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting';
 import { FilterGroup } from '@/components/ui/filter-group';
 import { TraceQuickFilters, type QuickFilterKind } from '@/features/traces/TraceQuickFilters';
+import { TraceAttributeFilters } from '@/features/traces/TraceAttributeFilters';
+import { TraceQLInput } from '@/features/traces/TraceQLInput';
+import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
+import type { App } from '@/types/api';
 
 // ============================================================================
 // 排序选项
@@ -68,13 +72,6 @@ const SORT_COMPARATORS: Record<SortOrder, (a: TraceListItem, b: TraceListItem) =
   'least-spans': (a, b) => a.spanCount - b.spanCount,
 };
 
-/** 语句查询示例：只用自有 API 已支持的 span filter 语法。 */
-const TRACEQL_EXAMPLES = [
-  '{ resource.service.name = "customcol" }',
-  '{ status = error }',
-  '{ duration > 100ms }',
-];
-
 /** 保证当前选中值（通常来自深链）始终是可选项，避免回显与下拉框互相矛盾。 */
 function mergeCurrentOption(options: string[], current: string): string[] {
   return Array.from(new Set(current ? [...options, current] : options)).sort();
@@ -112,9 +109,10 @@ export default function TracesPage() {
   const [minDuration, setMinDuration] = useState('');
   const [maxDuration, setMaxDuration] = useState('');
   const [limit, setLimit] = useState(20);
-  // 渐进复杂度：默认表单检索，展开后才暴露语句查询；q 落在 URL 上可分享/刷新还原。
+  // 顶部查询栏：应用选择与常驻 TraceQL 语句，q 落在 URL 上可分享/刷新还原。
   const [traceQL, setTraceQL] = useState(() => searchParams.get('q') ?? '');
-  const [showTraceQL, setShowTraceQL] = useState(() => !!searchParams.get('q'));
+  const [apps, setApps] = useState<App[]>([]);
+  const [selectedAppID, setSelectedAppID] = useState(() => searchParams.get('app_id') ?? '');
 
   // 异步接口回调可能晚于 URL 初始化，用 ref 读取最新选中值，避免把深链项覆盖掉。
   const selectedServiceRef = useRef('');
@@ -149,6 +147,10 @@ export default function TracesPage() {
   const [visibleColumns, setVisibleColumns] = useState<string[]>(
     () => parseColumns(searchParams.get('columns')),
   );
+  // 右侧结果区可在 Trace 列表与 Span 平铺列表之间切换，共用同一批真实数据。
+  const [resultView, setResultView] = useState<'traces' | 'spans'>(() =>
+    searchParams.get('view') === 'spans' ? 'spans' : 'traces',
+  );
 
   // ========================================================================
   // 加载 Service 列表
@@ -157,6 +159,13 @@ export default function TracesPage() {
   useEffect(() => {
     loadServices();
   }, [timeParams.start, timeParams.end]);
+
+  // 顶部 App 选择框的候选来自真实应用列表。
+  useEffect(() => {
+    void apiClient.getApps()
+      .then(list => setApps(list))
+      .catch(() => setApps([]));
+  }, []);
 
   const loadServices = async () => {
     try {
@@ -299,6 +308,7 @@ export default function TracesPage() {
       };
       if (statement) params.q = statement;
       if (selectedService) params.service = selectedService;
+      if (selectedAppID) params.app_id = selectedAppID;
       if (selectedOperation) params.operation = selectedOperation;
       if (tagsInput.trim()) params.tags = tagsInput.trim();
       if (minDuration.trim()) params.minDuration = minDuration.trim();
@@ -320,6 +330,7 @@ export default function TracesPage() {
         maxDuration: maxDuration.trim(),
         limit,
         q: statement || null,
+        app_id: selectedAppID || null,
       });
     } catch (err: unknown) {
       setError(normalizeError(err).message);
@@ -328,7 +339,7 @@ export default function TracesPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, patch]);
+  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, selectedAppID, patch]);
 
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
@@ -338,6 +349,20 @@ export default function TracesPage() {
       void searchTraces();
     }
   }, [pendingAutoSearch, selectedService, traceQL, searchTraces]);
+
+  // 页面进入即带默认查询条件：无深链时用服务列表的第一个服务自动查一次，
+  // 不让用户面对空白结果区再手动点查询。
+  const defaultQueryApplied = useRef(false);
+  useEffect(() => {
+    if (defaultQueryApplied.current || services.length === 0) return;
+    const hasDeepLink = Boolean(traceIDFromURL || searchParams.get('q') || searchParams.get('service'));
+    defaultQueryApplied.current = true;
+    if (hasDeepLink || selectedService || traceQL.trim()) return;
+    const firstService = services[0];
+    if (!firstService) return;
+    setSelectedService(firstService);
+    setPendingAutoSearch(true);
+  }, [services, selectedService, traceQL, searchParams, traceIDFromURL]);
 
   /** 关闭详情：深链场景同时清掉 traceID，但保留 referer 以便返回来源页。 */
   const closeDetail = useCallback(() => {
@@ -383,6 +408,12 @@ export default function TracesPage() {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   }, [bottomPaneHeight]);
+
+  /** 属性维度：候选值点击后生成 TraceQL 语句并立即重查。 */
+  const applyAttributeStatement = useCallback((statement: string) => {
+    setTraceQL(statement);
+    setPendingAutoSearch(true);
+  }, []);
 
   /** 快捷筛选：点击即写入条件并触发一次真实重查。 */
   const applyQuickFilter = useCallback((kind: QuickFilterKind, value: string) => {
@@ -453,6 +484,15 @@ export default function TracesPage() {
     () => [...traces].sort(SORT_COMPARATORS[sortOrder]),
     [traces, sortOrder],
   );
+
+  /** Span 视图：把同一批真实 traces 平铺成 span 行，点击仍打开所属 Trace 详情。 */
+  const spanRows = useMemo(() => {
+    const rows: { traceId: string; span: OTelSpan }[] = [];
+    for (const trace of rawTraces) {
+      for (const span of trace.spans ?? []) rows.push({ traceId: trace.traceId, span });
+    }
+    return rows;
+  }, [rawTraces]);
 
   // ========================================================================
   // 散点图 ECharts 配置
@@ -580,104 +620,76 @@ export default function TracesPage() {
         }
       />
 
+      {/* 顶部查询栏：应用选择（Applications，固定在上方）+ 带智能提示的 TraceQL 语句长条 */}
+      <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar">
+        <div className="flex flex-col lg:flex-row items-start gap-3">
+          <div className="w-full lg:w-52 flex-shrink-0">
+            <label className="mb-1 block text-xs font-medium text-ink-soft">应用 (Applications)</label>
+            <select
+              data-slot="trace-app-select"
+              aria-label="应用 App"
+              value={selectedAppID}
+              onChange={e => { setSelectedAppID(e.target.value); setPendingAutoSearch(true); }}
+              className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+            >
+              <option value="">全部应用</option>
+              {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+            </select>
+            <div className="mt-1 text-xs text-ink-faint" data-slot="traceql-validation-hint">
+              已选：{selectedAppID ? (apps.find(a => a.id === selectedAppID)?.name ?? selectedAppID) : '全部应用'}
+            </div>
+          </div>
+          <div className="min-w-0 flex-1">
+            <label className="mb-1 block text-xs font-medium text-ink-soft">TraceQL 语句</label>
+            <TraceQLInput
+              value={traceQL}
+              onChange={setTraceQL}
+              onRun={() => void searchTraces()}
+              loading={loading}
+              start={timeParams.start}
+              end={timeParams.end}
+            />
+          </div>
+        </div>
+      </div>
+
       {/* 左侧筛选栏 + 右侧结果区：位置固定的筛选分组，结果区拿到首屏空间 */}
       <div className="flex flex-col lg:flex-row items-start gap-6">
         <div
-          className="w-full lg:w-[300px] lg:flex-shrink-0 lg:sticky lg:top-6"
+          className="w-full lg:w-[300px] lg:flex-shrink-0 lg:sticky lg:top-6 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto lg:pr-1"
           data-slot="trace-filter-sidebar"
         >
       {/* Search Panel */}
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
-        {/* 渐进复杂度：默认表单检索，展开后才暴露语句查询 */}
-        <div className="mb-4 rounded-lg border border-line bg-canvas p-3" data-slot="traceql-box">
-          <button
-            type="button"
-            data-slot="traceql-toggle"
-            onClick={() => setShowTraceQL(o => !o)}
-            className="flex w-full items-center gap-2 text-sm font-medium text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-          >
-            <i className="fas fa-terminal text-xs text-primary-600" />
-            TraceQL 语句查询
-            {traceQL.trim() && (
-              <span className="rounded-full bg-primary-50 px-2 py-0.5 text-[10px] text-primary-700">已启用</span>
-            )}
-            <i className={`fas fa-chevron-${showTraceQL ? 'up' : 'down'} ml-auto text-xs text-ink-faint`} />
-          </button>
-          {showTraceQL && (
-            <div className="mt-3">
-              <input
-                type="text"
-                value={traceQL}
-                onChange={e => setTraceQL(e.target.value)}
-                placeholder='{ resource.service.name = "customcol" && duration > 1ms }'
-                aria-label="TraceQL 语句"
-                data-slot="traceql-input"
-                className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-              />
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className="text-xs text-ink-muted">示例</span>
-                {TRACEQL_EXAMPLES.map(example => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setTraceQL(example)}
-                    className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-[11px] text-ink-soft hover:border-primary-400"
-                  >
-                    {example}
-                  </button>
-                ))}
-                {traceQL && (
-                  <button type="button" onClick={() => setTraceQL('')} className="text-xs text-primary-600 hover:underline">
-                    清空
-                  </button>
-                )}
-              </div>
-              <p className="mt-2 text-xs text-ink-faint">
-                语句会覆盖上方表单的同名条件；支持 = != =~ &gt; &lt;，以及 kind / status / duration / name 等字段。
-                结构运算符（&gt;&gt;、&amp;&gt;&gt;）与 traceDuration 在自有 API 暂不支持，会返回明确错误。
-              </p>
-            </div>
-          )}
-        </div>
         <FilterGroup title="基本条件">
         <div className="grid grid-cols-1 gap-3">
-          {/* Service */}
-          <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
-            <select
-              value={selectedService}
-              onChange={(e) => {
-                setSelectedService(e.target.value);
-                setSelectedOperation('');
-              }}
-              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-            >
-              <option value="">Select a service...</option>
-              {services.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
+          {/* 每个维度展示候选值与已选值，点击即写筛选 */}
+          <TraceFacetGroup
+            facetKey="service"
+            label="Service"
+            options={services}
+            selected={selectedService}
+            onSelect={value => {
+              setSelectedService(value ?? '');
+              setSelectedOperation('');
+              setPendingAutoSearch(true);
+            }}
+          />
+          <TraceFacetGroup
+            facetKey="operation"
+            label="Operation"
+            options={operations}
+            selected={selectedOperation}
+            onSelect={value => {
+              setSelectedOperation(value ?? '');
+              setPendingAutoSearch(true);
+            }}
+            emptyText={selectedService ? '暂无候选值' : '先选择 Service'}
+          />
 
-          {/* Operation */}
+          {/* 结果条数：不是筛选条件，保留下拉但不参与 facet 交互 */}
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Operation</label>
-            <select
-              value={selectedOperation}
-              onChange={(e) => setSelectedOperation(e.target.value)}
-              disabled={!selectedService}
-              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:bg-canvas"
-            >
-              <option value="">All operations</option>
-              {operations.map(op => (
-                <option key={op} value={op}>{op}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Limit */}
-          <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Limit</label>
+            <label className="block text-xs font-medium text-ink-soft mb-1">结果条数 Limit</label>
             <select
               value={limit}
               onChange={(e) => setLimit(Number(e.target.value))}
@@ -738,6 +750,13 @@ export default function TracesPage() {
         <FilterGroup title="快捷筛选">
           <TraceQuickFilters traces={traces} onPick={applyQuickFilter} />
         </FilterGroup>
+        <FilterGroup title="属性维度" defaultOpen={false}>
+          <TraceAttributeFilters
+            start={timeParams.start}
+            end={timeParams.end}
+            onPick={applyAttributeStatement}
+          />
+        </FilterGroup>
 
         {/* 生效条件回显：可单独删除，删除后自动重新查询 */}
         <FilterTags
@@ -746,18 +765,6 @@ export default function TracesPage() {
           onClear={clearFilters}
           className="mt-4"
         />
-
-        {/* Search Button */}
-        <div className="mt-4 flex items-center gap-4">
-          <button
-            onClick={searchTraces}
-            disabled={loading || (!selectedService && !traceQL.trim())}
-            className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50"
-          >
-            {loading ? <i className="fas fa-spinner fa-spin" /> : <i className="fas fa-search" />}
-            <span>{loading ? 'Searching...' : 'Find Traces'}</span>
-          </button>
-        </div>
 
         {/* Error */}
         {error && (
@@ -797,6 +804,22 @@ export default function TracesPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <div data-slot="trace-result-view" className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
+              {(['traces', 'spans'] as const).map(view => (
+                <button
+                  key={view}
+                  type="button"
+                  data-view={view}
+                  aria-pressed={resultView === view}
+                  onClick={() => { setResultView(view); patch({ view: view === 'traces' ? null : view }); }}
+                  className={`rounded-md px-2 py-1 text-xs transition-colors ${
+                    resultView === view ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {view === 'traces' ? 'Traces' : 'Spans'}
+                </button>
+              ))}
+            </div>
             <ColumnSetting
               options={TRACE_COLUMNS}
               selected={visibleColumns}
@@ -881,7 +904,17 @@ export default function TracesPage() {
       )}
 
       {/* Results List */}
-      {traces.length > 0 && (
+      {resultView === 'spans' && (
+        <SpanResultList
+          rows={spanRows}
+          onPick={(traceId) => {
+            if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
+            setDeeplinkTrace(null);
+            setSelectedTraceID(traceId);
+          }}
+        />
+      )}
+      {resultView === 'traces' && traces.length > 0 && (
         <div className="space-y-3">
           {sortedTraces.map((item) => (
             <TraceListRow
@@ -1012,5 +1045,48 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
         </div>
       </div>
     </div>
+  );
+}
+
+// ============================================================================
+// Span 平铺结果列表
+// ============================================================================
+
+interface SpanResultListProps {
+  rows: { traceId: string; span: OTelSpan }[];
+  onPick: (traceId: string) => void;
+}
+
+function SpanResultList({ rows, onPick }: SpanResultListProps) {
+  return (
+    <PanelCard title="Span 列表" description={`${rows.length} spans · 点击打开所属 Trace`} flush>
+      {rows.length === 0 ? (
+        <div className="px-4 py-8 text-center text-sm text-ink-muted">暂无 Span 数据</div>
+      ) : (
+        <div className="divide-y divide-line">
+          {rows.slice(0, 100).map(({ traceId, span }) => {
+            const durationNano = Number(span.endTimeUnixNano) - Number(span.startTimeUnixNano);
+            return (
+              <button
+                key={`${traceId}:${span.spanId}`}
+                type="button"
+                data-slot="span-result-row"
+                onClick={() => onPick(traceId)}
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              >
+                <span
+                  className="h-2 w-2 flex-shrink-0 rounded-full"
+                  style={{ backgroundColor: getServiceColor(span.serviceName || span.name) }}
+                />
+                <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{span.name}</span>
+                <span className="max-w-[120px] truncate text-xs text-ink-muted">{span.serviceName}</span>
+                <span className="flex-shrink-0 text-xs text-ink-faint">{formatDuration(durationNano)}</span>
+                <span className="flex-shrink-0 font-mono text-[10px] text-ink-faint">{traceId.substring(0, 8)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </PanelCard>
   );
 }

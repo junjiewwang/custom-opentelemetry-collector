@@ -54,6 +54,43 @@ func (h *obsV2Handlers) handleSearchTracesV2(w http.ResponseWriter, r *http.Requ
 	h.writeJSON(w, http.StatusOK, result)
 }
 
+// handleTraceTagValuesV2 returns distinct values for a trace tag key.
+// GET /api/v2/observability/traces/tags/{tagName}/values?start=xxx&end=xxx
+func (h *obsV2Handlers) handleTraceTagValuesV2(w http.ResponseWriter, r *http.Request) {
+	if h.traceReader == nil {
+		h.writeError(w, http.StatusServiceUnavailable, "Trace reader not available")
+		return
+	}
+	tagName := chi.URLParam(r, "tagName")
+	if tagName == "" {
+		h.writeError(w, http.StatusBadRequest, "tagName parameter is required")
+		return
+	}
+
+	timeRange := parseTimeRange(r)
+	seen := make(map[string]struct{})
+	values := make([]string, 0)
+	// Span attributes and resource attributes live in different scopes; try both
+	// so the filter panel can discover values without knowing which scope owns a key.
+	for _, scope := range []string{"span", "resource"} {
+		found, err := h.traceReader.GetTagValues(r.Context(), tagName, timeRange, scope, nil)
+		if err != nil {
+			continue
+		}
+		for _, v := range found {
+			if v == "" {
+				continue
+			}
+			if _, ok := seen[v]; !ok {
+				seen[v] = struct{}{}
+				values = append(values, v)
+			}
+		}
+	}
+
+	h.writeJSON(w, http.StatusOK, map[string]any{"data": values})
+}
+
 // handleGetTraceV2 retrieves a single trace by its trace ID.
 // GET /api/v2/observability/traces/{traceID}
 func (h *obsV2Handlers) handleGetTraceV2(w http.ResponseWriter, r *http.Request) {

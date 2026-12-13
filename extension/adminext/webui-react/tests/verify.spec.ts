@@ -675,8 +675,8 @@ test('筛选 Tag：Traces 单删条件会更新 URL 并重新查询', async ({ p
   await expect(page.locator('[data-filter-key="tags"]')).toContainText('"k":"v"');
   await expect(page.locator('[data-filter-key="minDuration"]')).toContainText('100ms');
   // 回显与表单必须一致：深链的 service/operation 也要出现在下拉可选项里
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(0)).toHaveValue('svc-a');
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').nth(1)).toHaveValue('GET/x');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect(page.locator('[data-facet-key="operation"] [data-slot="trace-facet-selected"]')).toContainText('GET/x');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -716,7 +716,7 @@ test('筛选 Tag：Logs 单删条件会重新搜索并写回 URL', async ({ page
   await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
   const tags = page.locator('[data-slot="filter-tag"]');
   await expect(tags).toHaveCount(4);
-  await expect(page.locator('select:not([aria-label="自动刷新间隔"])').first()).toHaveValue('svc-a');
+  await expect(page.locator('select:not([aria-label="自动刷新间隔"]):not([data-slot="trace-app-select"])').first()).toHaveValue('svc-a');
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
   const before = searches.length;
@@ -1056,10 +1056,10 @@ test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) =
 
   const statement = '{ resource.service.name = "customcol" && status = error }';
   await page.goto('/ui/traces');
-  await page.locator('[data-slot="traceql-toggle"]').click();
   const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  await expect(page.locator('[data-slot="trace-query-bar"]')).toBeVisible();
   await input.fill(statement);
-  await page.getByRole('button', { name: /Find Traces/ }).click();
+  await page.locator('[data-slot="traceql-run"]').click();
   await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(queries.at(-1)).toBe(statement);
   await expect(page).toHaveURL(/q=/);
@@ -1080,7 +1080,7 @@ test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) =
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
   });
-  await page.getByRole('button', { name: /Find Traces/ }).click();
+  await page.locator('[data-slot="traceql-run"]').click();
   await expect(page.getByText(/invalid TraceQL query/)).toBeVisible({ timeout: 10_000 });
 });
 
@@ -1098,13 +1098,17 @@ const TRACE_FIXTURE = {
   ],
 };
 
-function mockTraces(page: Page, requests: string[]) {
+function mockTraces(page: Page, requests: string[], serviceNames: string[] = []) {
   return page.route('**/api/v2/observability/traces**', route => {
     const u = new URL(route.request().url());
     if (u.pathname === '/api/v2/observability/traces') {
       requests.push(u.search);
       return route.fulfill({ status: 200, contentType: 'application/json',
         body: JSON.stringify({ traces: [TRACE_FIXTURE], total: 1 }) });
+    }
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ data: serviceNames.map(name => ({ name })) }) });
     }
     if (/^\/api\/v2\/observability\/traces\/[^/]+$/.test(u.pathname)) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(TRACE_FIXTURE) });
@@ -1127,7 +1131,7 @@ test('Traces 左侧筛选栏：分组折叠与快捷筛选点击即查', async (
   expect(box).not.toBeNull();
   expect(box!.x).toBeLessThan(400); // 固定在左侧，不是顶部大表单
   expect(box!.width).toBeLessThanOrEqual(320);
-  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(4);
 
   // 高级条件默认折叠，展开后才出现输入
   const groups = page.locator('[data-slot="filter-group"]');
@@ -1142,6 +1146,33 @@ test('Traces 左侧筛选栏：分组折叠与快捷筛选点击即查', async (
   await expect(page).toHaveURL(/operation=/);
   await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
   expect(new URLSearchParams(requests.at(-1)).get('operation')).toBeTruthy();
+});
+
+/** 属性维度筛选：候选值来自后端，点击生成 TraceQL 语句并触发重查。 */
+test('Traces 属性维度筛选：候选值生成语句', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests);
+  await page.route('**/api/v2/observability/traces/tags/**/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["customcol","svc-b"]}' }));
+
+  await page.goto('/ui/traces');
+  const groups = page.locator('[data-slot="filter-group"]');
+  await expect(groups).toHaveCount(4);
+  await groups.nth(3).getByRole('button').first().click(); // 属性维度默认折叠
+  await page.locator('[data-attribute-key="service.name"]').click();
+  const values = page.locator('[data-slot="trace-attribute-value"]');
+  await expect(values).toHaveCount(2);
+  await expect(values.first()).toHaveAttribute('data-value', 'customcol');
+
+  const before = requests.length;
+  await values.first().click();
+  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' }))
+    .toHaveValue('{ resource.service.name = "customcol" }');
+  await expect(page).toHaveURL(/q=/);
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(requests.at(-1)).get('q')).toBe('{ resource.service.name = "customcol" }');
 });
 
 /** 详情抽屉：鸟瞰图、布局偏好切换与刷新读回。 */
@@ -1167,4 +1198,98 @@ test('Traces 详情抽屉：鸟瞰图与布局偏好持久化', async ({ page })
   await expect(page.locator('[data-slot="trace-bottom-pane"]')).toBeVisible();
   await page.locator('[data-slot="trace-layout-switch"] [data-layout="side"]').click();
   await expect(page.locator('[data-slot="trace-bottom-pane"]')).toHaveCount(0);
+});
+
+/** 三段式布局：顶部 App + 常驻 TraceQL 长条 → 左筛选栏 + 右 Span/Trace 列表，且首屏有默认查询。 */
+test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 列表', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-1","name":"collector-self","token":"t","created_at":"2026-01-01T00:00:00Z"}],"total":1}',
+  }));
+
+  await page.goto('/ui/traces');
+  // 顶部查询栏：App 选择 + 一长条常驻语句输入，不需要点开折叠
+  const bar = page.locator('[data-slot="trace-query-bar"]');
+  await expect(bar).toBeVisible();
+  const appSelect = page.locator('[data-slot="trace-app-select"]');
+  await expect(appSelect).toBeVisible();
+  await expect(appSelect.locator('option')).toHaveCount(2);
+  const statementInput = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  await expect(statementInput).toBeVisible();
+  expect((await statementInput.boundingBox())!.width).toBeGreaterThan(600);
+  await expect(page.locator('[data-slot="traceql-toggle"]')).toHaveCount(0);
+
+  // 首屏自动带默认条件查一次，不等用户点查询
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(new URLSearchParams(requests.at(-1)).get('service')).toBeTruthy();
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible();
+
+  // 左筛选栏 + 右侧结果区；结果区可切到 Span 平铺列表
+  expect((await page.locator('[data-slot="trace-filter-sidebar"]').boundingBox())!.x).toBeLessThan(400);
+  await page.locator('[data-slot="trace-result-view"] [data-view="spans"]').click();
+  await expect(page.locator('[data-slot="span-result-row"]').first()).toBeVisible();
+  await expect(page).toHaveURL(/view=spans/);
+  await page.locator('[data-slot="span-result-row"]').first().click();
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+
+  // App 选择写入 URL 并触发重查
+  await page.getByRole('button', { name: 'Close trace detail' }).click();
+  const before = requests.length;
+  await appSelect.selectOption('app-1');
+  await expect(page).toHaveURL(/app_id=app-1/);
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+});
+
+/** 语句智能提示/校验、左栏滚动、facet 已选、App 来源与位置。 */
+test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-1","name":"collector-self"},{"id":"app-2","name":"test102"}],"total":2}',
+  }));
+  await page.route('**/api/v2/observability/traces/tags/**/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["customcol","svc-b"]}' }));
+
+  await page.goto('/ui/traces');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  // 不展示示例行；App 选项来自 Applications 且统一在顶部查询栏
+  await expect(page.getByText('示例', { exact: true })).toHaveCount(0);
+  const appSelect = page.locator('[data-slot="trace-query-bar"] [data-slot="trace-app-select"]');
+  await expect(appSelect).toBeVisible();
+  await expect(appSelect.locator('option')).toHaveCount(3);
+
+  // 智能提示下拉：聚焦后给出字段候选
+  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  await input.fill('{ ');
+  const suggestions = page.locator('[data-slot="traceql-suggestions"]');
+  await expect(suggestions).toBeVisible();
+  await expect(page.locator('[data-slot="traceql-suggestion"][data-suggest-kind="field"]').first()).toBeVisible();
+  await page.locator('[data-slot="traceql-suggestion"]').first().click();
+  expect(await input.inputValue()).toContain('resource.service.name');
+  // 语法校验：非法语句立即给出错误，合法语句给出有效
+  await input.fill('{ unknown.field = }');
+  await expect(page.locator('[data-slot="traceql-validation"][data-valid="false"]')).toBeVisible();
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await input.fill('{ status = error }');
+  await expect(page.locator('[data-slot="traceql-validation"][data-valid="true"]')).toBeVisible();
+
+  // 左栏可垂直滚动、无 Find Traces、facet 明确显示已选值
+  const sidebar = page.locator('[data-slot="trace-filter-sidebar"]');
+  const scroll = await sidebar.evaluate(el => ({
+    overflowY: getComputedStyle(el).overflowY,
+    maxHeight: getComputedStyle(el).maxHeight,
+    scrollable: el.scrollHeight > el.clientHeight,
+  }));
+  expect(scroll.overflowY).toBe('auto');
+  expect(scroll.maxHeight).not.toBe('none');
+  await expect(page.getByRole('button', { name: /Find Traces/ })).toHaveCount(0);
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"][data-selected="true"]')).toHaveCount(1);
 });

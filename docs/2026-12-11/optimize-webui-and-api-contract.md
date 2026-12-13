@@ -2163,3 +2163,80 @@ collector 有真实 Trace/Metric/Log 数据，要求**真实部署、真实数�
   深链行为不变。
 - 详情树表左列宽仍硬编码 `w-[340px] xl:w-[380px]`，未做列宽拖拽持久化；
   对侧设计的「视图 Segment 写 store/URL」「行内 LogView 多 Tab」也未迁移。
+
+## 第三十一批：按目标布局重做链路追踪页
+
+用户指出上一批分析偏了：我看的是本地 2025-11-20 快照里的旧表单页，
+并明确给出目标形态：**顶部 App 选择框 → 一长条 TraceQL 输入框 → 左侧筛选栏 /
+右侧 Span 列表，且页面进入带默认查询条件**；随后又给出四点精修意见。
+本批按目标形态重做，不再按旧快照推演。
+
+### 先取证再动手
+
+- `TraceReader` 已有 `GetTagValues(ctx, tagKey, timeRange, scope, filterTags)`；
+  自有 `/api/v2/observability` 路由**没有** tag values 端点：
+  兼容层 `/api/v2/search/tag/.../values` 返回 404（当前部署未注册），
+  `/api/v2/observability/traces/tags` 被 `/{traceID}` 误匹配成 500。
+- `/api/v2/apps` 真实返回 3 个 Applications；`parseTraceQuery` 已支持 `app_id` 过滤。
+- 因此后端新增 `GET /api/v2/observability/traces/tags/{tagName}/values`
+  （`handleTraceTagValuesV2`）：按 `span`/`resource` 两个 scope 调 `GetTagValues`、
+  去重返回 `{data:[]}`；路由放在 `/{traceID}` 之前避免误匹配。
+  实测 `service.name → ["customcol"]`、`http.method → ["GET"]`。
+  前端 `getTraceTagValues` 与契约测试同步（`api_contract_test.go` 通过）。
+
+### 目标布局落地
+
+- 顶部查询栏 `trace-query-bar`：**应用 (Applications)** 下拉（来自 `getApps`，
+  固定在上方）+ 全宽 TraceQL 长条 + Run；`app_id` 写回 URL 并参与查询。
+- 下方左筛选栏（300px sticky）+ 右结果区；结果区可切
+  **Traces / Spans**，Span 平铺列表用真实 `rawTraces[].spans`，点击打开所属 Trace 详情。
+- **首屏默认查询**：无深链时取服务列表第一个服务自动查一次，不再等用户点按钮。
+- 左栏新增「属性维度」分组：候选值来自新端点，点击生成 TraceQL 语句并立即重查。
+
+### 四点反馈的逐条落地
+
+1. **语句智能提示 + 语法校验，去掉示例**：新增 `TraceQLInput`，
+   候选按上下文分字段名 → 运算符 → 该字段真实候选值三段，支持方向键/Enter/Esc；
+   `validateTraceQL` 做轻量即时校验（括号、引号、字段白名单、运算符、
+   结构运算符与 traceDuration 的不支持提示），错误红框 + `aria-invalid`。
+   示例行整体删除。输入尚未闭合时给中性「语句未完成」提示而非报红（截图发现并修）。
+   最终正确性仍由后端 TraceQL parser 保证。
+2. **左栏垂直滚动**：`lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto`，
+   沿用 `index.css` 的全局滚动条令牌；真实页面实测 `scrollHeight=803 > clientHeight=640`。
+3. **去掉 Find Traces 按钮，筛选条件展示已选值**：新增 `TraceFacetGroup`
+   （候选 checkbox + 已选高亮 + 「已选：X」摘要 + 点击即写即查），
+   Service / Operation 两个维度替换原 select；Limit 明确标为「结果条数」保留下拉。
+4. **App 下拉在上方且选项是 Applications**：保持在顶部查询栏，
+   `apps` 来自 `getApps()`，Service 维度单独用 `getTraceServices()`，两者不混。
+
+### 边实施边发现并修的问题
+
+- 新增 App 下拉改变了 select 索引，两处按索引断言失败 → 改为 facet 已选值断言；
+  `Find Traces` 删除后三处用例改点 `traceql-run`。
+- mock 里 `/services` 被单段 `{traceID}` 正则先匹配、返回 TRACE_FIXTURE，
+  导致「首屏默认查询」护栏假失败；调整分支顺序后通过（真实页面本就正常）。
+- 负向验证第一次把 `validateTraceQL` 加 early return，`tsc` 直接报不可达代码类型错误；
+  改用组件内恒 ok 的扰动才完成 e2e 级负向验证。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / Go 测试 / 契约测试 / 镜像重建 / pod 重建 | 全通过；Ingress `/ui/` assets 与 `dist/` 逐项一致 |
+| Playwright（Ingress，minikube 部署版本） | **62/62 通过** |
+| `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| **真实页面（不 mock）** | 查询栏 `1144px` 宽、App 下拉 4 项（全部应用 + 3 个 Applications）、语句输入 800px、无示例行；左栏 `overflowY=auto / maxHeight=640px / scrollHeight=803`（实际可滚动）；facet「已选：customcol」且勾选态；无 Find Traces；首屏自动 `service=customcol` + `Found 20 traces`；Span 视图 21 行；App 选择写入 `app_id` 并重查 |
+| 智能提示/校验实测 | 输入 `{` → 9 个字段候选下拉（带中文标签）；`{ unknown.field = }` → `data-valid=false`「未知字段」；`{ status = error }` → `data-valid=true` |
+| 截图人工查看 | `/tmp/b31-three-section.png`、`b31-spans.png`、`b32-final-layout.png`、`b32-suggestions.png` |
+| 运行时 | `console errors []`、`5xx []` |
+| 负向验证 | 临时让校验恒返回 ok，严格重建前端 + 镜像 + pod 后 `-g '语句提示与左栏筛选形态'` 精确失败（`[data-valid="false"]` 找不到）；恢复后 62/62 再次通过 |
+
+### 本批边界（如实记录）
+
+- 前端语法校验是轻量检查，不是完整 parser；字段白名单是静态 9 个 intrinsic/常用属性，
+  自定义 span 属性需以 `resource./span./event.` 前缀或加入白名单；最终由后端 parser 兜底。
+- 值候选只在输入处于「值」阶段时按当前字段异步拉取，不做全文补全或模糊搜索服务端化。
+- `TraceFacetGroup` 是单选（再点取消），不是多选 facet；候选来自当前时间窗的服务/操作接口。
+- Span 平铺列表最多展示 100 行，不做虚拟滚动、排序或 span 级属性展开。
+- App 选择只影响 `app_id` 查询参数，不会联动过滤 Service 候选列表。
+- 左栏滚动区域固定 `calc(100vh-260px)`，是相对视口的经验值，未随顶部查询栏高度动态计算。

@@ -314,6 +314,7 @@ func (e *Extension) newRouter() http.Handler {
 					r.Get("/", obsV2.handleSearchTracesV2)
 					r.Get("/services", obsV2.handleGetTraceServicesV2)
 					r.Get("/services/{service}/operations", obsV2.handleGetTraceOperationsV2)
+					r.Get("/tags/{tagName}/values", obsV2.handleTraceTagValuesV2)
 					r.Get("/{traceID}", obsV2.handleGetTraceV2)
 				})
 				r.Get("/dependencies", obsV2.handleGetDependenciesV2)

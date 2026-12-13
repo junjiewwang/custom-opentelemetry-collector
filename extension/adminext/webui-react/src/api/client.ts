@@ -528,6 +528,7 @@ class ApiClient {
   searchTraces(params: TraceSearchParams): Promise<TraceSearchResult> {
     const query = new URLSearchParams();
     if (params.q) query.set('q', params.q);
+    if (params.app_id) query.set('app_id', params.app_id);
     if (params.service) query.set('service', params.service);
     if (params.operation) query.set('operation', params.operation);
     if (params.tags) query.set('tags', params.tags);
@@ -617,6 +618,18 @@ class ApiClient {
     return this.request<{ data: string[] }>(
       'GET',
       `/observability/metrics/labels/${encodeURIComponent(labelName)}/values${qs ? '?' + qs : ''}`,
+    );
+  }
+
+  /** 获取指定 trace 标签的候选值（属性维度筛选） */
+  getTraceTagValues(tagName: string, start?: number, end?: number): Promise<{ data: string[] }> {
+    const params = new URLSearchParams();
+    if (start) params.set('start', String(start));
+    if (end) params.set('end', String(end));
+    const qs = params.toString();
+    return this.request<{ data: string[] }>(
+      'GET',
+      `/observability/traces/tags/${encodeURIComponent(tagName)}/values${qs ? '?' + qs : ''}`,
     );
   }
 
