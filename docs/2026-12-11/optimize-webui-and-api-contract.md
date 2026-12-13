@@ -2705,3 +2705,104 @@ trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间�
 - 计数来自 `/logs/stats` 的全窗口统计，facet 候选是静态 6 个 severity；
   没有数据的 severity 不显示计数条，避免用 0 撑满列表。
 - 计数条按当前维度最大值归一，不是占总日志数的比例；总量仍由页头提示。
+
+## 第三十九批：Metrics 页三段式统一（四页形态收口）
+
+### 起因与取证
+
+第 36 批 Logs、第 37 批 Span 表格、第 38 批 Severity 去重之后，四个观测页里只剩
+Metrics 还是旧表单：FROM/SELECT/WHERE/GROUP BY/FILL + Run Query + Examples + `No data`，
+首屏无默认查询、无左筛选栏。实测后端 `/metrics/names` 返回 116 个指标名、
+`/metrics/labels` 返回 42 个 label key、`/metrics/labels/service_name/values` 返回
+`["customcol"]`，但 `query_range` 在当前部署对多个常见指标都返回 `{"data":[]}`
+（指标元数据存在、时序数据未写入），这是真实数据边界，不是页面错误。
+
+### 改动
+
+- `MetricsPage` 三段式：页头操作区 → Tabs + 整条查询栏（`metric-query-bar`，
+  沿用现有 `MetricQueryPanel`）→ 左筛选栏（`metric-filter-sidebar`）+ 右结果区
+  （`metric-result-toolbar` + Query Result 图表 / RED 面板）。
+- 新增 `MetricFacetSidebar`：复用 `TraceFacetGroup` 与 `FilterGroup`，
+  query 视图是 Metric 名 facet（点击即写即查），RED 视图是 Service facet；
+  带已选摘要与搜索。`RedDashboard` 加 `hideServiceSelector`，
+  避免右侧再放一个重复的 Service 下拉。
+- `useMetricQuery` 加 `selectMetric(name)`（写输入框并用该名称立即查，避开 setState 时序）、
+  `reset()`；空结果不再叠加红色 `Query returned no data`，由图表自带的 No data 表达。
+- 首屏默认查询：后端可用且无深链时选 `metricNames[0]` 自动查一次（带 `app_id`）；
+  切换 App 用 `selectApp(id, clear)` 清 `service`、reset 查询状态与 RED 服务，
+  重置默认查询标记后按新 App 重查。
+- 保留 Tabs 样式/URL `tab`、可用性门控与重试、RED → Traces 下钻等既有契约。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 | 全通过 |
+| Playwright（Ingress） | **72/72 通过**（新增 2 条：Metrics 三段式布局、Metrics 应用切换清理） |
+| **真实页面** | 首屏自动选 `flag`（116 个候选）并发出 `query_range?app_id=z1...&metric=flag`；左栏 metric facet「已选：flag」；切 RED 后左栏变 service facet、页面 select 数 4→2（重复 Service 下拉消失）；`console errors []` |
+| 截图 | `/tmp/b40-metrics-query.png`、`b40-metrics-red.png` |
+| 负向验证 | 临时去掉默认查询的 `selectMetric` 调用，严格重建后目标用例精确失败（`ranges` 期望 >0 收到 0）；恢复后 72/72 |
+
+### 本批边界
+
+- `metricNames` / `labelNames` 来自不按 App 过滤的元数据接口；切 App 后默认指标仍是
+  同一批名字，靠 `query_range` 的 `app_id` 区分数据。
+- RED 视图的 Service 选择写 URL `service` 与 `redPanels.setRedService`，
+  但 `useRedPanels` 的 `services` 候选只在挂载时加载一次，不随 App 刷新。
+- 当前部署的 `query_range` 无时序数据，真实页面显示中性的 `No data`；
+  未断言复杂聚合/分组的语义正确性。
+- 第 40 批（Logs Severity 修复）与本批在同一提交中落地。
+
+## 第四十批：Logs Severity 筛选的大小写与统计口径
+
+### 用户反馈与复现
+
+「Severity 筛选有问题，选中 Warn 没数据，另外 severity 是不是没有应用过滤？」
+两点都属实，Ingress 实测：
+
+| 请求 | 结果 |
+|---|---|
+| `logs?severity=WARN` | `total=0` |
+| `logs?severity=warn` | `total=57`，行 `severityText="warn"` |
+| `logs?severity=ERROR` / `error` | `0` / `5` |
+| `logs/stats?severity=warn` | 仍返回全窗口 `totalCount=1412` 与 `severityCounts={error:5,info:1350,warn:57}` |
+
+根因：
+- 后端 `buildLogSearchQuery` 用 `Terms(FieldLogSeverityText, lq.Severity)` 精确匹配
+  **小写** `severityText`；前端 `SEVERITY_OPTIONS`/URL/chip 用大写，直接把大写值
+  传给 `searchLogs` → 永远 0 条。
+- `LogStatsQuery` 没有 Severity 字段，`handleGetLogStats` 也不读 `severity`，
+  所以统计与左侧 `/logs/stats` 分布不受 Severity 影响；
+  页头「共 N 条日志」又用了 `stats.totalCount`（全窗口总数），看起来就像没过滤。
+
+### 改动（含设计取舍）
+
+- `doSearch` 构造查询参数时把选中值小写化
+  （`WARN,ERROR` → `warn,error`）；**URL 与 UI 契约仍保持大写**
+  （`severity=WARN`、chip 显示 WARN），不破坏既有下钻/回显护栏。
+- 页头「共 N 条日志」改用 `result.total`（当前筛选下的结果口径），
+  与结果区 `Found N logs` 一致；`stats` 只用于左栏 facet 的候选分布。
+- **左栏 Severity 计数按 facet 惯例不被自身维度过滤**：选中 WARN 后仍显示
+  ERROR/WARN/INFO 的全窗口分布，方便直接切换到其它 severity；
+  真正的应用过滤发生在 `/logs` 结果查询与页头/结果计数上。
+  因此不改后端 stats 端点（否则分布会只剩选中项，反而不能切换）。
+- 新增护栏：选中 WARN 断言后端收到 `severity=warn`、URL 仍是 `severity=WARN`、
+  页头与结果计数为 57、左侧其它候选计数仍在；多选 ERROR 断言 `warn,error`。
+- 顺带加固「Logs 应用切换」用例的空态断言时序（先等 facet 候选清空）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| Playwright（Ingress） | **73/73 通过**（新增 1 条 Severity 护栏） |
+| **真实页面** | 选中 WARN：`/logs?severity=warn` 返回 60 条、页头「共 60 条日志」、`Found 60 logs`、结果行 `warn`、chip `Severity:WARN`、URL `severity=WARN`；再选 ERROR → `severity=warn,error` 共 64 条；左栏计数 `ERROR:4 / WARN:60 / INFO:1,473` 保留；`console errors []` |
+| 截图 | `/tmp/b41-severity-warn.png` |
+| 负向验证 | 临时去掉小写化，严格重建后目标用例精确失败（`Expected "warn", Received "WARN"`）；恢复后 73/73 |
+| 其它 | Go 测试 / `go build ./...` / `git diff --check` / Ingress assets 一致 / 源码关键词扫描，全通过 |
+
+### 本批边界
+
+- 大小写映射只在前端查询构造时做；后端仍按小写 `severityText` 精确匹配，
+  若将来写入大写 severityText 需要后端大小写归一。
+- `/logs/stats` 依旧不读 `severity`；这是 facet 分布设计的取舍，不是遗漏修复，
+  若需要「选中后分布也收窄」需另做一次带条件统计并保留可切换的候选列表。

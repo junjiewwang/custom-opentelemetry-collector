@@ -28,6 +28,10 @@ export interface UseMetricQueryReturn {
   loading: boolean;
   error: string;
   executeQuery: () => Promise<void>;
+  /** 从左栏 facet 选中指标：写入输入框并用该名称立即查询，避免 setState 时序竞态 */
+  selectMetric: (name: string) => Promise<void>;
+  /** 切换 Applications 时清掉本页查询条件与结果 */
+  reset: () => void;
 }
 
 export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): UseMetricQueryReturn {
@@ -40,8 +44,8 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const executeQuery = useCallback(async () => {
-    if (!metricInput.trim()) {
+  const run = useCallback(async (metric: string) => {
+    if (!metric.trim()) {
       setError('Please enter a metric name');
       return;
     }
@@ -52,7 +56,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     try {
       const { start, end, step } = getTimeParams();
       const resp = await apiClient.metricQueryRange({
-        metric: metricInput.trim(),
+        metric: metric.trim(),
         app_id: appId || undefined,
         service: serviceFilter || undefined,
         start,
@@ -66,9 +70,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
       const series = seriesToChartSeries(resp);
       setChartSeries(series);
 
-      if (series.length === 0) {
-        setError('Query returned no data');
-      }
+      // 空结果由结果区图表自带的 No data 空态表达，不再叠加一条红色错误提示。
     } catch (err: unknown) {
       const apiErr = err as { message?: string };
       setError(apiErr.message ?? 'Query failed');
@@ -76,7 +78,19 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     } finally {
       setLoading(false);
     }
-  }, [metricInput, serviceFilter, aggregation, groupBy, fill, getTimeParams, appId]);
+  }, [serviceFilter, aggregation, groupBy, fill, getTimeParams, appId]);
+
+  const executeQuery = useCallback(() => run(metricInput.trim()), [run, metricInput]);
+  const selectMetric = useCallback((name: string) => {
+    setMetricInput(name);
+    return run(name);
+  }, [run]);
+  const reset = useCallback(() => {
+    setMetricInput('');
+    setServiceFilter('');
+    setChartSeries([]);
+    setError('');
+  }, []);
 
   return {
     metricInput,
@@ -93,6 +107,8 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     loading,
     error,
     executeQuery,
+    selectMetric,
+    reset,
   };
 }
 

@@ -10,7 +10,7 @@
  * 分别位于 features/metrics/hooks 和 features/metrics/components。
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useMetricQuery } from '@/features/metrics/hooks/useMetricQuery';
@@ -25,6 +25,7 @@ import { PageTimeControls } from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
 import { useAppFilter } from '@/hooks/useAppFilter';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
+import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
 import { PanelCard } from '@/components/ui/panel-card';
@@ -59,6 +60,24 @@ export default function MetricsPage() {
 
   // -- RED Dashboard -----------------------------------------------------
   const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
+
+  /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
+  const changeApp = useCallback((id: string) => {
+    if (id === appId) return;
+    selectApp(id, { app_id: id, service: null });
+    metricQuery.reset();
+    redPanels.setRedService('');
+    defaultQueryRef.current = false;
+  }, [appId, selectApp, metricQuery, redPanels]);
+
+  // 页面进入即带默认查询条件：后端可用时选第一个候选指标自动查一次。
+  const defaultQueryRef = useRef(false);
+  useEffect(() => {
+    if (available !== true || appsLoading || defaultQueryRef.current) return;
+    if (activeTab !== 'query' || metricNames.length === 0 || metricQuery.metricInput.trim()) return;
+    defaultQueryRef.current = true;
+    void metricQuery.selectMetric(metricNames[0]!);
+  }, [available, appsLoading, activeTab, metricNames, metricQuery]);
 
   // -- Auto Refresh ------------------------------------------------------
   const refreshCallback = useCallback(() => {
@@ -106,7 +125,7 @@ export default function MetricsPage() {
         leading={<RefererBackLink />}
         actions={available === true && (
           <PageTimeControls
-            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={selectApp} />}
+            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={changeApp} />}
             value={timeRange}
             onChange={changeTimeRange}
             onRefresh={refreshCallback}
@@ -154,7 +173,7 @@ export default function MetricsPage() {
       {/* -- Main Content (backend available) -- */}
       {available === true && (
         <>
-          {/* Tab Switcher */}
+          {/* 视图切换 */}
           <Tabs
             variant="segmented"
             className="mb-6"
@@ -167,40 +186,71 @@ export default function MetricsPage() {
             onChange={(id) => { setActiveTab(id as TabType); patch({ tab: id }); }}
           />
 
-          {/* Query Tab */}
+          {/* 顶部查询栏：query 视图的查询构造器整条常驻 */}
           {activeTab === 'query' && (
-            <div>
-              <div className="mb-6">
-                <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} />
-              </div>
-              <PanelCard
-                title="Query Result"
-                description="所选时间范围内的指标序列"
-                actions={metricQuery.chartSeries.length > 0 && (
-                  <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
-                )}
-                className="mb-0"
-              >
-                <TimeSeriesChart
-                  series={metricQuery.chartSeries}
-                  chartType="line"
-                  loading={metricQuery.loading}
-                  height={360}
-                />
-              </PanelCard>
+            <div className="mb-6" data-slot="metric-query-bar">
+              <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} />
             </div>
           )}
 
-          {/* RED Tab */}
-          {activeTab === 'red' && (
-            <RedDashboard
-              red={redPanels}
-              onViewTraces={() =>
-                navigate(toTraces({ service: redPanels.redService, lookback: timeRange }, currentReferer()))
-              }
-              onTraceClick={handleTraceClick}
+          {/* 左筛选栏 + 右结果区 */}
+          <div className="flex flex-col lg:flex-row items-start gap-6">
+            <MetricFacetSidebar
+              view={activeTab}
+              metricNames={metricNames}
+              selectedMetric={metricQuery.metricInput}
+              onPickMetric={name => {
+                if (name) void metricQuery.selectMetric(name);
+                else metricQuery.setMetricInput('');
+              }}
+              services={redPanels.services}
+              selectedService={redPanels.redService}
+              onPickService={name => {
+                redPanels.setRedService(name);
+                patch({ service: name || null });
+              }}
             />
-          )}
+
+            <div className="min-w-0 flex-1">
+              {activeTab === 'query' && (
+                <>
+                  {metricQuery.chartSeries.length > 0 && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="metric-result-toolbar">
+                      <span className="text-sm font-medium text-ink-soft">
+                        Found {metricQuery.chartSeries.length} series
+                      </span>
+                    </div>
+                  )}
+                  <PanelCard
+                    title="Query Result"
+                    description="所选时间范围内的指标序列"
+                    actions={metricQuery.chartSeries.length > 0 && (
+                      <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
+                    )}
+                    className="mb-0"
+                  >
+                    <TimeSeriesChart
+                      series={metricQuery.chartSeries}
+                      chartType="line"
+                      loading={metricQuery.loading}
+                      height={360}
+                    />
+                  </PanelCard>
+                </>
+              )}
+
+              {activeTab === 'red' && (
+                <RedDashboard
+                  red={redPanels}
+                  hideServiceSelector
+                  onViewTraces={() =>
+                    navigate(toTraces({ service: redPanels.redService, lookback: timeRange }, currentReferer()))
+                  }
+                  onTraceClick={handleTraceClick}
+                />
+              )}
+            </div>
+          </div>
         </>
       )}
     </div>

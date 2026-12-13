@@ -103,7 +103,9 @@ export default function LogsPage() {
       app_id: appId || undefined,
       query: queryInput || undefined,
       service: selectedService || undefined,
-      severity: selectedSeverities.length > 0 ? selectedSeverities.join(',') : undefined,
+      // 后端 ES 的 severityText 是小写（warn/error/info），查询值必须小写化；
+      // URL 与 UI 契约仍保留大写（severity=WARN、chip 显示 WARN）。
+      severity: selectedSeverities.length > 0 ? selectedSeverities.map(v => v.toLowerCase()).join(',') : undefined,
       traceId: traceIdInput || undefined,
       start: timeParams.start,
       end: timeParams.end,
@@ -264,9 +266,9 @@ export default function LogsPage() {
                   loading={appsLoading}
                   onChange={changeApp}
                 />
-                {stats && (
+                {result && (
                   <span className="text-sm text-ink-muted whitespace-nowrap">
-                    共 {stats.totalCount.toLocaleString()} 条日志
+                    共 {result.total.toLocaleString()} 条日志
                   </span>
                 )}
               </>

@@ -1663,6 +1663,8 @@ test('Logs 应用切换清理筛选且空态区分原因', async ({ page }) => {
   expect(new URLSearchParams(searches.at(-1)).get('service')).toBeNull();
   // 统计接口也必须按 App 过滤，否则会显示别的 App 的 Severity 分布
   expect(new URLSearchParams(statRequests.at(-1)!).get('app_id')).toBe('app-3');
+  // 空态文案依赖候选服务列表落位，先等 facet 候选清空再断言
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]')).toHaveCount(0);
   await expect(page.getByText('当前应用暂无日志数据')).toBeVisible();
   await expect(page.getByText('日志存储不可用')).toHaveCount(0);
 });
@@ -1704,4 +1706,125 @@ test('Span 结果表格：列设置持久化与行点击详情', async ({ page }
   // 表格行仍可打开所属 Trace 详情
   await page.locator('[data-slot="span-result-row"]').first().click();
   await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+});
+
+/** Metrics 三段式布局：首屏默认查询、左栏维度与视图切换去重。 */
+test('Metrics 三段式布局：默认查询、筛选栏与 RED 去重', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ranges: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a","metric-b"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    ranges.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/metrics');
+  // 首屏自动选第一个候选指标并查一次，不再面对空表单
+  await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(new URLSearchParams(ranges[0]!).get('app_id')).toBe('app-2');
+  expect(new URLSearchParams(ranges[0]!).get('metric')).toBe('metric-a');
+  await expect(page.locator('[data-slot="metric-query-bar"]')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-filter-sidebar"]')).toBeVisible();
+  await expect(page.locator('[data-facet-key="metric"] [data-slot="trace-facet-selected"]')).toContainText('metric-a');
+  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(1);
+  // 空结果只由图表空态表达，不叠加红色错误条
+  await expect(page.getByText('Query returned no data')).toHaveCount(0);
+
+  // 左栏点击第二个指标即写即查
+  const before = ranges.length;
+  await page.locator('[data-facet-key="metric"] [data-slot="trace-facet-option"]').nth(1).click();
+  await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(ranges.at(-1)!).get('metric')).toBe('metric-b');
+
+  // RED 视图：左栏换成 Service 维度，右侧不再有重复的 Service 下拉
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(1).click();
+  await expect(page).toHaveURL(/tab=red/);
+  await expect(page.locator('[data-facet-key="service"]')).toBeVisible();
+  await expect(page.locator('[data-facet-key="metric"]')).toHaveCount(0);
+  await expect(page.locator('option', { hasText: 'Select a service...' })).toHaveCount(0);
+});
+
+/** Metrics 切换 Applications：清理失效条件并按新 App 重查。 */
+test('Metrics 应用切换清理筛选并重查', async ({ page }) => {
+  await signIn(page);
+  const ranges: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"},{"id":"app-3","name":"gamma"}],"total":2}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    ranges.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/metrics?service=svc-a');
+  await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const before = ranges.length;
+  await page.locator('[data-slot="app-filter-select"]').selectOption('app-3');
+  await expect(page).toHaveURL(/app_id=app-3/);
+  await expect(page).not.toHaveURL(/service=/);
+  await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(ranges.at(-1)!).get('app_id')).toBe('app-3');
+});
+
+/** Logs Severity 筛选：查询值小写化、URL 契约保持大写、计数按结果口径。 */
+test('Logs Severity 筛选应用过滤且大小写映射正确', async ({ page }) => {
+  await signIn(page);
+  const searches: string[] = [];
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"totalCount":1412,"severityCounts":{"error":5,"info":1350,"warn":57}}' });
+    }
+    searches.push(u.search);
+    const sev = u.searchParams.get('severity');
+    const total = sev === 'warn' ? 57 : sev === 'error' ? 5 : sev === 'warn,error' ? 62 : 1412;
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: total > 0 ? [{
+        id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+        severityNumber: 13, severityText: sev?.split(',')[0] ?? 'info',
+        body: 'severity log', serviceName: 'svc-a', attributes: [],
+      }] : [], total }) });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' }));
+
+  await page.goto('/ui/logs');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  // 选中 WARN：发给后端必须是小写，URL 与 chip 保持大写
+  const before = searches.length;
+  await page.locator('[data-slot="log-severity-option"]', { hasText: 'WARN' }).click();
+  await expect(page).toHaveURL(/severity=WARN/);
+  await expect(page.locator('[data-slot="log-severity-selected"]')).toContainText('WARN');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(searches.at(-1)).get('severity')).toBe('warn');
+  // 页头总数按当前筛选结果口径，不再显示全窗口 1412
+  await expect(page.locator('[data-slot="page-time-controls"]')).toContainText('共 57 条日志');
+  await expect(page.locator('[data-slot="log-result-toolbar"]')).toContainText('Found 57 logs');
+  // 左侧维度分布仍保留其它候选计数，方便直接切换
+  await expect(page.locator('[data-slot="log-severity-count"][data-severity="ERROR"]')).toContainText('5');
+
+  // 多选 ERROR：两个值都小写化
+  await page.locator('[data-slot="log-severity-option"]', { hasText: 'ERROR' }).click();
+  await expect(page).toHaveURL(/severity=WARN%2CERROR|severity=WARN,ERROR/);
+  await expect.poll(() => new URLSearchParams(searches.at(-1)).get('severity'), { timeout: 10_000 }).toBe('warn,error');
 });

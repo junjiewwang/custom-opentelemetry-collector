@@ -19,9 +19,11 @@ interface RedDashboardProps {
   onViewTraces: () => void;
   /** Called when user clicks a data point on a RED panel chart */
   onTraceClick?: (params: { service: string; time: number; panelId: string }) => void;
+  /** 由左栏 Service facet 承载选择时，隐藏这里重复的下拉框 */
+  hideServiceSelector?: boolean;
 }
 
-export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDashboardProps) {
+export default function RedDashboard({ red, onViewTraces, onTraceClick, hideServiceSelector = false }: RedDashboardProps) {
   const { redService, setRedService, services, panelData, loadPanels } = red;
 
   const handleChartClick = useCallback(
@@ -37,17 +39,21 @@ export default function RedDashboard({ red, onViewTraces, onTraceClick }: RedDas
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
         <div className="flex items-center gap-4">
           <div className="flex-1 max-w-sm">
-            <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
-            <select
-              value={redService}
-              onChange={(e) => setRedService(e.target.value)}
-              className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-            >
-              <option value="">Select a service...</option>
-              {services.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
+            {!hideServiceSelector && (
+              <>
+                <label className="block text-sm font-medium text-ink-soft mb-1">Service</label>
+                <select
+                  value={redService}
+                  onChange={(e) => setRedService(e.target.value)}
+                  className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                >
+                  <option value="">Select a service...</option>
+                  {services.map(s => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           {redService && (
