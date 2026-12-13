@@ -1663,3 +1663,42 @@ test('Logs 应用切换清理筛选且空态区分原因', async ({ page }) => {
   await expect(page.getByText('当前应用暂无日志数据')).toBeVisible();
   await expect(page.getByText('日志存储不可用')).toHaveCount(0);
 });
+
+/** Span 结果表格：多列、列设置持久化（URL + localStorage）与行点击详情。 */
+test('Span 结果表格：列设置持久化与行点击详情', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.goto('/ui/traces');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  await page.locator('[data-slot="trace-result-view"] [data-view="spans"]').click();
+
+  // 表格形态：12 列表头、行内单元格按列渲染
+  const table = page.locator('[data-slot="span-result-table"]');
+  await expect(table).toBeVisible();
+  await expect(page.locator('[data-slot="span-result-head"] [data-column-key]')).toHaveCount(12);
+  await expect(page.locator('[data-slot="span-result-row"]')).toHaveCount(2);
+  await expect(page.locator('[data-slot="span-result-row"]').first().locator('[data-column-key]')).toHaveCount(12);
+
+  // 列设置：必选列不可取消，取消 service 后同时写 URL 与 localStorage
+  const setting = page.locator('[data-slot="panel-actions"] [data-slot="column-setting"]');
+  await expect(setting).toHaveCount(1);
+  await setting.getByRole('button', { name: '列设置' }).click();
+  const panel = page.locator('[data-slot="column-setting-panel"]');
+  await expect(panel.locator('[data-column-key="name"] input')).toBeDisabled();
+  await panel.locator('[data-column-key="service"] input').uncheck();
+  await expect(page.locator('[data-slot="span-result-head"] [data-column-key]')).toHaveCount(11);
+  await expect(page.locator('[data-slot="span-result-head"] [data-column-key="service"]')).toHaveCount(0);
+  await expect(page).toHaveURL(/spanColumns=/);
+  expect(new URL(page.url()).searchParams.get('spanColumns')).not.toContain('service');
+  expect(await page.evaluate(() => localStorage.getItem('otel_admin_span_columns'))).not.toContain('service');
+
+  // 刷新后列集合不丢失
+  await page.reload();
+  await expect(page.locator('[data-slot="span-result-head"] [data-column-key]')).toHaveCount(11);
+  await expect(page.locator('[data-slot="span-result-row"]')).toHaveCount(2);
+  // 表格行仍可打开所属 Trace 详情
+  await page.locator('[data-slot="span-result-row"]').first().click();
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+});

@@ -2624,3 +2624,52 @@ trace/log 请求，避免旧窗口请求落在最后（曾让 Dashboard 时间�
 - 结果区仍用行展开详情、50 条分页；参考页的列设置持久化、虚拟滚动、
   `FilterTagSearch` 式键值复合条件、LogQL 语句输入都未实现，留给后续优化项。
 - Metrics 页的旧表单形态仍是同一类问题，本批未动。
+
+## 第三十七批：Span 结果表格化与列设置持久化（优化项主线第 2 项）
+
+### 起因与取证
+
+上一批完成 Logs 页三段式后，按已汇报的顺序做第 2 项：Span 列表表格化。
+现状是 `SpanResultList` 的 100 行纯文本按钮列表（色点 + 名称 + 服务 + 耗时 + traceId 前 8 位），
+没有表头、没有列、没有列设置、没有排序或虚拟滚动；而参考页 `SpanTable` 有 12+ 列，
+`SpanColumnSetting` 有必选列与 `StorageKey.UserLatestSpanTableColumns` 持久化。
+
+取证实测 `OTelSpan` 可用字段：`name` / `serviceName` / `kind` / `status.code` /
+`startTimeUnixNano` / `endTimeUnixNano` / `attributes` / `resource`，足够撑起多列表格，
+不必新增后端接口。已有 `ColumnSetting` 组件（必选列 + 勾选回调由调用方持久化）可直接复用。
+
+### 改动
+
+- 新增 `features/traces/SpanResultTable.tsx`：12 列（接口名〔必选〕、服务、耗时、
+  开始/结束时间、状态、调用角色、Trace ID、Span ID、HTTP 方法、HTTP 状态码、实例），
+  列值全部来自真实 `OTelSpan` 字段；`attributes` 支持 OTel 新旧两套 HTTP 键，
+  `resource` 取 `service.instance.id` / `host.name`。
+  `<table>` + 表头 + 单元格 `data-column-key`，横向滚动容器，最多 100 行，
+  点击 `<tr>` 仍打开所属 Trace 详情（保留 `span-result-row` 槽位）。
+- 列设置：**URL `spanColumns` 优先 > localStorage `otel_admin_span_columns` > 全部 12 列**；
+  切换时同时写 URL 与 localStorage，必选列 `name` 不可取消。
+  与 Trace 列表的 `columns` 键完全独立；结果工具栏的 Columns 只在 Traces 视图显示，
+  Span 视图的列设置放在「Span 列表」卡片右上角，避免两个重复入口。
+- `ColumnSetting` 新增可选 `placement`（默认 `top` 保持原行为）。
+  Span 表格卡片上方是 Duration 分布图的 ECharts canvas，向上展开的弹层会被 canvas
+  拦截 pointer events（真实点击 30s 超时被发现）；改成向下展开后正常。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 与 `dist/` 一致 | 全通过 |
+| Go 测试 / `go build ./...` / `git diff --check` | 通过；源码 `grep -rn 'tapm-web' src/` = NONE |
+| Playwright（Ingress） | **70/70 通过**（新增 1 条：Span 结果表格列设置持久化与行点击详情） |
+| **真实页面** | 切到 Spans 视图：12 列表头与 12 个单元格对齐、22 行真实数据（如 `7.21ms` / `UNSET` / `server` / `GET` / `200` / `custom-otlp-collector-86cc5755dd`）；容器 `scrollWidth=1727 > clientWidth=978` 可横向滚动；列设置弹层向下展开（y=649 > 按钮 y=611）、12 项可点 |
+| 列设置实测 | 取消 `httpMethod` 后表头变 11 列，URL `?...&view=spans&spanColumns=name%2C...` 与 localStorage 同步，刷新后仍 11 列；点击表格行仍打开详情；`console errors []`、同源 `4xx/5xx []` |
+| 截图人工查看 | `/tmp/b38-span-table.png`、`b38-span-columns.png` |
+| 负向验证 | 临时去掉 `changeSpanColumns` 的 URL + localStorage 写入，严格重建后目标用例精确失败（`/spanColumns=/` 找不到）；恢复后全量 70/70 |
+
+### 本批边界（如实记录）
+
+- 表格仍最多展示 100 行，无虚拟滚动、无列头排序、无列宽拖拽；列集合可持久化但列宽不可。
+- 列值来自当前结果集（受 `limit` 采样影响），不是全量 span 统计。
+- `ColumnSetting` 的 `placement` 只影响弹层方向，其余语义与 Trace 列表列设置一致。
+- 优化项清单里剩余：Metrics 页旧表单、facet 多选、保存筛选视图、详情选中态 URL 化、
+  `metric` 下钻参数消费、Span 树表列宽拖拽、列宽/排序偏好持久化，本批未动。

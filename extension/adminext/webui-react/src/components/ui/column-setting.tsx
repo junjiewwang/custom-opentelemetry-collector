@@ -20,9 +20,11 @@ export interface ColumnSettingProps {
   selected: string[];
   onChange: (keys: string[]) => void;
   className?: string;
+  /** 弹层相对触发按钮的方向；卡片头部上方有图表时改用 bottom 避免被 canvas 拦截 */
+  placement?: 'top' | 'bottom';
 }
 
-export function ColumnSetting({ options, selected, onChange, className }: ColumnSettingProps) {
+export function ColumnSetting({ options, selected, onChange, className, placement = 'top' }: ColumnSettingProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -55,7 +57,9 @@ export function ColumnSetting({ options, selected, onChange, className }: Column
       {open && (
         <div
           data-slot="column-setting-panel"
-          className="absolute bottom-full mb-1 right-0 z-30 max-h-[70vh] w-48 overflow-auto rounded-lg border border-line bg-surface p-3 shadow-lg"
+          className={`absolute right-0 z-30 max-h-[70vh] w-48 overflow-auto rounded-lg border border-line bg-surface p-3 shadow-lg ${
+            placement === 'bottom' ? 'top-full mt-1' : 'bottom-full mb-1'
+          }`}
         >
           <div className="mb-2 text-xs font-medium text-ink-soft">显示列</div>
           <div className="space-y-1.5">

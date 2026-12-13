@@ -32,6 +32,7 @@ import { ColumnSetting, type ColumnOption } from '@/components/ui/column-setting
 import { FilterGroup } from '@/components/ui/filter-group';
 import { TraceQLInput, isTraceQLDraft } from '@/features/traces/TraceQLInput';
 import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
+import SpanResultTable, { ALL_SPAN_COLUMN_KEYS, SPAN_COLUMNS_STORAGE_KEY, parseSpanColumns } from '@/features/traces/SpanResultTable';
 
 // ============================================================================
 // 排序选项
@@ -173,6 +174,10 @@ export default function TracesPage() {
   });
   const [visibleColumns, setVisibleColumns] = useState<string[]>(
     () => parseColumns(searchParams.get('columns')),
+  );
+  // Span 表格列集合独立持久化：URL spanColumns 优先，其次 localStorage 偏好。
+  const [visibleSpanColumns, setVisibleSpanColumns] = useState<string[]>(
+    () => parseSpanColumns(searchParams.get('spanColumns') ?? window.localStorage.getItem(SPAN_COLUMNS_STORAGE_KEY)),
   );
   // 右侧结果区可在 Trace 列表与 Span 平铺列表之间切换，共用同一批真实数据。
   const [resultView, setResultView] = useState<'traces' | 'spans'>(() =>
@@ -474,6 +479,12 @@ export default function TracesPage() {
   const changeColumns = useCallback((keys: string[]) => {
     setVisibleColumns(keys);
     patch({ columns: keys.length === ALL_COLUMN_KEYS.length ? null : keys.join(',') });
+  }, [patch]);
+
+  const changeSpanColumns = useCallback((keys: string[]) => {
+    setVisibleSpanColumns(keys);
+    try { window.localStorage.setItem(SPAN_COLUMNS_STORAGE_KEY, keys.join(',')); } catch { /* 退化为 URL 状态 */ }
+    patch({ spanColumns: keys.length === ALL_SPAN_COLUMN_KEYS.length ? null : keys.join(',') });
   }, [patch]);
 
   const changeDetailLayout = useCallback((value: TraceDetailLayout) => {
@@ -888,11 +899,13 @@ export default function TracesPage() {
                 </button>
               ))}
             </div>
-            <ColumnSetting
-              options={TRACE_COLUMNS}
-              selected={visibleColumns}
-              onChange={changeColumns}
-            />
+            {resultView === 'traces' && (
+              <ColumnSetting
+                options={TRACE_COLUMNS}
+                selected={visibleColumns}
+                onChange={changeColumns}
+              />
+            )}
             {/* Download JSON */}
             <button
               onClick={downloadJSON}
@@ -973,8 +986,10 @@ export default function TracesPage() {
 
       {/* Results List */}
       {resultView === 'spans' && (
-        <SpanResultList
+        <SpanResultTable
           rows={spanRows}
+          columns={visibleSpanColumns}
+          onColumnsChange={changeSpanColumns}
           onPick={(traceId) => {
             if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });
             setDeeplinkTrace(null);
@@ -1134,44 +1149,5 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
 }
 
 // ============================================================================
-// Span 平铺结果列表
+// Span 平铺结果表格见 features/traces/SpanResultTable.tsx
 // ============================================================================
-
-interface SpanResultListProps {
-  rows: { traceId: string; span: OTelSpan }[];
-  onPick: (traceId: string) => void;
-}
-
-function SpanResultList({ rows, onPick }: SpanResultListProps) {
-  return (
-    <PanelCard title="Span 列表" description={`${rows.length} spans · 点击打开所属 Trace`} flush>
-      {rows.length === 0 ? (
-        <div className="px-4 py-8 text-center text-sm text-ink-muted">暂无 Span 数据</div>
-      ) : (
-        <div className="divide-y divide-line">
-          {rows.slice(0, 100).map(({ traceId, span }) => {
-            const durationNano = Number(span.endTimeUnixNano) - Number(span.startTimeUnixNano);
-            return (
-              <button
-                key={`${traceId}:${span.spanId}`}
-                type="button"
-                data-slot="span-result-row"
-                onClick={() => onPick(traceId)}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-              >
-                <span
-                  className="h-2 w-2 flex-shrink-0 rounded-full"
-                  style={{ backgroundColor: getServiceColor(span.serviceName || span.name) }}
-                />
-                <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{span.name}</span>
-                <span className="max-w-[120px] truncate text-xs text-ink-muted">{span.serviceName}</span>
-                <span className="flex-shrink-0 text-xs text-ink-faint">{formatDuration(durationNano)}</span>
-                <span className="flex-shrink-0 font-mono text-[10px] text-ink-faint">{traceId.substring(0, 8)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </PanelCard>
-  );
-}
