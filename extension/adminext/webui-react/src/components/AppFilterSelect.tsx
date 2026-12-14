@@ -12,10 +12,24 @@ export interface AppFilterSelectProps {
   value: string;
   onChange: (id: string) => void;
   loading?: boolean;
+  /** 候选接口失败：给出与「暂无应用」不同的原因与重试入口 */
+  error?: boolean;
+  onRetry?: () => void;
   className?: string;
 }
 
-export function AppFilterSelect({ apps, value, onChange, loading, className = '' }: AppFilterSelectProps) {
+export function AppFilterSelect({ apps, value, onChange, loading, error, onRetry, className = '' }: AppFilterSelectProps) {
+  if (error && apps.length === 0 && onRetry) {
+    return (
+      <div className="flex flex-shrink-0 items-center gap-1.5" role="alert">
+        <span className="text-xs text-red-600">应用列表加载失败</span>
+        <button type="button" onClick={onRetry} data-slot="app-filter-retry"
+          className="rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-soft hover:bg-line-strong min-h-[24px]">
+          重试
+        </button>
+      </div>
+    );
+  }
   return (
     <select
       data-slot="app-filter-select"

@@ -2867,3 +2867,43 @@ test('详情视图键盘边界：结果行、抽屉焦点与分栏 resize', asyn
   await page.keyboard.press('ArrowDown');
   await expect(resize).toHaveAttribute('aria-valuenow', '360');
 });
+
+test('失败降级：应用列表与面板都给准确原因和就地重试', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let appsFail = true;
+  await page.route('**/api/v2/apps**', route => appsFail
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  let panelsFail = true;
+  let panelCalls = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    panelCalls += 1;
+    if (panelsFail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics');
+  // 候选接口失败不能说成「暂无应用」
+  await expect(page.locator('[role="alert"]').filter({ hasText: '应用列表加载失败' })).toBeVisible();
+  await expect(page.locator('[data-slot="app-filter-select"]')).toHaveCount(0);
+  appsFail = false;
+  await page.locator('[data-slot="app-filter-retry"]').click();
+  await expect(page.locator('[data-slot="app-filter-select"]')).toHaveText('beta');
+  // 面板失败不能同时说 No data
+  await expect(page.locator('[data-slot="metric-panel-error"]')).toHaveCount(3);
+  await expect(page.locator('[data-slot="metric-panel"]').first()).not.toContainText('No data');
+  await expect(page.locator('[data-slot="metric-panel-retry"]')).toHaveCount(3);
+  panelsFail = false;
+  const before = panelCalls;
+  await page.locator('[data-slot="metric-panel-retry"]').first().click();
+  await expect(page.locator('[data-slot="metric-panel-error"]')).toHaveCount(2);
+  expect(panelCalls - before).toBe(1);
+});

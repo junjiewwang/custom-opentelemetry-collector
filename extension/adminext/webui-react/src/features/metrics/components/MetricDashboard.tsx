@@ -18,7 +18,7 @@ export interface MetricDashboardProps {
 export function MetricDashboard({ panelsState, metricNames, onChartClick }: MetricDashboardProps) {
   const {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
-    resetPanels, refresh,
+    resetPanels, refresh, refreshPanel,
   } = panelsState;
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -85,6 +85,7 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
               metricNames={metricNames}
               onChange={changes => updatePanel(panel.id, changes)}
               onRemove={() => removePanel(panel.id)}
+              onRetry={() => refreshPanel(panel.id)}
               onChartClick={onChartClick}
             />
           ))}

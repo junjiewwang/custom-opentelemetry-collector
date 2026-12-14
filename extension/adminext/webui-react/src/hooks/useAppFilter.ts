@@ -32,6 +32,9 @@ export interface AppFilter {
   /** clear 让页面在一次 patch 里同时清掉依赖旧 App 的 URL 筛选键，避免两个 hook 实例各自写 URL 互相覆盖 */
   selectApp: (id: string, clear?: UrlPatch) => void;
   loading: boolean;
+  /** 候选接口失败（与「没有应用」区分开） */
+  error: boolean;
+  retry: () => void;
 }
 
 export function useAppFilter(): AppFilter {
@@ -40,6 +43,8 @@ export function useAppFilter(): AppFilter {
   const [apps, setApps] = useState<App[]>([]);
   const [appId, setAppId] = useState(() => urlAppId || readAppFilterPreference());
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   // 让 URL 优先的 effect 只读最新值而不依赖 appId，避免主动选择后被旧 URL 快照回滚。
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
@@ -47,12 +52,15 @@ export function useAppFilter(): AppFilter {
   // 候选来自真实 Applications；有观测数据的集合来自 disk-usage/daily 的 byApp。
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     void Promise.all([
-      apiClient.getApps().catch(() => [] as App[]),
+      apiClient.getApps().then(list => ({ list, ok: true })).catch(() => ({ list: [] as App[], ok: false })),
       apiClient.getStorageDailyUsage().catch(() => null),
-    ]).then(([list, usage]) => {
+    ]).then(([appsResult, usage]) => {
       if (cancelled) return;
+      const list = appsResult.list;
       setApps(list);
+      setError(!appsResult.ok);
       setLoading(false);
       const withData = new Set((usage?.points ?? []).flatMap(p => Object.keys(p.byApp ?? {})));
       setAppId(current => {
@@ -63,7 +71,7 @@ export function useAppFilter(): AppFilter {
       });
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadKey]);
 
   // 深链/刷新时 URL 优先，并把该值固化成后续页面的共享偏好。
   // 依赖只有 urlAppId：selectApp 已经同时改 state 与 URL，若把 appId 也放进依赖，
@@ -104,7 +112,9 @@ export function useAppFilter(): AppFilter {
     window.dispatchEvent(new CustomEvent(APP_FILTER_EVENT, { detail: id }));
   }, [patch]);
 
-  return { apps, appId, selectApp, loading };
+  const retry = useCallback(() => setReloadKey(k => k + 1), []);
+
+  return { apps, appId, selectApp, loading, error, retry };
 }
 
 export default useAppFilter;

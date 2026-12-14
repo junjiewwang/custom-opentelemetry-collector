@@ -105,7 +105,7 @@ export default function TracesPage() {
   const { searchParams, patch } = useUrlState();
   const traceIDFromURL = searchParams.get(DRILLDOWN.traceID);
   // 全站共享的单选应用筛选：默认第一个 Applications，选择写 localStorage 与 URL。
-  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
+  const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
 
   // 是否已从 URL 参数初始化过（防止重复触发搜索）
   const initializedFromURL = useRef(false);
@@ -743,6 +743,8 @@ export default function TracesPage() {
                 apps={apps}
                 value={appId}
                 loading={appsLoading}
+                error={appsError}
+                onRetry={retryApps}
                 onChange={changeApp}
               />
             }

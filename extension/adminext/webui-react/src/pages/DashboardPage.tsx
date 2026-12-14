@@ -110,7 +110,7 @@ export default function DashboardPage() {
 
   // 全站共享的单选应用筛选；时间范围与其余观察页共用单一事实源并写回 URL。
   const { searchParams, patch } = useUrlState();
-  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
+  const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '24h',
   );
@@ -136,7 +136,7 @@ export default function DashboardPage() {
         icon="fas fa-chart-pie"
         actions={
           <PageTimeControls
-            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={selectApp} />}
+            leading={<AppFilterSelect apps={apps} value={appId} loading={appsLoading} error={appsError} onRetry={retryApps} onChange={selectApp} />}
             value={timeRange}
             onChange={changeTimeRange}
             onRefresh={refreshCallback}

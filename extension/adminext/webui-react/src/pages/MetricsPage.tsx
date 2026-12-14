@@ -47,7 +47,7 @@ export default function MetricsPage() {
   const urlService = searchParams.get('service') ?? undefined;
   const urlTab = searchParams.get('tab');
   // 全站共享的单选应用筛选：页头操作区统一，且指标查询按同一 app_id 过滤。
-  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
+  const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
 
   // -- Tab & Time Range --------------------------------------------------
   const [activeTab, setActiveTab] = useState<TabType>(
@@ -224,7 +224,7 @@ export default function MetricsPage() {
           <PageTimeControls
             leading={
               <>
-                <AppFilterSelect apps={apps} value={appId} loading={appsLoading} onChange={changeApp} />
+                <AppFilterSelect apps={apps} value={appId} loading={appsLoading} error={appsError} onRetry={retryApps} onChange={changeApp} />
                 <select
                   data-slot="metric-service-variable"
                   aria-label="Service 变量"

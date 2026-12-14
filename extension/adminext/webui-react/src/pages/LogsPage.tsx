@@ -35,7 +35,7 @@ const PAGE_SIZE = 50;
 export default function LogsPage() {
   const [searchParams] = useSearchParams();
   const { patch } = useUrlState();
-  const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
+  const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
 
@@ -276,6 +276,8 @@ export default function LogsPage() {
                   apps={apps}
                   value={appId}
                   loading={appsLoading}
+                  error={appsError}
+                  onRetry={retryApps}
                   onChange={changeApp}
                 />
                 {result && (

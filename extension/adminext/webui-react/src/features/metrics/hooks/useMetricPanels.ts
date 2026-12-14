@@ -68,6 +68,8 @@ export interface UseMetricPanelsReturn {
   updatePanel: (id: string, changes: Partial<MetricPanelConfig>) => void;
   resetPanels: () => void;
   refresh: () => void;
+  /** 只重试一个面板，避免为一张卡的失败重取整页 */
+  refreshPanel: (id: string) => void;
 }
 
 export function useMetricPanels(
@@ -186,6 +188,31 @@ export function useMetricPanels(
 
   const refresh = useCallback(() => { void load(); }, [load]);
 
+  const refreshPanel = useCallback((id: string) => {
+    const panel = panelsRef.current.find(p => p.id === id);
+    if (!panel || !panel.metric.trim()) return;
+    const seqId = ++seq.current;
+    const { start, end, step } = getTimeParams();
+    const scoped = mergeLabels(panel.labels.trim() || undefined, filters);
+    setStates(prev => ({ ...prev, [id]: { series: prev[id]?.series ?? [], loading: true, error: '' } }));
+    void (async () => {
+      try {
+        const resp = await apiClient.metricQueryRange({
+          metric: panel.metric.trim(), app_id: appId || undefined, service: service || undefined,
+          labels: scoped.labels, labelNot: scoped.labelNot,
+          aggregation: panel.aggregation !== 'avg' ? panel.aggregation : undefined,
+          start, end, step,
+        });
+        if (seqId !== seq.current) return;
+        setStates(prev => ({ ...prev, [id]: { series: seriesToChartSeries(resp), loading: false, error: '' } }));
+      } catch (e: unknown) {
+        if (seqId !== seq.current) return;
+        const message = (e as { message?: string }).message ?? 'Query failed';
+        setStates(prev => ({ ...prev, [id]: { series: [], loading: false, error: message } }));
+      }
+    })();
+  }, [getTimeParams, appId, service, filters]);
+
   useEffect(() => {
     void load();
     return () => { seq.current += 1; };
@@ -207,7 +234,7 @@ export function useMetricPanels(
 
   return {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
-    resetPanels, refresh,
+    resetPanels, refresh, refreshPanel,
   };
 }
 

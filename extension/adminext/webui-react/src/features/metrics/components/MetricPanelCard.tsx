@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import EmptyState from '@/components/EmptyState';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
 import { formatYAxisValue } from '@/utils/metric';
@@ -23,11 +24,12 @@ export interface MetricPanelCardProps {
   metricNames: string[];
   onChange: (changes: Partial<MetricPanelConfig>) => void;
   onRemove: () => void;
+  onRetry?: () => void;
   onChartClick?: (params: { seriesName: string; time: number; value: number }) => void;
 }
 
 export function MetricPanelCard({
-  panel, state, metricNames, onChange, onRemove, onChartClick,
+  panel, state, metricNames, onChange, onRemove, onRetry, onChartClick,
 }: MetricPanelCardProps) {
   const [editing, setEditing] = useState(!panel.metric);
   // 指标名先留在本卡片草稿里，选中候选项 / Enter / 点「应用」才提交；
@@ -225,12 +227,24 @@ export function MetricPanelCard({
       )}
 
       <div className="p-2" data-slot="metric-panel-view" data-view={view}>
-        {panel.metric ? renderView() : (
+        {state?.error ? (
+          <div className="flex flex-col items-center justify-center" role="alert" data-slot="metric-panel-error">
+            <EmptyState
+              icon="fas fa-exclamation-circle" iconColor="text-danger-600" iconBg="bg-danger-50"
+              title="查询失败" description={state.error} size="sm"
+              action={onRetry && (
+                <button type="button" data-slot="metric-panel-retry" onClick={onRetry}
+                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700">
+                  重试该面板
+                </button>
+              )}
+            />
+          </div>
+        ) : panel.metric ? renderView() : (
           <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" data-slot="metric-panel-needs-metric">
             在上方编辑器里选择一个指标
           </div>
         )}
-        {state?.error && <p className="px-2 pb-2 text-xs text-red-600" role="alert">{state.error}</p>}
       </div>
     </section>
   );

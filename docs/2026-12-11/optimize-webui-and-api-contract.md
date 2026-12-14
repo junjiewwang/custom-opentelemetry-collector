@@ -4051,3 +4051,62 @@ localStorage 脏数据（坏面板 JSON、非法列数、非法主题/列设置�
 - `aria-pressed` 只表示当前选中行，未把详情展开状态用 `aria-expanded` 表达；
   面板 `aria-label` 在 `hideHeader` 时用固定「详情面板」。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十二批：失败降级的准确原因与就地重试
+
+### 起因
+
+追连续多批记为边界的两处降级路径，顺带复核上批共享组件改动的全站回归与
+768/640 窄屏的"内容是否被遮挡"。
+
+**经得起检查的如实记录**：`/api/v2/apps` 返回空列表时确实显示「暂无应用」；
+三个视口无横向溢出。上批审计里 768/640 的 `panel-card covered: true` 经复核是
+**探针假阳性**——结果卡在 `y≈1032`（视口高 900，需滚动），把中心点 clamp 到视口内后
+取到了左栏 facet，并非真的被遮挡；改为「元素在视口内时才判断」后无遮挡。
+Apps/Instances 页的抽屉触发 selector 没命中，不能据此下结论，本批未改。
+
+挑出的两处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 应用列表接口 500 被说成「暂无应用」 | `useAppFilter` 里 `getApps().catch(() => [])` 把失败吞成空列表；注入 500 后页头只有「暂无应用」，无 `role=alert`、无重试 |
+| 面板查询 500 同时误报「No data」且没有就地重试 | 注入 `query_range` 500 后三张面板都显示 `No data vm down`，`retry` 为空，只有工具栏整体的 Refresh |
+
+### 改动
+
+- `useAppFilter` 区分候选接口失败：加载结果带 `ok` 标记，返回 `error` 与 `retry()`
+  （`reloadKey` 重跑 `getApps` + daily usage）；`AppFilterSelect` 在失败时渲染
+  `role=alert` 的「应用列表加载失败」+「重试」按钮；Dashboard/Metrics/Logs/Traces
+  四个页面统一接入。空列表仍显示「暂无应用」。
+- `useMetricPanels` 增加 `refreshPanel(id)`：只按该面板配置重发一个请求（复用
+  竞态序号与 filter 合并），不重取整页；`MetricPanelCard` 在 `state.error` 时显示
+  「查询失败 + 原因 + 重试该面板」（`EmptyState` + `role=alert`），不再落到 "No data"，
+  并移除原来叠加的红字错误行。
+- 新增 e2e 护栏：应用列表失败文案与重试、面板错误态与单面板重试。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **92/92 通过**（91 + 新增失败降级护栏） |
+| 真实页面护栏 | **9/9**：空列表仍「暂无应用」、500 显示「应用列表加载失败 + 重试」且点重试恢复 `collector-self`、三张失败面板不误报 No data 且各给重试、点一张只补 1 个请求并恢复该卡、0 console error、三档窄屏无溢出/无真实遮挡 |
+| 回归护栏 | 详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时让 `AppFilterSelect` 的失败分支恒不触发，严格重建 + 重新部署后：护栏 **J2 精确失败**（回到「暂无应用」、无 alert/重试），新增 e2e 在「应用列表加载失败」断言处精确失败；恢复后 9/9 + 92/92 |
+
+过程如实记录：临时护栏的 mock 曾把「空列表」和「重试恢复」两种 200 响应混成一份，
+导致 J1/J3 误报；分开 fixture 并把恢复断言从页面前 150 字改为 select 文本后 9/9，
+属验证夹具问题，不是产品缺陷。
+
+### 本批边界（如实记录）
+
+- 应用列表重试只重跑 `getApps` + daily usage，不会重取各页已有查询结果；
+  失败时仍会用 localStorage 里记住的 appId 发其它请求（若有偏好），未做全局阻断。
+- `refreshPanel` 用递增 `seq` 成为"最新操作"，会让同时在途的全量 `load` 响应作废；
+  手动点单面板重试时其它面板数据通常已稳定。
+- 面板错误态只覆盖 Dashboard 面板；Metrics Browser 预览卡与 RED 面板失败仍沿用
+  原有错误文案，没有各自独立的重试按钮。
+- Apps 页的 `AppDetailDrawer` 与 Instances 的 Task Detail 抽屉本批未逐页审计触发路径；
+  640px 下页头时间控件左边界仍为 -66（未支持的断点），未改布局。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
