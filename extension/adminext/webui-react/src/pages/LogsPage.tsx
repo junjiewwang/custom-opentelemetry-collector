@@ -56,6 +56,8 @@ export default function LogsPage() {
   const [currentPage, setCurrentPage] = useState(0);
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [stats, setStats] = useState<LogStats | null>(null);
+  // 「生效条件」只回显上一次真正查询成功的条件；输入框里的草稿不算生效。
+  const [applied, setApplied] = useState<{ query: string; service: string; severity: string; traceId: string } | null>(null);
 
   const [services, setServices] = useState<string[]>(() => {
     const fromURL = searchParams.get('service');
@@ -127,6 +129,10 @@ export default function LogsPage() {
       ]);
       setResult(searchResult);
       setStats(statsResult);
+      setApplied({
+        query: queryInput, service: selectedService,
+        severity: selectedSeverities.join(','), traceId: traceIdInput,
+      });
       setCurrentPage(page);
       setExpandedLogId(null);
 
@@ -174,12 +180,15 @@ export default function LogsPage() {
 
   const filterTags: FilterTagItem[] = useMemo(() => {
     const items: FilterTagItem[] = [];
-    if (queryInput) items.push({ key: 'query', label: '全文搜索', value: queryInput });
-    if (selectedService) items.push({ key: 'service', label: 'Service', value: selectedService });
-    if (selectedSeverities.length) items.push({ key: 'severity', label: 'Severity', value: selectedSeverities.join(', ') });
-    if (traceIdInput) items.push({ key: 'traceId', label: 'Trace ID', value: traceIdInput });
+    if (!applied) return items;
+    if (applied.query) items.push({ key: 'query', label: '全文搜索', value: applied.query });
+    if (applied.service) items.push({ key: 'service', label: 'Service', value: applied.service });
+    if (applied.severity) items.push({ key: 'severity', label: 'Severity', value: applied.severity.split(',').join(', ') });
+    if (applied.traceId) items.push({ key: 'traceId', label: 'Trace ID', value: applied.traceId });
     return items;
-  }, [queryInput, selectedService, selectedSeverities, traceIdInput]);
+  }, [applied]);
+  /** 输入框草稿与已生效条件不同时，明确告诉用户怎么让输入生效。 */
+  const pendingInput = !!applied && (queryInput !== applied.query || traceIdInput !== applied.traceId);
 
   const removeFilter = useCallback((key: string) => {
     switch (key) {
@@ -282,9 +291,14 @@ export default function LogsPage() {
 
       {/* 顶部查询栏：整条条件输入 + 生效条件汇总（放在标题行，不被浮层遮挡） */}
       <div className="rounded-lg shadow-sm border border-line bg-surface p-4" data-slot="log-query-bar">
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <label className="text-xs font-medium text-ink-soft" htmlFor="log-query-input">日志查询</label>
-          <FilterTags tags={filterTags} onRemove={removeFilter} onClear={clearFilters} label="生效条件" />
+          {pendingInput && (
+            <span className="text-[11px] text-ink-faint" data-slot="log-query-pending">
+              输入尚未生效，按 Enter 或点「搜索」应用
+            </span>
+          )}
+          <div className="ml-auto"><FilterTags tags={filterTags} onRemove={removeFilter} onClear={clearFilters} label="生效条件" /></div>
         </div>
         <div className="flex gap-2">
           <input
@@ -309,7 +323,7 @@ export default function LogsPage() {
           </button>
         </div>
         {error && (
-          <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
+          <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm" role="alert">
             {error}
           </div>
         )}
@@ -362,14 +376,14 @@ export default function LogsPage() {
 
           {result && result.logs.length > 0 && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="log-result-toolbar">
-              <span className="text-sm font-medium text-ink-soft">
-                Found {result.total.toLocaleString()} log{result.total !== 1 ? 's' : ''}
+              <span className="text-sm font-medium text-ink-soft" role="status">
+                {loading ? '正在搜索…' : `Found ${result.total.toLocaleString()} log${result.total !== 1 ? 's' : ''}`}
               </span>
             </div>
           )}
 
           {result && result.logs.length > 0 ? (
-            <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush>
+            <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush busy={loading}>
               <div className="divide-y divide-gray-100">
                 {result.logs.map(log => (
                   <LogRow

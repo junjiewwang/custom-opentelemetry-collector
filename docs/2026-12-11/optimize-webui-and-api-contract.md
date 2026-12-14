@@ -3633,3 +3633,65 @@ URL 尚未更新，effect 把 state 回退到旧值，形成 `15m→1h→15m` �
   Tab 离开或 Escape 才收起；下拉仍是 `div` 候选项 + `onMouseDown` 阻止失焦，
   未改成标准 listbox/option 语义。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十五批：Logs 页「生效条件」与结果行交互打磨
+
+### 起因
+
+连续六批在 Metrics 页后，换到用户排查问题的另一条主路径 Logs 页，走
+「出错了，我要定位那条日志」的真实任务（进入 → 全文搜索 → 选 Severity → 填 Trace ID →
+改时间范围 → 展开日志行 → 分页 → 后退），记录请求 / URL / DOM / 可访问性。
+
+本来正确也如实记录：`severity=warn` 小写映射与 facet counts 口径正常（第 40 批修复保持）、
+选条件即查、URL 写回、时间窗与分页参数一致、无 console 错误。
+
+发现的问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 「生效条件」回显的是**未提交的输入草稿** | 全文框输入 `error` 未按 Enter，chip 已显示「全文搜索: error」，结果仍是 1405 条；填 `Trace ID: abc123` 未提交，chip 也出现，结果仍是 11 条。`filterTags` 直接由 `queryInput`/`traceIdInput` 派生，而这两个只在点搜索/Enter 时才生效 |
+| 日志详情行完全不可键盘展开 | `<div onClick>` 无 `role`/`tabIndex`/`aria-expanded`，11 行里 **0 行**可聚焦，读屏/键盘用户看不到元数据与 Trace ID 链接 |
+| 筛选 chip 的点击目标过小 | `filter-tag-remove` 16×16、`filter-tags-clear` 16px 高 |
+| 查询期间与失败没有反馈语义 | `aria-busy`/`role=status`/`role=alert` 全为 0；点搜索后只有按钮置灰，结果区仍是旧数据 |
+
+### 改动
+
+- `LogsPage` 新增 `applied` 快照（上一次查询成功的四项条件），`filterTags` 改由它派生；
+  `doSearch` 成功分支才更新，失败不更新。输入框草稿与已生效条件不同时，
+  查询栏显示「输入尚未生效，按 Enter 或点「搜索」应用」。
+- `LogRow` 的可点击行改为 `<button type="button" aria-expanded>`，
+  保留原样式并补 `focus-visible` 焦点环；展开区（含 Trace ID 链接）仍是兄弟节点。
+- `FilterTags` 的删除按钮 16→24px、清空筛选按钮加 `min-h-[24px]`（共享组件，Traces 同受益）。
+- 结果 `PanelCard` 取数中带 `aria-busy`，工具栏状态文案「正在搜索…」带 `role="status"`，
+  查询错误 banner 带 `role="alert"`。
+- 新增 e2e 护栏：草稿不冒充生效条件、查询中反馈语义、结果行键盘展开、页内点击目标。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **85/85 通过**（84 + 新增 Logs 护栏） |
+| 真实页面体验护栏 | **12/12**：首屏无 chip/无提示、输入未提交不进 chip 且 0 请求、查询中 `aria-busy` +「正在搜索…」、提交后 chip/URL/请求一致、Trace ID 草稿不进 chip、点搜索后条件生效且提示消失、单删 chip 立即重查、Severity WARN 仍按小写生效、日志行可键盘 Enter 展开、页内目标 ≥24px、失败 `role=alert`、0 console error（排除人为 500） |
+| 回归护栏 | 交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 截图 | `/tmp/b57-m1.png`、`b57-drill.png` |
+| 负向验证 | 临时把 `filterTags` 改回从输入 state 派生，严格重建 + 重新部署后：体验护栏 **P2/P5 精确失败**（chip 提前出现「全文搜索: error」「Trace ID: abc123」），新增 e2e 护栏在「输入草稿时 `[data-slot="filter-tags"]` 应为 0」处精确失败；恢复后 12/12 + 85/85 |
+
+过程如实记录：新 e2e 护栏第一次因 `toContainText('全文搜索: error')` 与实际文本
+「全文搜索:error」（span 间视觉 gap 不是文本空格）不匹配而失败，改为分别断言
+标签与值后通过，属测试断言问题而非产品缺陷。
+
+### 本批边界（如实记录）
+
+- `applied` 只在 `doSearch` **成功**后更新；503/失败时保留上一次生效条件回显，
+  但输入草稿可能与旧条件并存，未做失败回滚到输入框。
+- 未提交提示只比较 `queryInput`/`traceIdInput` 两个文本草稿；Service/Severity 是
+  "选择即查"，不会长期处于未提交态。
+- 结果行改成 button 后仍是 `▾/▸` 字符指示展开，未换成图标或加 `aria-controls`。
+- Logs 页所有 URL 变更仍 replace，浏览器后退会离开页面（与 Metrics 不同，这里没有
+  视图级导航动作）；未做筛选条件的历史栈或 popstate 同步。
+- 全局侧栏 Toggle theme / Logout 仍 16px；空态仍只有文案，没有「清空条件」按钮。
+- `getLogStats` 仍只按 App/Service/时间窗统计 severity 分布（facet 自身维度不参与过滤），
+  本批未改统计口径或分页大小。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

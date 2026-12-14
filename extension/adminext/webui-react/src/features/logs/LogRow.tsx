@@ -21,8 +21,10 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
 
   return (
     <div className="group" data-slot="log-result-row">
-      <div
-        className="px-4 py-2 flex items-start gap-3 cursor-pointer hover:bg-canvas transition-colors"
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="w-full px-4 py-2 flex items-start gap-3 text-left cursor-pointer hover:bg-canvas transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
         onClick={onToggle}
       >
         <span
@@ -43,7 +45,7 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
         <span className="flex-shrink-0 text-ink-faint mt-0.5">
           {expanded ? '▾' : '▸'}
         </span>
-      </div>
+      </button>
 
       {expanded && (
         <div className="px-4 py-3 bg-canvas border-t border-gray-100">

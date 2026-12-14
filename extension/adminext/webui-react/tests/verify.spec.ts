@@ -2513,3 +2513,70 @@ test('Metrics 交互体验：后退前进还原、焦点不被遮挡与反馈语
     .map(e => (e.getAttribute('data-slot') || e.textContent?.trim()).slice(0, 30)));
   expect(tiny).toEqual([]);
 });
+
+test('Logs 生效条件与结果行：草稿不冒充条件、键盘展开与反馈语义', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const searches: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' }));
+  await page.route('**/api/v2/observability/logs**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"totalCount":1,"severityCounts":{"info":1}}' });
+    }
+    searches.push(u.search);
+    await new Promise(r => setTimeout(r, 300));
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: [{
+        id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+        severityNumber: 9, severityText: 'INFO', body: 'hello log',
+        serviceName: 'svc-a', attributes: [],
+      }], total: 1 }) });
+  });
+
+  await page.goto('/ui/logs');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  // 首屏没有生效条件，也不该有「生效条件」回显
+  await expect(page.locator('[data-slot="filter-tags"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="log-query-pending"]')).toHaveCount(0);
+
+  // 输入草稿不进 chip、不发请求，并明确提示如何生效
+  const before = searches.length;
+  const input = page.locator('[data-slot="log-query-input"]');
+  await input.fill('error');
+  await expect(page.locator('[data-slot="log-query-pending"]')).toBeVisible();
+  await expect(page.locator('[data-slot="filter-tags"]')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(searches.length).toBe(before);
+  await input.press('Enter');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(searches.at(-1)!).get('query')).toBe('error');
+  await expect(page.locator('[data-slot="filter-tags"]')).toContainText('全文搜索:');
+  await expect(page.locator('[data-filter-key="query"]')).toContainText('error');
+  await expect(page.locator('[data-slot="log-query-pending"]')).toHaveCount(0);
+
+  // 取数中结果区有 aria-busy 与可读状态文案
+  await input.fill('info'); await input.press('Enter');
+  await expect(page.locator('[data-slot="panel-card"][aria-busy="true"]')).toBeVisible();
+  await expect(page.locator('[role="status"]').filter({ hasText: '正在搜索' })).toBeVisible();
+  await expect(page.locator('[data-slot="panel-card"][aria-busy="true"]')).toHaveCount(0);
+
+  // 结果行是按钮，键盘 Enter 可展开
+  const row = page.locator('[data-slot="log-result-row"] > button').first();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await row.focus(); await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  // 页内点击目标不小于 24px
+  const tiny = await page.evaluate(() => [...document.querySelectorAll('button,input,select')]
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24 &&
+      !['Dark','Logout'].includes(e.textContent?.trim() || ''); })
+    .map(e => e.getAttribute('data-slot') || e.textContent?.trim()));
+  expect(tiny).toEqual([]);
+});
