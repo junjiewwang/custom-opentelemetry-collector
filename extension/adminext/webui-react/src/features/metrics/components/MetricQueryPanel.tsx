@@ -160,7 +160,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             onSelect={name => void executeQuery(name ? { metric: name } : undefined)}
             names={metricNames}
             placeholder="e.g. http_server_request_duration_seconds"
-            disabled={loading}
+            readOnly={loading}
+            aria-disabled={loading || undefined}
           />
         </div>
 
@@ -179,9 +180,12 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         </div>
 
         <button
-          onClick={() => executeQuery()}
-          disabled={loading || !metricInput.trim()}
-          className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50 h-[42px]"
+          onClick={() => { if (!loading) void executeQuery(); }}
+          disabled={!metricInput.trim()}
+          aria-disabled={loading || undefined}
+          className={`px-6 py-2 bg-primary-600 text-white rounded-lg transition flex items-center gap-2 h-[42px] ${
+            loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
+          }`}
         >
           {loading ? <i className="fas fa-spinner fa-spin" /> : <i className="fas fa-play" />}
           <span>Run Query</span>
@@ -316,9 +320,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               placeholder='avg(go_goroutines{job="vm-self"})'
               className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink outline-none focus:border-primary-500"
             />
-            <button type="button" onClick={runCode} disabled={loading}
+            <button type="button" onClick={() => { if (!loading) void runCode(); }} aria-disabled={loading || undefined}
               data-slot="metric-query-code-run"
-              className="flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50">
+              className={`flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white ${
+                loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
+              }`}>
               <i className="fas fa-play text-xs mr-1.5" />Run Query
             </button>
           </div>

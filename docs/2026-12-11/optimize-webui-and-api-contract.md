@@ -3887,3 +3887,59 @@ localStorage 脏数据（坏面板 JSON、非法列数、非法主题/列设置�
 - 脏存储只审了面板配置/列数/主题/列设置四个键，未逐一注入所有 localStorage 键；
   也没有做 localStorage 写入失败（QuotaExceeded / 隐私模式）的降级验证。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十九批：存储失败与异步焦点去向
+
+### 起因
+
+针对上批明确留下的边界做专项审计：注入 `Storage.prototype.setItem` 抛
+`QuotaExceededError`、`getItem` 抛 `SecurityError`，再测偏好往返、多标签串扰、
+以及异步/关闭交互后的 `document.activeElement` 去向。
+
+**本来正确也如实记录**：`useAppFilter` 的读写偏好已 try/catch；`useMetricPanels.persist`
+已 try/catch（写入失败时 4 个面板 / 1 列仍可用）；主题偏好刷新往返正常。
+
+挑出的三个真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 主题写入失败抛未捕获异常 | 注入写入失败后点切主题，UI 仍变深色（内存态），但出现 `pageerror QuotaExceeded`：`useTheme.setTheme` 直接 `setItem` 无保护 |
+| 存储读取失败整页崩 | 注入读取失败后先是白屏，再落 ErrorBoundary「页面加载失败」；根因是 `useTheme.readStoredTheme`、`AuthContext` 启动 effect、`TracesPage` 详情布局/列设置初始化都在裸读 `getItem` |
+| 查询期间键盘焦点丢失 | 焦点在 Run Query 按钮上，点一下后 `during-run`/`after-run` 的 `activeElement` 都是 `BODY`：`disabled={loading}` 让浏览器把焦点移走，恢复后也不回来。Logs 搜索、Traces Run 是同一模式 |
+
+### 改动
+
+- `useTheme` 的读写都包 try/catch（读失败退化为浅色、写失败退化为内存态）；
+  `AuthContext` 启动恢复 API Key 的 effect 与 `login` 的写入加保护；
+  `TracesPage` 的详情布局/Span 列设置初始化读取与布局写入加保护。
+- 三个页面的查询按钮改用 `aria-disabled={loading}` + `onClick` 守卫 + 条件置灰样式，
+  不再用 `disabled` 把焦点踢走；`MetricNameCombobox` 增加 `readOnly`（loading 时只读但可聚焦）。
+- 新增 e2e 护栏：写入失败无未捕获异常、`aria-disabled` 期间焦点保持且重复点击不重发请求。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **89/89 通过**（88 + 新增存储与焦点护栏） |
+| 真实页面护栏 | **9/9**：写入失败下主题/面板/列数仍可用且 0 未捕获异常；读取失败不白屏、不落错误边界；Metrics/Logs/Traces 三页查询中焦点都留在按钮且 `aria-disabled="true"`、loading 期间重复点击不发第二次请求；主题偏好刷新保持 |
+| 回归护栏 | 故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把 Builder 的 Run Query 改回 `disabled={loading||...}`，严格重建 + 重新部署后：护栏 **F3 Metrics 精确失败**（`mid.tag=BODY`、`aria=null`），新增 e2e 护栏在「`document.activeElement` 仍含 Run Query」处精确失败；恢复后 9/9 + 89/89 |
+
+过程如实记录：新 e2e 护栏第一次注入 `setItem` 抛错时把 `otel_admin_api_key` 也拦了，
+页面停在登录页找不到主题按钮；改为只对偏好键抛错、放行认证键后通过。
+另一次把 `calls` 期望写成 1，漏算首屏默认查询，改为 `beforeRun + 1` 后通过；
+两处都是测试夹具问题，不是产品缺陷。
+
+### 本批边界（如实记录）
+
+- 多标签偏好仍不同步：一个标签加面板后另一个标签仍是 3 个，且后者后续写入会覆盖前者；
+  未加 `storage` 事件同步或冲突合并（`useTheme` 已有主题的多标签同步）。
+- 存储读取失败的最终降级是显示登录页（读不到记住的 API Key），不是继续以未登录态
+  渲染主界面；这是合理降级但未给"存储被禁用"的原因提示。
+- 只把三页的查询按钮与 MetricNameCombobox 改成保持焦点；其它 `disabled={loading}`
+  控件（如列设置固定列 checkbox）未动，列设置的固有 disabled 断言保持通过。
+- 面板/预览的错误态与重试策略沿用前批边界；未做 Storage 配额耗尽后的写回重试或
+  内存态提示。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

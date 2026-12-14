@@ -19,8 +19,10 @@ export const THEME_CHANGE_EVENT = 'theme-change';
 
 function readStoredTheme(): Theme | null {
   if (typeof window === 'undefined') return null;
-  const value = window.localStorage.getItem(STORAGE_KEY);
-  return value === 'dark' || value === 'light' ? value : null;
+  try {
+    const value = window.localStorage.getItem(STORAGE_KEY);
+    return value === 'dark' || value === 'light' ? value : null;
+  } catch { return null; } // 隐私模式/存储被禁用时退化为浅色
 }
 
 /** 把主题同步到根节点；darkMode 在 tailwind.config.js 中配置为 class。 */
@@ -46,7 +48,7 @@ export function useTheme(): UseThemeReturn {
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_KEY, next);
+      try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* 退化为内存态 */ }
     }
   }, []);
 

@@ -81,23 +81,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // 启动时尝试从 localStorage 恢复 API Key
   useEffect(() => {
-    const remember = localStorage.getItem(STORAGE_KEY_REMEMBER) === 'true';
-    if (remember) {
-      const savedKey = localStorage.getItem(STORAGE_KEY_API_KEY);
-      if (savedKey) {
-        apiClient.setApiKey(savedKey);
-        // 用 /auth/me 验证 key 是否有效 + 解析角色
-        apiClient.getAuthMe()
-          .then((me) => {
-            applyAuthMe(me);
-            setAuthenticated(true);
-          })
-          .catch(() => {
-            // key 无效，清除
-            localStorage.removeItem(STORAGE_KEY_API_KEY);
-            apiClient.setApiKey('');
-          });
+    // 隐私模式/存储被禁用时 getItem 会抛错；退化为未登录，而不是让整页崩掉。
+    let savedKey = '';
+    try {
+      if (localStorage.getItem(STORAGE_KEY_REMEMBER) === 'true') {
+        savedKey = localStorage.getItem(STORAGE_KEY_API_KEY) ?? '';
       }
+    } catch { return; }
+    if (savedKey) {
+      apiClient.setApiKey(savedKey);
+      // 用 /auth/me 验证 key 是否有效 + 解析角色
+      apiClient.getAuthMe()
+        .then((me) => {
+          applyAuthMe(me);
+          setAuthenticated(true);
+        })
+        .catch(() => {
+          // key 无效，清除
+          try { localStorage.removeItem(STORAGE_KEY_API_KEY); } catch { /* 退化为内存态 */ }
+          apiClient.setApiKey('');
+        });
     }
   }, []);
 
@@ -114,13 +117,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       applyAuthMe(me);
 
       // 保存到 localStorage
-      if (remember) {
-        localStorage.setItem(STORAGE_KEY_API_KEY, apiKey);
-        localStorage.setItem(STORAGE_KEY_REMEMBER, 'true');
-      } else {
-        localStorage.removeItem(STORAGE_KEY_API_KEY);
-        localStorage.setItem(STORAGE_KEY_REMEMBER, 'false');
-      }
+      try {
+        if (remember) {
+          localStorage.setItem(STORAGE_KEY_API_KEY, apiKey);
+          localStorage.setItem(STORAGE_KEY_REMEMBER, 'true');
+        } else {
+          localStorage.removeItem(STORAGE_KEY_API_KEY);
+          localStorage.setItem(STORAGE_KEY_REMEMBER, 'false');
+        }
+      } catch { /* 存储不可用时不阻断登录，仅退化为会话态 */ }
 
       setAuthenticated(true);
     } catch (err: unknown) {

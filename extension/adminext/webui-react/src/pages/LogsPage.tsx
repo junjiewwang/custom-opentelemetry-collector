@@ -317,9 +317,11 @@ export default function LogsPage() {
           <button
             type="button"
             data-slot="log-query-run"
-            onClick={() => void doSearch()}
-            disabled={loading}
-            className="flex-shrink-0 rounded-lg bg-primary-600 px-5 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+            onClick={() => { if (!loading) void doSearch(); }}
+            aria-disabled={loading || undefined}
+            className={`flex-shrink-0 rounded-lg bg-primary-600 px-5 py-2 text-sm font-medium text-white ${
+              loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
+            }`}
           >
             <i className="fas fa-play text-xs mr-1.5" />搜索
           </button>

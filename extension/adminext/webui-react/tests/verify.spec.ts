@@ -2751,3 +2751,47 @@ test('故障边界：失败态不误报无数据、可重试，非法参数安�
   await expect(page.locator('[data-filter-key="severity"]')).toHaveCount(0);
   await expect(page).not.toHaveURL(/severity=/);
 });
+
+test('存储与焦点边界：读写失败不崩，查询中焦点不丢', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', e => pageErrors.push(e.message));
+  await page.addInitScript(() => {
+    const orig = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if ((key.includes('otel_admin') || key === 'userTheme') && !/remember_key|api_key/.test(key))
+        throw new DOMException('QuotaExceeded', 'QuotaExceededError');
+      return orig.call(this, key, value);
+    };
+  });
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  let calls = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    calls += 1;
+    await new Promise(r => setTimeout(r, 400));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.goto('/ui/metrics?tab=query');
+  // 写入失败不抛未捕获异常，主题与面板仍是内存态可用
+  await page.getByRole('button', { name: /Toggle theme|Switch to dark|Switch to light/ }).first().click();
+  await expect(page.locator('html.dark')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  // 查询期间按钮用 aria-disabled 保住焦点，重复点击不发第二次请求
+  const run = page.getByRole('button', { name: 'Run Query' });
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  const beforeRun = calls;
+  await run.focus();
+  await run.click();
+  await expect(run).toHaveAttribute('aria-disabled', 'true');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toContain('Run Query');
+  await run.click({ force: true });
+  await expect(run).not.toHaveAttribute('aria-disabled', 'true');
+  expect(calls).toBe(beforeRun + 1);
+  expect(pageErrors).toEqual([]);
+});

@@ -23,6 +23,7 @@ interface MetricNameComboboxProps {
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  readOnly?: boolean;
 }
 
 /** HTML-escapes text and wraps matching substring in a highlight span */
@@ -48,6 +49,7 @@ export default function MetricNameCombobox({
   placeholder = 'Search metrics...',
   className = '',
   disabled = false,
+  readOnly = false,
 }: MetricNameComboboxProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -147,6 +149,7 @@ export default function MetricNameCombobox({
         aria-label="指标名称"
         placeholder={placeholder}
         disabled={disabled}
+        readOnly={readOnly}
         className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
       />
 

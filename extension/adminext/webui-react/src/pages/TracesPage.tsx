@@ -163,9 +163,10 @@ export default function TracesPage() {
   const [deeplinkError, setDeeplinkError] = useState('');
   const [deeplinkLoading, setDeeplinkLoading] = useState(false);
   // 详情容器布局偏好：写入 localStorage 且首屏读回，避免偏好只写不读。
-  const [detailLayout, setDetailLayout] = useState<TraceDetailLayout>(() =>
-    window.localStorage.getItem('otel_admin_trace_detail_layout') === 'bottom' ? 'bottom' : 'side',
-  );
+  const [detailLayout, setDetailLayout] = useState<TraceDetailLayout>(() => {
+    try { return window.localStorage.getItem('otel_admin_trace_detail_layout') === 'bottom' ? 'bottom' : 'side'; }
+    catch { return 'side'; }
+  });
   const [bottomPaneHeight, setBottomPaneHeight] = useState(360);
   const deeplinkSeq = useRef(0);
 
@@ -180,7 +181,11 @@ export default function TracesPage() {
   );
   // Span 表格列集合独立持久化：URL spanColumns 优先，其次 localStorage 偏好。
   const [visibleSpanColumns, setVisibleSpanColumns] = useState<string[]>(
-    () => parseSpanColumns(searchParams.get('spanColumns') ?? window.localStorage.getItem(SPAN_COLUMNS_STORAGE_KEY)),
+    () => {
+      let stored: string | null = null;
+      try { stored = window.localStorage.getItem(SPAN_COLUMNS_STORAGE_KEY); } catch { /* 退化为默认列 */ }
+      return parseSpanColumns(searchParams.get('spanColumns') ?? stored);
+    },
   );
   // 右侧结果区可在 Trace 列表与 Span 平铺列表之间切换，共用同一批真实数据。
   const [resultView, setResultView] = useState<'traces' | 'spans'>(() =>
@@ -504,7 +509,7 @@ export default function TracesPage() {
 
   const changeDetailLayout = useCallback((value: TraceDetailLayout) => {
     setDetailLayout(value);
-    window.localStorage.setItem('otel_admin_trace_detail_layout', value);
+    try { window.localStorage.setItem('otel_admin_trace_detail_layout', value); } catch { /* 退化为内存态 */ }
   }, []);
 
   /** 底部分栏的拖拽调高柄：范围 240–640px，与分栏布局的常见约束一致。 */
