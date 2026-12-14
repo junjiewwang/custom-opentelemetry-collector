@@ -2795,3 +2795,39 @@ test('存储与焦点边界：读写失败不崩，查询中焦点不丢', async
   expect(calls).toBe(beforeRun + 1);
   expect(pageErrors).toEqual([]);
 });
+
+test('跨标签偏好同步与候选接口失败文案', async ({ page, context }) => {
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  const p2 = await context.newPage();
+  await p2.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await p2.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.goto('/ui/metrics');
+  await p2.goto('/ui/metrics');
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  await expect(p2.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+  // 一个标签加面板，另一个标签通过 storage 事件同步，且不会被旧配置覆盖
+  await page.locator('[data-slot="metric-add-panel"]').click();
+  await expect(p2.locator('[data-slot="metric-panel"]')).toHaveCount(4);
+  await p2.locator('[data-slot="metric-layout"] [data-columns="1"]').click();
+  await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '1');
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
+  await p2.close();
+
+  // 候选接口失败不能说成「暂无候选值」
+  await page.route('**/api/v2/observability/traces/tags/**', route =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }));
+  await page.goto('/ui/traces?service=svc-a');
+  const methodFacet = page.locator('[data-facet-key="httpMethod"], [data-slot="trace-facet"]').filter({ hasText: 'HTTP 方法' }).first();
+  await expect(methodFacet).toContainText('候选值接口不可用');
+  await expect(methodFacet).not.toContainText('暂无候选值');
+});

@@ -191,6 +191,20 @@ export function useMetricPanels(
     return () => { seq.current += 1; };
   }, [load]);
 
+  // 其它标签页改了面板/列数时同步过来，避免两个标签各自持有旧配置、后写覆盖先写。
+  // storage 事件不会由当前标签自己的写入触发，不会形成循环。
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === METRIC_PANELS_STORAGE_KEY || e.key === null) setPanels(readPanels());
+      if (e.key === METRIC_PANELS_LAYOUT_KEY || e.key === null) {
+        try { setColumnsState(window.localStorage.getItem(METRIC_PANELS_LAYOUT_KEY) === '1' ? 1 : 2); }
+        catch { /* 退化为内存态 */ }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   return {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
     resetPanels, refresh,

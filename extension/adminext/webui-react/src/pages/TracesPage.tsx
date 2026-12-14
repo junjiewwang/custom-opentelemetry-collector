@@ -139,6 +139,9 @@ export default function TracesPage() {
   // 左栏语句维度的候选值：与语句提示共用同一个真实数据端点。
   const [facetValues, setFacetValues] = useState<Record<string, string[]>>({});
   const [facetLoading, setFacetLoading] = useState(false);
+  // 候选接口失败 != 该维度没有候选值：分开记录，避免把故障误报成「暂无候选值」。
+  const [facetUnavailable, setFacetUnavailable] = useState<Record<string, boolean>>({});
+  const [operationsUnavailable, setOperationsUnavailable] = useState(false);
   // 候选接口失败才是「存储不可用」；app-scoped 返回空列表只是该应用无数据。
   const [servicesUnavailable, setServicesUnavailable] = useState(false);
   const appIdRef = useRef(appId);
@@ -202,7 +205,7 @@ export default function TracesPage() {
     loadServices();
   }, [timeParams.start, timeParams.end, appId, appsLoading]);
 
-  // 语句维度的候选值随时间窗刷新；失败时保留空列表并给出「暂无候选值」。
+  // 语句维度的候选值随时间窗刷新；接口失败与无值分别回显不同文案。
   useEffect(() => {
     if (appsLoading) return;
     let cancelled = false;
@@ -210,12 +213,14 @@ export default function TracesPage() {
     void Promise.all(STATEMENT_FACETS.map(async facet => {
       try {
         const resp = await apiClient.getTraceTagValues(facet.tagKey, timeParams.start, timeParams.end, appId);
-        return [facet.facetKey, resp.data ?? []] as const;
+        return [facet.facetKey, resp.data ?? [], false] as const;
       } catch {
-        return [facet.facetKey, []] as const;
+        return [facet.facetKey, [], true] as const;
       }
     })).then(entries => {
-      if (!cancelled) setFacetValues(Object.fromEntries(entries));
+      if (cancelled) return;
+      setFacetValues(Object.fromEntries(entries.map(([key, values]) => [key, [...values]])) as Record<string, string[]>);
+      setFacetUnavailable(Object.fromEntries(entries.map(([key, , failed]) => [key, failed])));
     }).finally(() => { if (!cancelled) setFacetLoading(false); });
     return () => { cancelled = true; };
   }, [timeParams.start, timeParams.end, appId, appsLoading]);
@@ -334,9 +339,11 @@ export default function TracesPage() {
       );
       if (requestApp !== appIdRef.current) return;
       const ops = (resp.data ?? []).map(op => op.name);
+      setOperationsUnavailable(false);
       setOperations(mergeCurrentOption(ops, selectedOperationRef.current));
     } catch {
       if (requestApp !== appIdRef.current) return;
+      setOperationsUnavailable(true);
       setOperations(mergeCurrentOption([], selectedOperationRef.current));
     }
   };
@@ -469,6 +476,8 @@ export default function TracesPage() {
     setServices([]);
     setOperations([]);
     setFacetValues({});
+    setFacetUnavailable({});
+    setOperationsUnavailable(false);
     setSelectedTraceID(null);
     setTraces([]);
     setRawTraces([]);
@@ -811,7 +820,7 @@ export default function TracesPage() {
               setSelectedOperation(value ?? '');
               setPendingAutoSearch(true);
             }}
-            emptyText={selectedService ? '暂无候选值' : '先选择 Service'}
+            emptyText={operationsUnavailable ? '候选值接口不可用' : selectedService ? '暂无候选值' : '先选择 Service'}
           />
           {STATEMENT_FACETS.map(facet => (
             <TraceFacetGroup
@@ -821,6 +830,7 @@ export default function TracesPage() {
               options={mergeCurrentOption(facetValues[facet.facetKey] ?? [], statementValue(traceQL, facet.field))}
               selected={statementValue(traceQL, facet.field)}
               loading={facetLoading}
+              emptyText={facetUnavailable[facet.facetKey] ? '候选值接口不可用' : '暂无候选值'}
               onSelect={value => applyFacetStatement(value ? buildStatement(facet.field, value, facet.quote) : '')}
             />
           ))}
