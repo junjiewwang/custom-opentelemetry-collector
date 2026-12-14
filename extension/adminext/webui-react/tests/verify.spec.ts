@@ -1868,10 +1868,15 @@ test('Metrics Dashboard 面板网格：编辑、变量与视图持久化', async
   expect((await page.evaluate(() => localStorage.getItem('otel_admin_metric_panels')))!).toContain('Panel 4');
   await expect(page.locator('[data-slot="metric-panel-needs-metric"]')).toBeVisible();
 
-  // 在编辑器里选指标后才发查询
+  // 编辑器里逐字输入只改草稿，不发任何查询；选中/应用后才查一次
   const editor = page.locator('[data-slot="metric-panel-editor"]');
   await expect(editor).toBeVisible();
-  await editor.getByPlaceholder('搜索指标...').fill('metric-a');
+  const beforeDraft = queries.length;
+  await editor.getByPlaceholder('搜索指标...').pressSequentially('metric-a', { delay: 20 });
+  await expect(page.locator('[data-slot="metric-panel-metric-pending"]')).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(queries.length, '逐字输入不应查询').toBe(beforeDraft);
+  await page.locator('[data-slot="metric-panel-metric-apply"]').click();
   await expect.poll(() => queries.some(q => new URLSearchParams(q).get('metric') === 'metric-a'), { timeout: 10_000 }).toBe(true);
 
   // 可视化配置（标题/阈值）不触发任何新的 query_range 请求
@@ -1891,13 +1896,12 @@ test('Metrics Dashboard 面板网格：编辑、变量与视图持久化', async
   await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
   expect(queries.slice(before).every(q => new URLSearchParams(q).get('service') === 'svc-a')).toBe(true);
 
-  // 1 列布局 + 删除面板 + Save view
+  // 1 列布局 + 删除面板 + 自动保存状态如实可见
   await page.locator('[data-slot="metric-layout"] [data-columns="1"]').click();
   await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('data-columns', '1');
   await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-remove"]').click();
   await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
-  await page.locator('[data-slot="metric-save-view"]').click();
-  await expect(page.locator('[data-slot="metric-save-view"]')).toContainText('Saved');
+  await expect(page.locator('[data-slot="metric-save-view"]')).toContainText('已自动保存');
 
   // 刷新后视图与布局从 localStorage 读回
   await page.reload();
@@ -2156,7 +2160,8 @@ test('Metrics 变量栏：ad hoc filters 作用于整页', async ({ page }) => {
   await page.goto('/ui/metrics');
   const bar = page.locator('[data-slot="metric-variable-bar"]');
   await expect(bar).toBeVisible();
-  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  // 等首屏 3 个默认面板请求全部到齐，否则残留的无条件请求会落进后续切片
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
 
   // 添加 key = value：URL 与所有面板请求都带上 labels
   const beforeEq = queries.length;
@@ -2276,4 +2281,64 @@ test('Metrics 条件一致性：时间与变量变化重查、空态闭环与显
   await hint.getByRole('button', { name: '清除 Filters' }).click();
   await expect(page).not.toHaveURL(/filters=/);
   await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+});
+
+test('Metrics 面板编辑交互：草稿、候选项点选与 Reset 二次确认', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a","metric-b"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: u.searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 1 }, { timeUnixMilli: String(now), value: 2 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+
+  // 新面板自动展开编辑器，逐字输入只改草稿
+  await page.locator('[data-slot="metric-add-panel"]').click();
+  const editor = page.locator('[data-slot="metric-panel-editor"]');
+  await expect(editor).toBeVisible();
+  const before = queries.length;
+  await editor.getByPlaceholder('搜索指标...').pressSequentially('metric', { delay: 20 });
+  await expect(page.locator('[data-slot="metric-panel-metric-pending"]')).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(queries.length, '逐字输入不产生请求风暴').toBe(before);
+
+  // 点击候选项即应用：只按新条件重取，草稿提示消失
+  await editor.locator('li').filter({ hasText: 'metric-a' }).click();
+  await expect.poll(() => queries.some(q => new URLSearchParams(q).get('metric') === 'metric-a'), { timeout: 10_000 }).toBe(true);
+  await expect(page.locator('[data-slot="metric-panel-metric-pending"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-panel"]').last()).toContainText('metric-a');
+  expect(queries.slice(before).some(q => ['metric', 'metri', 'metr', 'met', 'me', 'm'].includes(new URLSearchParams(q).get('metric') ?? ''))).toBe(false);
+
+  // Reset 需要二次确认，误点一次不会丢面板
+  const reset = page.locator('[data-slot="metric-reset-panels"]');
+  await reset.click();
+  await expect(reset).toContainText('确认重置？');
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
+  await reset.click();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3);
+
+  // Builder 里点击候选项也立即按该指标查询（不需要再点 Run Query）
+  await page.goto('/ui/metrics?tab=query');
+  const from = page.locator('input[aria-label="指标名称"]');
+  await from.fill('metric-b');
+  const beforeSelect = queries.length;
+  await page.locator('li').filter({ hasText: 'metric-b' }).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeSelect);
+  expect(new URLSearchParams(queries.at(-1)!).get('metric')).toBe('metric-b');
 });

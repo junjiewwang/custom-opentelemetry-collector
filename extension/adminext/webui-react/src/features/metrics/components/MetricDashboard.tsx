@@ -5,6 +5,7 @@
  * 下面是按 localStorage 持久化列数排布的面板网格。
  */
 
+import { useState } from 'react';
 import MetricPanelCard from './MetricPanelCard';
 import type { UseMetricPanelsReturn } from '../hooks/useMetricPanels';
 
@@ -17,8 +18,9 @@ export interface MetricDashboardProps {
 export function MetricDashboard({ panelsState, metricNames, onChartClick }: MetricDashboardProps) {
   const {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
-    resetPanels, refresh, saved, save,
+    resetPanels, refresh,
   } = panelsState;
+  const [confirmReset, setConfirmReset] = useState(false);
 
   return (
     <div data-slot="metric-dashboard">
@@ -52,12 +54,20 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
           <button type="button" data-slot="metric-refresh-panels" onClick={refresh} className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong">
             <i className="fas fa-sync-alt mr-1.5" />Refresh
           </button>
-          <button type="button" data-slot="metric-reset-panels" onClick={resetPanels} className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong">
-            Reset
+          <button type="button" data-slot="metric-reset-panels"
+            title="恢复默认 3 个面板，会清除自定义面板"
+            onClick={() => { if (confirmReset) { resetPanels(); setConfirmReset(false); } else setConfirmReset(true); }}
+            onBlur={() => setConfirmReset(false)}
+            className={`rounded-lg border px-3 py-1.5 text-xs ${
+              confirmReset ? 'border-red-200 bg-red-50 text-red-600' : 'border-line bg-canvas text-ink-soft hover:bg-line-strong'
+            }`}>
+            <i className={`fas ${confirmReset ? 'fa-exclamation-triangle' : 'fa-undo'} mr-1.5`} />
+            {confirmReset ? '确认重置？' : 'Reset'}
           </button>
-          <button type="button" data-slot="metric-save-view" onClick={save} className="rounded-lg border border-primary-200 bg-primary-50 px-3 py-1.5 text-xs text-primary-700 hover:bg-primary-100">
-            <i className="fas fa-save mr-1.5" />{saved ? 'Saved' : 'Save view'}
-          </button>
+          <span data-slot="metric-save-view" title="面板配置随编辑自动保存，刷新后仍在，无需手动保存"
+            className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-faint">
+            <i className="fas fa-check mr-1.5 text-primary-500" />已自动保存
+          </span>
         </div>
       </div>
 

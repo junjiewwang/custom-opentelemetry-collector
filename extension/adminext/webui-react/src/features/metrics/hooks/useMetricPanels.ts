@@ -68,8 +68,6 @@ export interface UseMetricPanelsReturn {
   updatePanel: (id: string, changes: Partial<MetricPanelConfig>) => void;
   resetPanels: () => void;
   refresh: () => void;
-  saved: boolean;
-  save: () => void;
 }
 
 export function useMetricPanels(
@@ -88,7 +86,6 @@ export function useMetricPanels(
     try { return window.localStorage.getItem(METRIC_PANELS_LAYOUT_KEY) === '1' ? 1 : 2; } catch { return 2; }
   });
   const [states, setStates] = useState<Record<string, MetricPanelState>>({});
-  const [saved, setSaved] = useState(false);
   const seq = useRef(0);
   // load 内部读最新面板（含可视化字段），但只在「查询签名」变化时重取，
   // 改标题/单位/阈值/图表类型不再触发无谓的 query_range 请求。
@@ -101,7 +98,6 @@ export function useMetricPanels(
 
   const persist = useCallback((next: MetricPanelConfig[]) => {
     try { window.localStorage.setItem(METRIC_PANELS_STORAGE_KEY, JSON.stringify(next)); } catch { /* 退化为内存态 */ }
-    setSaved(false);
   }, []);
 
   const addPanel = useCallback((metric = '') => {
@@ -148,11 +144,6 @@ export function useMetricPanels(
     setColumnsState(n);
     try { window.localStorage.setItem(METRIC_PANELS_LAYOUT_KEY, String(n)); } catch { /* 退化为内存态 */ }
   }, []);
-
-  const save = useCallback(() => {
-    persist(panels);
-    setSaved(true);
-  }, [panels, persist]);
 
   const load = useCallback(async () => {
     if (!enabled) return;
@@ -202,7 +193,7 @@ export function useMetricPanels(
 
   return {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
-    resetPanels, refresh, saved, save,
+    resetPanels, refresh,
   };
 }
 

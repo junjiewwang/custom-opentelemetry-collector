@@ -15,7 +15,10 @@ import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 interface MetricNameComboboxProps {
   value: string;
   onChange: (value: string) => void;
-  onSelect: () => void; // trigger query on Enter/click
+  /** 输入即查场景：Enter / 选中候选项时带上已确定的名称触发查询 */
+  onSelect?: (value?: string) => void;
+  /** 需要显式提交的场景：选中候选项或 Enter 才把名称交给上层 */
+  onCommit?: (value: string) => void;
   names: string[];
   placeholder?: string;
   className?: string;
@@ -40,6 +43,7 @@ export default function MetricNameCombobox({
   value,
   onChange,
   onSelect,
+  onCommit,
   names,
   placeholder = 'Search metrics...',
   className = '',
@@ -50,6 +54,9 @@ export default function MetricNameCombobox({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // 点候选项时下拉同步消失，浏览器会把同一次鼠标的 click 派发到下层 input；
+  // 短暂抑制展开，避免刚选完又弹出一个下拉盖住编辑器。
+  const suppressOpenRef = useRef(false);
 
   // Filtered + highlighted suggestions (limit to 50 for performance)
   const filtered = useMemo(() => {
@@ -104,21 +111,25 @@ export default function MetricNameCombobox({
           const selected = filtered[highlightIndex];
           if (selected) {
             onChange(selected);
+            onCommit?.(selected);
             setIsOpen(false);
           }
         }
-        onSelect();
+        onSelect?.(isOpen && filtered.length > 0 ? filtered[highlightIndex] : undefined);
         break;
       case 'Escape':
         setIsOpen(false);
         break;
     }
-  }, [isOpen, filtered, highlightIndex, onChange, onSelect]);
+  }, [isOpen, filtered, highlightIndex, onChange, onCommit, onSelect]);
 
   const handleSelect = (name: string) => {
+    suppressOpenRef.current = true;
     onChange(name);
+    onCommit?.(name);
+    onSelect?.(name);
     setIsOpen(false);
-    inputRef.current?.focus();
+    window.setTimeout(() => { suppressOpenRef.current = false; }, 0);
   };
 
   return (
@@ -129,9 +140,9 @@ export default function MetricNameCombobox({
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
-          if (!isOpen) setIsOpen(true);
+          if (!isOpen && !suppressOpenRef.current) setIsOpen(true);
         }}
-        onFocus={() => setIsOpen(true)}
+        onClick={() => { if (!suppressOpenRef.current) setIsOpen(true); }}
         onKeyDown={handleKeyDown}
         aria-label="指标名称"
         placeholder={placeholder}

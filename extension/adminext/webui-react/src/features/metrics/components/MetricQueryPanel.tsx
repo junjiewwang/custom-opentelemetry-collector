@@ -157,7 +157,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           <MetricNameCombobox
             value={metricInput}
             onChange={setMetricInput}
-            onSelect={executeQuery}
+            onSelect={name => void executeQuery(name ? { metric: name } : undefined)}
             names={metricNames}
             placeholder="e.g. http_server_request_duration_seconds"
             disabled={loading}

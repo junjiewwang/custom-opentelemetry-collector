@@ -6,7 +6,7 @@
  * 图例支持底部/右侧与统计列，均由已有 Grafana-style 图表与统计工具提供。
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
@@ -30,6 +30,11 @@ export function MetricPanelCard({
   panel, state, metricNames, onChange, onRemove, onChartClick,
 }: MetricPanelCardProps) {
   const [editing, setEditing] = useState(!panel.metric);
+  // 指标名先留在本卡片草稿里，选中候选项 / Enter / 点「应用」才提交；
+  // 逐字输入不再让整页面板跟着每个字符重查一次。
+  const [metricDraft, setMetricDraft] = useState(panel.metric);
+  useEffect(() => { setMetricDraft(panel.metric); }, [panel.metric]);
+  const metricDirty = metricDraft.trim() !== panel.metric;
   const thresholdValue = Number(panel.threshold);
   const view = panel.view ?? 'timeseries';
   const legendPlacement = panel.legendPlacement ?? 'bottom';
@@ -136,14 +141,25 @@ export function MetricPanelCard({
 
       {editing && (
         <div className="grid grid-cols-1 gap-2 border-b border-line bg-canvas p-3 sm:grid-cols-2" data-slot="metric-panel-editor">
+          {metricDirty && (
+            <div data-slot="metric-panel-metric-pending"
+              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary-200 bg-primary-50 px-2 py-1.5 text-[11px] text-primary-700">
+              <span>按 Enter 或选择候选项应用「{metricDraft.trim() || '（空）'}」</span>
+              <button type="button" data-slot="metric-panel-metric-apply"
+                onClick={() => onChange({ metric: metricDraft.trim() })}
+                className="rounded bg-primary-600 px-2 py-0.5 text-[11px] text-white hover:bg-primary-700">
+                应用
+              </button>
+            </div>
+          )}
           <label className="text-[11px] text-ink-muted">标题
             <input value={panel.title} onChange={e => onChange({ title: e.target.value })} className={inputClass} />
           </label>
           <label className="text-[11px] text-ink-muted">指标
             <MetricNameCombobox
-              value={panel.metric}
-              onChange={v => onChange({ metric: v })}
-              onSelect={() => {}}
+              value={metricDraft}
+              onChange={setMetricDraft}
+              onCommit={name => onChange({ metric: name })}
               names={metricNames}
               placeholder="搜索指标..."
             />

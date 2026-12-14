@@ -3376,3 +3376,72 @@ Metrics Drilldown 也有「Filter by label values」变量栏；我们的 Metric
 - 额外尝试过用本地 Vite dev server 实测 StrictMode 双挂载，但该环境的 `/api` 代理
   指向本机 8088（无进程）、页面出现模块脚本 MIME 异常白屏，**这次尝试不构成验证证据**；
   上述结论均来自 Ingress 生产构建的真实部署。StrictMode 安全性按既有 `useAsync` 模式处理。
+
+## 第五十一批：面板编辑这一个功能的用户体验打磨
+
+### 起因
+
+继续以真实用户任务「把常看的指标配成自己的面板」走一遍 Dashboard 旅程
+（进入 → Add panel → 编辑器 → 选指标 → Save view → 刷新 → 改列 → 从 Browser Select →
+删面板 → Reset），记录 URL / 请求 / localStorage / 截图。发现的问题都集中在
+**面板编辑**这一个功能上：
+
+| 现象 | 真实证据 |
+|---|---|
+| 逐字输入指标名造成请求风暴 | `go_cpu_count` 12 个字符 → **48 个** `query_range`，含 `g`/`go`/`go_`/`go_c` 等 13 个无效指标名，每个字符还把另外 3 张已有面板一起重取 |
+| 点击下拉候选项不触发查询 | `MetricNameCombobox.onSelect` 只在 Enter 分支调用，`handleSelect`（点击）不调用；Builder 里点候选项必须再点 Run Query |
+| 选完候选项下拉不关闭、遮住字段 | 事件轨迹 `focus → UL+ → blur → click:LI → UL- → focus → click:INPUT → UL+`：下拉同步消失后浏览器把同一次鼠标的 click 派发到下层 input（点击穿透），`onFocus` 又把下拉打开 |
+| 「Save view」是假按钮 | 面板配置在 `persist` 里本就自动写 localStorage；点 Save view 只是把同样内容再写一次并显示 "Saved"，刷新后又变回 "Save view" |
+| Reset 无确认且不可逆 | 点一次就把用户自定义面板全部丢回默认 3 个，与 Refresh / Save view 并排放在工具栏右侧 |
+| Add panel / 删除 / Reset 都让整屏面板重取 | 每次 3 个请求，因为 `load` 依赖全量 `querySignature` |
+
+### 改动（不加功能，只把编辑交互做完整）
+
+- `MetricNameCombobox`：`onSelect` 改成可带已确定名称，新增 `onCommit`；
+  点击候选项 / Enter 都同时 `onChange` + `onCommit` + `onSelect`，
+  输入过程只 `onChange`。`handleSelect` 不再重新 focus；`onFocus` 展开改为
+  `onClick` 展开，并用 `suppressOpenRef` + `setTimeout(0)` 抑制点击穿透。
+- `MetricPanelCard`：指标名改为**本卡片草稿** `metricDraft`（`onChange` 只改草稿），
+  选中候选项 / Enter / 点「应用」才 `updatePanel`；草稿与已提交值不同时，
+  编辑器顶部显示「按 Enter 或选择候选项应用「…」」+「应用」按钮。
+  提示放在编辑器第一行：下拉只向下展开，不会盖住按钮（第一版放在输入框下方被
+  `li` 拦截 pointer events，真实护栏直接暴露）。
+- `MetricQueryPanel`：Builder 的 `onSelect` 用 `executeQuery({ metric: name })`
+  override，点候选项即用确定的名称查询，避免 setState 时序竞态。
+- `MetricDashboard`：Reset 改两阶段确认（首次变「确认重置？」、失焦即取消）；
+  `Save view` 按钮换成如实的状态标签「✓ 已自动保存」并带 title 解释；
+  `useMetricPanels` 删除不再使用的 `saved` / `save`。
+- 测试同步：面板网格用例的「输入即查」改为「草稿不查、应用才查」，
+  Save view 断言改为状态标签；新增「面板编辑交互：草稿、候选项点选与 Reset 二次确认」；
+  ad hoc 变量栏用例首屏等待由 `>0` 收紧为 `>=3`（避免首屏请求未到齐落进切片）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **81/81 通过**（80 + 新增面板编辑护栏） |
+| 真实页面体验护栏 | **20/20**：逐字输入 0 请求、无无效指标名、待应用提示可见且应用按钮无遮挡、应用/点候选项/Enter 三种提交都只按新指标取数、选完下拉关闭、Reset 二次确认与失焦取消、自动保存状态刷新不退化、Builder 点候选项即查、0 个 5xx、0 console error |
+| 逐字输入复测 | 修复前 `typeDelta=48`，修复后 `typeDelta=0`；面板保持「未选择指标」直到提交 |
+| 回归护栏 | 上批布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 截图 | `/tmp/b53-pending.png`（草稿/应用提示与下拉）、`b53-final.png`（Builder 点候选项后）、`b53-k2-add.png`、`b53-k11-reset.png` |
+| 负向验证 | 临时把草稿改回逐字 `updatePanel`，严格重建 + 重新部署后：逐字输入复现 **48 个请求**（含 `g`/`go_` 等无效名），20 项体验护栏中 A1/A2/A3 精确失败，两个面板 e2e 护栏都在「逐字输入不产生请求风暴」处精确失败；恢复后 20/20 + 81/81 |
+
+过程如实记录：一次 `npm run build` 因工作目录停在仓库根目录而报 ENOENT（源码未编译），
+随后的镜像构建与护栏结果**不算该次改动的验证**，重新在 webui-react 目录严格构建部署后
+才得到 20/20；全套 e2e 曾偶发一次变量栏用例失败，定位为用例首屏等待过松，收紧后连跑通过。
+
+### 本批边界（如实记录）
+
+- 未做「只重取变更面板」的增量加载：Add panel / 删除 / Reset / 提交指标仍会按
+  `querySignature` 全量重取一次（一次操作一组请求，不再是逐字风暴）。
+- 误点 Add panel 产生的「未选择指标」空面板仍会立即持久化，刷新后仍在；
+  未改 `persist` 的写入时机，也未给删除面板加撤销。
+- 指标下拉仍会覆盖编辑器中位于输入框下方的字段（既有 absolute 下拉行为）；
+  本批只保证选完关闭、以及待应用按钮不被遮挡。
+- 点击穿透抑制用 `suppressOpenRef` + `setTimeout(0)`；未改下拉的
+  `dangerouslySetInnerHTML` 高亮或键盘导航逻辑。
+- Reset 确认是按钮内两阶段 + `onBlur` 取消，不是独立确认弹窗；`Save view`
+  由按钮改为状态标签属于 UI 语义变更，e2e 断言已同步更新。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
