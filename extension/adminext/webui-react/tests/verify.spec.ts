@@ -2580,3 +2580,72 @@ test('Logs 生效条件与结果行：草稿不冒充条件、键盘展开与反
     .map(e => e.getAttribute('data-slot') || e.textContent?.trim()));
   expect(tiny).toEqual([]);
 });
+
+test('Traces 条件一致性：高级条件草稿、清空与时间范围都同步', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const searches: string[] = [];
+  let fail = false;
+  await page.route('**/api/v2/observability/traces**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      searches.push(u.search);
+      if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' });
+      await new Promise(r => setTimeout(r, 250));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"traces":[],"total":0}' });
+    }
+    if (u.pathname.endsWith('/services') || u.pathname.includes('/operations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' });
+    }
+    return route.continue();
+  });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.goto('/ui/traces?service=svc-a');
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect(page.locator('[data-filter-key="service"]')).toContainText('svc-a');
+
+  // 高级条件草稿不冒充生效条件
+  await page.locator('[data-slot="filter-group"] > button').filter({ hasText: '高级条件' }).click();
+  const before = searches.length;
+  await page.locator('input[placeholder=\'{"http.status_code":"500"}\']').fill('{"k":"v"}');
+  await expect(page.locator('[data-slot="trace-query-pending"]')).toBeVisible();
+  await expect(page.locator('[data-filter-key="tags"]')).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect(searches.length).toBe(before);
+  await page.locator('[data-slot="traceql-run"]').click();
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(searches.at(-1)!).get('tags')).toBe('{"k":"v"}');
+  await expect(page.locator('[data-filter-key="tags"]')).toContainText('"k":"v"');
+  await expect(page.locator('[data-slot="trace-query-pending"]')).toHaveCount(0);
+
+  // 取消 Service 时请求与 URL 同步（仍有 tags 条件）
+  const beforeSvc = searches.length;
+  await page.locator('[data-facet-key="service"] [data-slot="trace-facet-option"]').first().click();
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(beforeSvc);
+  expect(new URLSearchParams(searches.at(-1)!).get('service')).toBe(null);
+  expect(new URLSearchParams(searches.at(-1)!).get('tags')).toBe('{"k":"v"}');
+  await expect(page).not.toHaveURL(/service=/);
+
+  // 时间范围变化也按当前条件重查
+  const beforeRange = searches.length;
+  await page.locator('[data-slot="time-range-control"]').click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
+  await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(beforeRange);
+  await expect(page).toHaveURL(/range=15m/);
+
+  // 删掉最后条件：URL 与回显都不留残留
+  await page.locator('[data-filter-key="tags"] [data-slot="filter-tag-remove"]').click();
+  await expect(page).not.toHaveURL(/tags=/);
+  await expect(page.locator('[data-slot="filter-tag"]')).toHaveCount(0);
+
+  // 查询中与失败的反馈语义
+  await page.locator('[data-slot="traceql-input"]').fill('{ resource.service.name = "svc-a" }');
+  await page.locator('[data-slot="traceql-run"]').click();
+  await expect(page.locator('[data-slot="trace-query-bar"][aria-busy="true"]')).toBeVisible();
+  await expect(page.locator('[data-slot="trace-query-bar"][aria-busy="true"]')).toHaveCount(0);
+  fail = true;
+  await page.locator('[data-slot="traceql-run"]').click();
+  await expect(page.locator('[role="alert"]').first()).toBeVisible();
+});

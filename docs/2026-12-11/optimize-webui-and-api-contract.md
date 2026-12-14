@@ -3695,3 +3695,70 @@ URL 尚未更新，effect 把 state 回退到旧值，形成 `15m→1h→15m` �
 - `getLogStats` 仍只按 App/Service/时间窗统计 severity 分布（facet 自身维度不参与过滤），
   本批未改统计口径或分页大小。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十六批：Traces 页条件与结果一致性
+
+### 起因
+
+换到 Traces 页走「排查一条慢链路」的真实任务（进入 → 展开高级条件 → 填 Tags →
+Run → 取消 Service → 改时间范围 → 清空条件 → 后退），记录请求 / URL / DOM。
+本来正确也如实记录：首屏默认选第一个 Service 并查询、TraceQL 语句校验与候选提示、
+facet 候选、"选择即查"、上批修好的筛选 chip 点击目标（页内 `tiny=0`）。
+
+发现的问题都指向**条件、URL、结果三者不同步**：
+
+| 现象 | 真实证据 |
+|---|---|
+| 高级条件草稿冒充「生效条件」 | 展开高级条件填 `Tags`，chip 立即出现 `Tags: {"http.status_code":"500"}`，但 0 请求、结果仍是 20 traces、URL 无 tags。`filterTags` 直接由 `tagsInput`/`minDuration`/`maxDuration` 派生 |
+| 取消 Service 后 URL/结果不同步 | 点已选中的 Service 取消，左栏变「全部」、chip 少一项，但 **0 请求**，URL 仍 `service=customcol`，结果还是旧查询的 0 条 |
+| 改时间范围不重查 | 切到「近 15 分钟」，URL 写了 `range=15m`，**0 请求** |
+| 查询中/失败无反馈语义 | `aria-busy`/`role=status`/`role=alert` 全为 0 |
+
+共同根因：自动搜索 effect 的守卫是 `pendingAutoSearch && (selectedService || traceQL.trim())`，
+`searchTraces` 的守卫也只认 service/statement，忽略高级条件；条件被清空或只剩高级条件时
+既不清 URL 残留、也不重查。
+
+### 改动
+
+- `searchTraces` 统一用 `hasCondition`（Service / TraceQL / Tags / Min / Max Duration）判断：
+  有条件才发请求；**无条件时清空结果与 URL 上的残留筛选键**，不再报错也不留旧数据。
+- 自动搜索 effect 不再自行守卫，交给 `searchTraces` 决定查询/清空，
+  因此取消 Service、改时间范围都会按当前条件重取一次。
+- 新增 `appliedAdvanced` 快照（上一次查询成功的高级条件），`filterTags` 的三项由它派生；
+  `clearFilters` / `changeApp` 同步重置。草稿与生效条件不同时，查询栏显示
+  「高级条件尚未生效，点 Run 应用」。
+- 查询栏取数中带 `aria-busy`，工具栏「正在搜索…」带 `role="status"`，
+  错误 banner 带 `role="alert"`。
+- 新增 e2e 护栏：草稿不冒充条件、取消 Service / 改时间范围 / 清空条件同步、反馈语义。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **86/86 通过**（85 + 新增 Traces 护栏） |
+| 真实页面体验护栏 | **9/9**：首屏生效条件只含 Service、高级条件草稿不进 chip 且 0 请求有提示、查询中 `aria-busy` +「正在搜索…」、Run 后条件生效且请求带 tags、取消 Service 后 URL/请求/条件一致、改时间范围按当前条件重查（窗口变化）、清空最后条件后 URL 无残留且不显示旧结果、失败 `role=alert`、0 console error（排除人为 500） |
+| 用户旅程前后对比 | 取消 Service 0→1 请求且 URL 清掉 `service`；改时间范围 0→1 请求；草稿 chip 由「提前出现」变为「Run 后才出现」 |
+| 回归护栏 | Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 截图 | `/tmp/b58-n1.png`、`b58-n6.png` |
+| 负向验证 | 临时把自动搜索 effect 改回只认 Service/TraceQL，严格重建 + 重新部署后：体验护栏 **T5/T6/T7 精确失败**（URL 残留 `service=customcol`、取消/改范围/清空均 0 请求），新增 e2e 护栏在「取消 Service 后应多一次请求」处精确失败；恢复后 9/9 + 86/86 |
+
+过程如实记录：第一版忘了在 `clearFilters` 里重置 `appliedAdvanced`，
+既有 e2e 用例「筛选 Tag：Traces 单删条件会更新 URL 并重新查询」当场发现
+点「清空筛选」后仍残留 1 个 chip；补上 `clearFilters` / `changeApp` 的快照重置后
+该用例与全套恢复通过。
+
+### 本批边界（如实记录）
+
+- `appliedAdvanced` 只在 `searchTraces` **成功**或「无条件清空」分支更新；
+  查询失败时保留上一次生效条件回显，输入草稿不回滚。
+- 未提交提示只比较 Tags / Min Duration / Max Duration 三个文本输入；
+  Limit 下拉与结果视图切换不进 `filterTags`，也不参与该提示。
+- 清空所有条件时不再报错，而是清结果 + 清 URL 筛选键；此时不会发请求，
+  与既有「清空后无 service 不应再发起查询」的护栏一致。
+- 「正在搜索…」只在结果工具栏存在（即上一次有结果）时可见；首次加载或空结果时
+  仍只有查询栏 `aria-busy` 与 Run 按钮置灰，没有独立的加载占位。
+- Traces 页仍全用 replace，浏览器后退会离开页面；详情抽屉/底部详请分栏的
+  键盘可达性、结果行语义本批未审计未改。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

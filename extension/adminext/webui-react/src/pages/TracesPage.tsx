@@ -122,6 +122,8 @@ export default function TracesPage() {
   const [selectedService, setSelectedService] = useState('');
   const [selectedOperation, setSelectedOperation] = useState('');
   const [tagsInput, setTagsInput] = useState('');
+  // 「生效条件」只回显上一次查询成功的高级条件；输入草稿不算生效。
+  const [appliedAdvanced, setAppliedAdvanced] = useState({ tags: '', minDuration: '', maxDuration: '' });
   // range 精确到自定义范围，优先于 RED 图表点下钻的 start/end，再优先于下钻 lookback。
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range)
@@ -348,8 +350,16 @@ export default function TracesPage() {
 
   const searchTraces = useCallback(async () => {
     const statement = traceQL.trim();
-    if (!selectedService && !statement) {
-      setError('Please select a service or enter a TraceQL statement');
+    const advanced = { tags: tagsInput.trim(), minDuration: minDuration.trim(), maxDuration: maxDuration.trim() };
+    const hasCondition = Boolean(selectedService || statement || advanced.tags || advanced.minDuration || advanced.maxDuration);
+    if (!hasCondition) {
+      // 条件被清空时同步清掉结果与 URL 上的残留参数，不留旧数据误导用户。
+      setTraces([]); setRawTraces([]); setError(''); setSelectedTraceID(null);
+      patch({
+        [DRILLDOWN.service]: null, operation: null, tags: null,
+        minDuration: null, maxDuration: null, q: null,
+      });
+      setAppliedAdvanced(advanced);
       return;
     }
     // 未闭合的语句只是输入中间态，不发给后端产生 400。
@@ -381,15 +391,16 @@ export default function TracesPage() {
 
       setRawTraces(data);
       setTraces(data.map(traceToListItem).sort((a, b) => b.startTimeMs - a.startTimeMs));
+      setAppliedAdvanced(advanced);
 
       // 筛选条件写回 URL（replace，不污染历史栈）；patch 只改这些键，
       // 保留 referer / traceID / lookback，避免下钻上下文与自定义范围被清掉。
       patch({
         [DRILLDOWN.service]: selectedService,
         operation: selectedOperation,
-        tags: tagsInput.trim(),
-        minDuration: minDuration.trim(),
-        maxDuration: maxDuration.trim(),
+        tags: advanced.tags,
+        minDuration: advanced.minDuration,
+        maxDuration: advanced.maxDuration,
         limit,
         q: statement || null,
       });
@@ -405,11 +416,11 @@ export default function TracesPage() {
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
   useEffect(() => {
-    if (pendingAutoSearch && (selectedService || traceQL.trim())) {
+    if (pendingAutoSearch) {
       setPendingAutoSearch(false);
       void searchTraces();
     }
-  }, [pendingAutoSearch, selectedService, traceQL, searchTraces]);
+  }, [pendingAutoSearch, searchTraces]);
 
   // 页面进入即带默认查询条件：无深链时用服务列表的第一个服务自动查一次，
   // 不让用户面对空白结果区再手动点查询。
@@ -447,6 +458,7 @@ export default function TracesPage() {
     setTagsInput('');
     setMinDuration('');
     setMaxDuration('');
+    setAppliedAdvanced({ tags: '', minDuration: '', maxDuration: '' });
     setServices([]);
     setOperations([]);
     setFacetValues({});
@@ -533,11 +545,16 @@ export default function TracesPage() {
     const items: FilterTagItem[] = [];
     if (selectedService) items.push({ key: DRILLDOWN.service, label: 'Service', value: selectedService });
     if (selectedOperation) items.push({ key: 'operation', label: 'Operation', value: selectedOperation });
-    if (tagsInput.trim()) items.push({ key: 'tags', label: 'Tags', value: tagsInput.trim() });
-    if (minDuration.trim()) items.push({ key: 'minDuration', label: 'Min Duration', value: minDuration.trim() });
-    if (maxDuration.trim()) items.push({ key: 'maxDuration', label: 'Max Duration', value: maxDuration.trim() });
+    if (appliedAdvanced.tags) items.push({ key: 'tags', label: 'Tags', value: appliedAdvanced.tags });
+    if (appliedAdvanced.minDuration) items.push({ key: 'minDuration', label: 'Min Duration', value: appliedAdvanced.minDuration });
+    if (appliedAdvanced.maxDuration) items.push({ key: 'maxDuration', label: 'Max Duration', value: appliedAdvanced.maxDuration });
     return items;
-  }, [selectedService, selectedOperation, tagsInput, minDuration, maxDuration]);
+  }, [selectedService, selectedOperation, appliedAdvanced]);
+
+  /** 高级条件草稿与已生效条件不同时，明确告诉用户怎么让输入生效。 */
+  const pendingAdvanced = tagsInput.trim() !== appliedAdvanced.tags
+    || minDuration.trim() !== appliedAdvanced.minDuration
+    || maxDuration.trim() !== appliedAdvanced.maxDuration;
 
   /** 单删一个条件：同步清 state + URL，再借自动搜索 effect 真实触发一次新查询。 */
   const removeFilter = useCallback((key: string) => {
@@ -558,6 +575,7 @@ export default function TracesPage() {
     setTagsInput('');
     setMinDuration('');
     setMaxDuration('');
+    setAppliedAdvanced({ tags: '', minDuration: '', maxDuration: '' });
     patch({
       [DRILLDOWN.service]: null, operation: null, tags: null,
       minDuration: null, maxDuration: null,
@@ -724,9 +742,14 @@ export default function TracesPage() {
       <DrilldownContext />
 
       {/* 顶部查询栏：一长条常驻 TraceQL 语句；生效条件放在标题行，不被提示下拉遮挡 */}
-      <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar">
+      <div className="mb-4 rounded-xl border border-line bg-surface p-4" data-slot="trace-query-bar" aria-busy={loading || undefined}>
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-medium text-ink-soft">TraceQL 语句</label>
+          {pendingAdvanced && (
+            <span className="text-[11px] text-ink-faint" data-slot="trace-query-pending">
+              高级条件尚未生效，点 Run 应用
+            </span>
+          )}
           <FilterTags
             tags={filterTags}
             onRemove={removeFilter}
@@ -744,7 +767,7 @@ export default function TracesPage() {
           appId={appId}
         />
         {error && (
-          <div className="mt-3 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
+          <div className="mt-3 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert">
             <i className="fas fa-exclamation-circle mr-2" />
             {error}
           </div>
@@ -877,8 +900,8 @@ export default function TracesPage() {
       {traces.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4" data-slot="trace-result-toolbar">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="text-sm font-medium text-ink-soft">
-              Found {traces.length} trace{traces.length !== 1 ? 's' : ''}
+            <span className="text-sm font-medium text-ink-soft" role="status">
+              {loading ? '正在搜索…' : `Found ${traces.length} trace${traces.length !== 1 ? 's' : ''}`}
             </span>
             <span className="text-xs text-ink-muted" data-slot="trace-sample-hint">
               为您检索符合条件的前 {limit} 条记录
