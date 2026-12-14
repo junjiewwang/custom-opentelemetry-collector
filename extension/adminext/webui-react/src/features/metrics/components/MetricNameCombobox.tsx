@@ -133,6 +133,7 @@ export default function MetricNameCombobox({
         }}
         onFocus={() => setIsOpen(true)}
         onKeyDown={handleKeyDown}
+        aria-label="指标名称"
         placeholder={placeholder}
         disabled={disabled}
         className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"

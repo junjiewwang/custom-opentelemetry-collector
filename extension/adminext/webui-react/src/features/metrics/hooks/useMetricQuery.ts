@@ -7,7 +7,7 @@
  * - 封装 API 调用和数据转换
  */
 
-import { useState, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
@@ -47,7 +47,17 @@ export interface UseMetricQueryReturn {
   reset: () => void;
 }
 
-export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filterKey = ''): UseMetricQueryReturn {
+/**
+ * @param refreshKey 整页条件签名（时间范围）；变化时结果跟着条件重取
+ * @param enabled 仅在当前视图展示结果时自动重取，避免后台视图发请求
+ */
+export function useMetricQuery(
+  getTimeParams: () => TimeParams,
+  appId = '',
+  filterKey = '',
+  refreshKey = '',
+  enabled = true,
+): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [labels, setLabels] = useState('');
@@ -58,6 +68,14 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filt
   const [chartSeries, setChartSeries] = useState<ChartSeries[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const metricInputRef = useRef(metricInput);
+  metricInputRef.current = metricInput;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; seqRef.current += 1; };
+  }, []);
 
   const run = useCallback(async (metric: string, overrides?: QueryOverrides) => {
     const effMetric = overrides?.metric ?? metric;
@@ -71,6 +89,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filt
       return;
     }
 
+    const seq = ++seqRef.current;
     setLoading(true);
     setError('');
 
@@ -91,17 +110,31 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filt
       });
 
       const series = seriesToChartSeries(resp);
+      if (!mountedRef.current || seq !== seqRef.current) return;
       setChartSeries(series);
 
       // 空结果由结果区图表自带的 No data 空态表达，不再叠加一条红色错误提示。
     } catch (err: unknown) {
+      if (!mountedRef.current || seq !== seqRef.current) return;
       const apiErr = err as { message?: string };
       setError(apiErr.message ?? 'Query failed');
       setChartSeries([]);
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === seqRef.current) setLoading(false);
     }
   }, [serviceFilter, labels, step, aggregation, groupBy, fill, getTimeParams, appId, filterKey]);
+
+  const runRef = useRef(run);
+  runRef.current = run;
+
+  // 整页条件（时间范围 / ad hoc filters / App / 回到当前视图）变化时让结果跟上条件，
+  // 否则 URL 与顶部控件已变、图上还是旧数据。只依赖条件本身：编辑 Builder 表单
+  // （SELECT / Step / GroupBy 等）仍按 Run Query 的显式语义执行，不会边填边发请求。
+  useEffect(() => {
+    if (!enabled) return;
+    const metric = metricInputRef.current.trim();
+    if (metric) void runRef.current(metric);
+  }, [enabled, appId, filterKey, refreshKey]);
 
   const executeQuery = useCallback((overrides?: QueryOverrides) => run(metricInput.trim(), overrides), [run, metricInput]);
   const selectMetric = useCallback((name: string) => {
@@ -109,11 +142,13 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filt
     return run(name);
   }, [run]);
   const reset = useCallback(() => {
+    seqRef.current += 1;
     setMetricInput('');
     setServiceFilter('');
     setLabels('');
     setChartSeries([]);
     setError('');
+    setLoading(false);
   }, []);
 
   return {

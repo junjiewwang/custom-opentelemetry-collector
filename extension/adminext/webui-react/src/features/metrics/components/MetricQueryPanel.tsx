@@ -167,6 +167,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         <div className="w-36">
           <label className="block text-sm font-medium text-ink-muted mb-1">SELECT</label>
           <select
+            aria-label="聚合函数"
             value={aggregation}
             onChange={(e) => setAggregation(e.target.value)}
             className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
@@ -196,6 +197,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void executeQuery()}
+            aria-label="服务过滤"
             placeholder="Service (optional)"
             className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           />
@@ -204,7 +206,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         <div className="w-44">
           <label className="block text-xs font-medium text-ink-faint mb-1">标签过滤 (key:value,...)</label>
           <input type="text" value={labels} onChange={e => setLabels(e.target.value)}
-            placeholder="job:vm-self" data-slot="metric-query-labels"
+            aria-label="标签过滤" placeholder="e.g. job:vm-self" data-slot="metric-query-labels"
             className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
         </div>
 
@@ -235,6 +237,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               ref={inputRef}
               type="text"
               value={filterText}
+              aria-label="按标签分组"
               onChange={(e) => { setFilterText(e.target.value); setDropdownOpen(true); }}
               onFocus={() => setDropdownOpen(true)}
               onKeyDown={handleKeyDown}
@@ -268,6 +271,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         <div className="w-32">
           <label className="block text-xs font-medium text-ink-faint mb-1">FILL</label>
           <select
+            aria-label="填充策略"
             value={fill}
             onChange={(e) => setFill(e.target.value)}
             className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"

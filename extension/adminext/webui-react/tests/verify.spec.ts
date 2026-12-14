@@ -2194,3 +2194,86 @@ test('Metrics 变量栏：ad hoc filters 作用于整页', async ({ page }) => {
   await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeClear);
   expect(queries.slice(beforeClear).every(q => !new URLSearchParams(q).get('labelNot') && !new URLSearchParams(q).get('labels'))).toBe(true);
 });
+
+test('Metrics 条件一致性：时间与变量变化重查、空态闭环与显式查询语义', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines","metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["vm-self"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const now = Date.now();
+    const data = u.searchParams.get('labelNot') ? [] : [{
+      metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+      values: [{ timeUnixMilli: String(now - 60_000), value: 3 }, { timeUnixMilli: String(now), value: 7 }],
+    }];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+
+  await page.goto('/ui/metrics?tab=query');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(1);
+  const firstStart = new URLSearchParams(queries[0]!).get('start');
+
+  // 改时间范围：结果跟着条件重查，请求窗口也确实变化
+  await page.locator('[data-slot="time-range-control"]').click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(2);
+  expect(new URLSearchParams(queries[1]!).get('start')).not.toBe(firstStart);
+
+  // 编辑 Builder 表单仍按 Run Query 的显式语义，不边填边发请求
+  await page.locator('[data-slot="metric-query-labels"]').fill('job:vm-self');
+  await page.locator('select[aria-label="聚合函数"]').selectOption('max');
+  await page.waitForTimeout(400);
+  expect(queries.length).toBe(2);
+  await page.getByRole('button', { name: 'Run Query' }).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(3);
+  expect(new URLSearchParams(queries[2]!).get('labels')).toContain('job:vm-self');
+  await page.locator('[data-slot="metric-query-labels"]').fill('');
+
+  // 加 ad hoc filter：Query 视图也重查且带条件，不留在旧结果上
+  const beforeFilter = queries.length;
+  await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+  await page.locator('[data-slot="metric-adhoc-key"]').selectOption('job');
+  await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+  await page.locator('[data-slot="metric-adhoc-add"]').click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(beforeFilter + 1);
+  expect(new URLSearchParams(queries.at(-1)!).get('labels')).toBe('job:vm-self');
+
+  // 切走再切回：按回到视图时的条件重取一次
+  const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
+  await tabs.nth(0).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeFilter + 1);
+  const beforeBack = queries.length;
+  await tabs.nth(1).click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(beforeBack + 1);
+  expect(new URLSearchParams(queries.at(-1)!).get('labels')).toBe('job:vm-self');
+
+  // 负向条件造成空态：说明原因并给就近出路，清除后恢复数据
+  await page.locator('[data-slot="metric-variable-bar"] [data-slot="metric-adhoc-remove"]').click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeBack + 1);
+  const beforeNe = queries.length;
+  await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+  await page.locator('[data-slot="metric-adhoc-key"]').selectOption('job');
+  await page.locator('[data-slot="metric-adhoc-op"]').selectOption('!=');
+  await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+  await page.locator('[data-slot="metric-adhoc-add"]').click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBe(beforeNe + 1);
+  expect(new URLSearchParams(queries.at(-1)!).get('labelNot')).toBe('job:vm-self');
+  const hint = page.locator('[data-slot="metric-empty-hint"]');
+  await expect(hint).toContainText('试试放宽顶部 Filters');
+  await expect(page.locator('[data-slot="panel-card"] p').first()).toHaveText('当前 Filters 下没有匹配的序列');
+  await hint.getByRole('button', { name: '清除 Filters' }).click();
+  await expect(page).not.toHaveURL(/filters=/);
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+});

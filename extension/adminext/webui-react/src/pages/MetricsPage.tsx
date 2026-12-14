@@ -105,7 +105,8 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const metricQuery = useMetricQuery(getParams, appId, filterKey);
+  const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
+    activeTab === 'query' && available === true);
 
   // -- RED Dashboard -----------------------------------------------------
   const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
@@ -350,16 +351,22 @@ export default function MetricsPage() {
                   {metricQuery.chartSeries.length > 0 && (
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="metric-result-toolbar">
                       <span className="text-sm font-medium text-ink-soft">
-                        Found {metricQuery.chartSeries.length} series
+                        {metricQuery.loading ? '正在更新…' : `Found ${metricQuery.chartSeries.length} series`}
                       </span>
                     </div>
                   )}
                   <PanelCard
                     title="Query Result"
-                    description="所选时间范围内的指标序列"
+                    description={metricQuery.loading
+                      ? '正在按当前条件取数…'
+                      : metricQuery.chartSeries.length === 0 && adhocFilters.length > 0
+                        ? '当前 Filters 下没有匹配的序列'
+                        : '所选时间范围内的指标序列'}
                     actions={metricQuery.chartSeries.length > 0 && (
                       <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-slot="metric-viz-switch">
-                        <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
+                        {metricQuery.loading
+                          ? <i className="fas fa-sync-alt fa-spin text-xs text-ink-faint" aria-label="更新中" />
+                          : <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>}
                         <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5">
                           {VIZ_OPTIONS.map(opt => (
                             <button key={opt.value} type="button" data-viz={opt.value}
@@ -374,6 +381,16 @@ export default function MetricsPage() {
                     )}
                     className="mb-0"
                   >
+                    {!metricQuery.loading && metricQuery.chartSeries.length === 0 && adhocFilters.length > 0 && (
+                      <div data-slot="metric-empty-hint"
+                        className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted">
+                        <span>试试放宽顶部 Filters 或调整查询条件。</span>
+                        <button type="button" onClick={() => changeFilters([])}
+                          className="rounded px-1.5 py-0.5 font-medium text-primary-600 hover:text-primary-700 hover:underline">
+                          清除 Filters
+                        </button>
+                      </div>
+                    )}
                     {queryFormat === 'table'
                       ? <QueryResultTable series={metricQuery.chartSeries} />
                       : <TimeSeriesChart

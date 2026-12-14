@@ -3306,3 +3306,73 @@ Metrics Drilldown 也有「Filter by label values」变量栏；我们的 Metric
   不是按序列基数动态探测；环境里没有该指标时退回字母序首项。
 - 审计下限 1024px；未覆盖 768px 以下的移动端（侧边栏在该宽度以下另有折叠逻辑）。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十批：用户视角的 Metrics 条件一致性体验闭环
+
+### 起因
+
+上一批把视觉/布局打磨完后，本批不再先列改动清单，而是**扮演用户带着任务去真实使用**
+（Ingress 真实部署、真实指标数据、Playwright 记录每一步的 URL / 请求 / DOM / 截图）：
+
+| 用户旅程 | 真实摩擦 |
+|---|---|
+| J1「刚才 collector 抖了一下，看最近 15 分钟」 | 顶部时间变成「近 15 分钟」、URL 写了 `range=15m`，但 `query_range` **一次都没发**，曲线 x 轴仍是 1 小时（02:35–03:30） |
+| J2「只看 job=vm-self 那条」 | 加了 Filters chip、URL 写了 `filters=job%3Dvm-self`，结果仍是无条件的旧数据；而 Builder「标签过滤」placeholder 恰好是 `job:vm-self`，更像已生效 |
+| J3「切到 Dashboard 看一眼再切回」 | Dashboard/Browser 都随变量重取，唯独切回 Query 不重取，同页各视图状态不一致 |
+| J4「把链接发给同事」 | URL 状态可复现（这一项本来是好的） |
+| J5「改成不可能命中的条件」 | `job != vm-self` → 大片空白「No data」，副标题仍写「所选时间范围内的指标序列」，没有解释、没有就近出路，只能回到顶部点 chip 的 × |
+| J6「键盘/读屏用户」 | FROM 输入框、聚合/填充下拉、分组输入框缺可读名 |
+
+根因：`useMetricQuery` 的 `run` 只在 `selectMetric` / `executeQuery` 中调用，
+不像 `useMetricPanels` / `useMetricBrowser` 那样有随 `filterKey` / 时间范围变化的 effect。
+
+### 改动（把「条件 → 结果」这一条链路做完整，不新增功能）
+
+- `useMetricQuery` 增加 `refreshKey`（时间范围）与 `enabled`（仅当前视图）参数，
+  条件变化时用 ref 读最新的 `run` 与指标名自动重查；**只依赖条件本身**，
+  编辑 Builder 表单（SELECT / Step / 标签过滤 / GroupBy）仍按 Run Query 的显式语义。
+- 加 `seqRef` 防竞态、`mountedRef` 防卸载后写 state（按仓库 `useAsync` 的模式在
+  effect 挂载时置回 `true`，保证 `main.tsx` 的 StrictMode 双挂载也安全）；
+  `reset()` 让在途请求失效。
+  默认查询、切 App、手动 Run Query 与自动重查不互相叠加（每次恰好 1 个请求）。
+- 结果卡壳状态文案与真实状态一致：取数中「正在按当前条件取数…」+ 工具栏「正在更新…」
+  + 计数处 spinner（不再拿旧计数冒充新结果）；无数据且有 Filters 时「当前 Filters 下没有匹配的序列」。
+- 空态闭环：结果区给「试试放宽顶部 Filters 或调整查询条件」+「清除 Filters」按钮
+  （复用已有 `changeFilters([])`），点一下即恢复数据、URL 与副标题同步复位。
+- 纯可访问性/易误读打磨：FROM、聚合、填充、服务过滤、标签过滤、分组控件加 `aria-label`；
+  标签过滤 placeholder `job:vm-self` → `e.g. job:vm-self`（明确是示例，不是已填条件）。
+- 新增 e2e 护栏 1 例：时间/变量/切回视图重查、显式查询语义、负向条件空态闭环。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **80/80 通过**（79 + 新增条件一致性护栏） |
+| 真实页面条件护栏 | **6/6**：首屏只查 1 次、改时间 +1 且 `start` 变化（1h→15m，窗口 15 分钟）、加 Filters +1 带 `labels=job:vm-self`、切回 Query +1、删 Filters +1 且条件清空、0 console error |
+| 真实页面体验护栏 | **10/10**：空态副标题说明原因、有就近出路、请求带 `labelNot` 且确实 0 序列、清除后恢复 1 序列、URL/副标题复位、编辑器控件可读名、取数中反馈可见且结束后消失、连续改条件结果稳定 |
+| 上批 11 项布局护栏 | **11/11**（无退化） |
+| 显式语义与竞态 | 改 SELECT/标签输入 400ms 内 0 请求；点 Run Query 才用最新值；连续改两次时间范围共 2 请求，最终 `start` 对应「近 1 小时」且无 Loading 残留；切 App 只发 1 次 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 截图 | `/tmp/b52-a-empty.png`（空态闭环）、`b52-b-loading.png`（取数中反馈）、`b52-j2-filter.png`（修复前旧数据）、`b52-j1-timerange.png` |
+| 负向验证 | 临时让条件 effect 取不到指标名（等价关闭自动重查），严格重建 + 重新部署后：6 项真实页面护栏**精确 4 项失败**（时间/Filters/切回/删除均为「0 请求」），首屏与 console 仍通过；新增 e2e 护栏也在 `toBe(2)` 处精确失败；恢复后 6/6 + 80/80 |
+
+负向验证过程如实记录：第一次扰动把 effect 依赖改成 `[]`，严格 `tsc -b` 直接以
+`TS6133: 'refreshKey' is declared but its value is never read` 拒绝，镜像没有更新，
+护栏因此仍全通过（**这次不算负向验证成功**）；换成让 effect 取不到指标名的扰动后
+严格构建通过、部署生效，才得到上述精确失败。
+
+### 本批边界（如实记录）
+
+- 自动重查的触发条件只有 `enabled / appId / filterKey / refreshKey(时间范围)`；
+  Builder 表单编辑、Viz/Legend/Format/Step 切换仍不自动发请求（保持显式 Run Query 语义）。
+- 竞态用递增 seq 丢弃旧响应，不做请求取消（AbortController）或去重合并；
+  快速连改条件会按条件次数各发一次请求。
+- 空态提示条只在「有 ad hoc filters 且无数据」时出现；没有解释 Builder 自身标签过滤、
+  GROUP BY、聚合造成的空结果，也不改共享 `TimeSeriesChart` 的 No data 空态。
+- 取数中的反馈复用已有 Loading 空态与 Run Query spinner，本批没有引入骨架屏、
+  进度条或请求耗时显示；B1/B2 的 loading 观测用 Playwright 人为延迟 1.2s 让状态可见。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+- 额外尝试过用本地 Vite dev server 实测 StrictMode 双挂载，但该环境的 `/api` 代理
+  指向本机 8088（无进程）、页面出现模块脚本 MIME 异常白屏，**这次尝试不构成验证证据**；
+  上述结论均来自 Ingress 生产构建的真实部署。StrictMode 安全性按既有 `useAsync` 模式处理。
