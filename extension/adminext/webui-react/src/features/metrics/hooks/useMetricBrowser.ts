@@ -45,21 +45,26 @@ export function useMetricBrowser(
   const [items, setItems] = useState<Record<string, BrowserItem>>({});
   const [sort, setSortState] = useState<'default' | 'name' | 'data'>('default');
   const seq = useRef(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const contextRef = useRef<{ appId: string; service: string; filterKey: string; params: () => TimeParams } | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const base = q ? metricNames.filter(n => n.toLowerCase().includes(q)) : metricNames;
     if (sort === 'name') return [...base].sort();
     if (sort === 'data') {
-      // 已探测到有序列的指标优先，其余保持原名序
+      // 用渲染时的探测快照排一次即可。不把 items 放进依赖：预览响应回来再重排
+      // 会改变 visibleKey → 又发一轮预览 → 无限重取，卡片也会在眼前乱跳。
+      const snapshot = itemsRef.current;
       return [...base].sort((a, b) => {
-        const av = (items[a]?.series.length ?? 0) > 0 ? 0 : 1;
-        const bv = (items[b]?.series.length ?? 0) > 0 ? 0 : 1;
+        const av = (snapshot[a]?.series.length ?? 0) > 0 ? 0 : 1;
+        const bv = (snapshot[b]?.series.length ?? 0) > 0 ? 0 : 1;
         return av - bv || a.localeCompare(b);
       });
     }
     return base;
-  }, [metricNames, query, sort, items]);
+  }, [metricNames, query, sort]);
 
   const visible = useMemo(() => filtered.slice(0, count), [filtered, count]);
   const visibleKey = visible.join('|');
@@ -74,17 +79,32 @@ export function useMetricBrowser(
 
   useEffect(() => {
     if (!enabled) return;
-    const id = ++seq.current;
+    // 整页条件（App/Service/Filters/时间窗）变化才让预览缓存失效；
+    // 搜索、排序、加载更多只补取新进入可见集的指标，不重复查已有曲线的指标。
+    const prev = contextRef.current;
+    const contextChanged = !prev || prev.appId !== appId || prev.service !== service
+      || prev.filterKey !== filterKey || prev.params !== getTimeParams;
+    contextRef.current = { appId, service, filterKey, params: getTimeParams };
+    const cache = contextChanged ? {} : itemsRef.current;
     const names = visibleKey ? visibleKey.split('|') : [];
-    if (names.length === 0) { setItems({}); return; }
+    const nextItems: Record<string, BrowserItem> = {};
+    const targets: string[] = [];
+    for (const name of names) {
+      const cached = cache[name];
+      if (cached && cached.series.length > 0 && !cached.error) {
+        nextItems[name] = cached;
+      } else {
+        nextItems[name] = { name, series: [], loading: true, error: '' };
+        targets.push(name);
+      }
+    }
+    setItems(nextItems);
+    if (targets.length === 0) return;
+
+    const id = ++seq.current;
     const { start, end, step } = getTimeParams();
     const scoped = filterParams(decodeFilters(filterKey));
-    setItems(prev => {
-      const next: Record<string, BrowserItem> = {};
-      for (const name of names) next[name] = { name, series: prev[name]?.series ?? [], loading: true, error: '' };
-      return next;
-    });
-    void Promise.all(names.map(async name => {
+    void Promise.all(targets.map(async name => {
       try {
         const resp = await apiClient.metricQueryRange({
           metric: name, app_id: appId || undefined, service: service || undefined,

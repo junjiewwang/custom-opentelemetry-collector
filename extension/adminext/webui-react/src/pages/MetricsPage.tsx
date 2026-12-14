@@ -119,7 +119,8 @@ export default function MetricsPage() {
   const selectBrowserMetric = useCallback((name: string) => {
     metricPanels.addPanel(name);
     setActiveTab('dashboard');
-    patch({ tab: null, browserQ: null, browserLayout: null });
+    // 搜索词与布局留在 URL（也留在 state），用户回到预览网格还能继续挑下一个指标。
+    patch({ tab: null });
   }, [metricPanels.addPanel, patch]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
@@ -305,6 +306,7 @@ export default function MetricsPage() {
               appId={appId}
               service={service}
               filterKey={filterKey}
+              enabled={!appsLoading && available === true}
               onSelect={selectBrowserMetric}
             />
           )}

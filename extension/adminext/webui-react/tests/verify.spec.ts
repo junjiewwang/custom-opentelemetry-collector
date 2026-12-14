@@ -2342,3 +2342,68 @@ test('Metrics 面板编辑交互：草稿、候选项点选与 Reset 二次确�
   await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeSelect);
   expect(new URLSearchParams(queries.at(-1)!).get('metric')).toBe('metric-b');
 });
+
+test('Metrics Browser 预览加载语义：排序稳定、增量补取与 Select 状态一致', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  const names = Array.from({ length: 20 }, (_, i) => i === 0 ? 'go_goroutines' : `metric_${i}`);
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: names }) }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: u.searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics?tab=browser');
+  await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(12);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(12);
+  await page.waitForTimeout(400);
+
+  // 「有数据优先」用快照排一次，不与预览结果形成反馈循环
+  const beforeSort = queries.length;
+  await page.locator('[data-slot="metrics-browser-sort"]').selectOption('data');
+  await page.waitForTimeout(1000);
+  expect(queries.length - beforeSort).toBeLessThanOrEqual(12);
+  const stable = queries.length;
+  await page.waitForTimeout(900);
+  expect(queries.length, '排序后不应持续重取').toBe(stable);
+
+  // 加载更多只补取新进入可见集的 8 个指标
+  const beforeMore = queries.length;
+  await page.locator('[data-slot="metrics-browser-more"]').click();
+  await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(20);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeMore);
+  expect(queries.length - beforeMore).toBe(8);
+  expect(new Set(queries.slice(beforeMore).map(q => new URLSearchParams(q).get('metric'))).size).toBe(8);
+
+  // 空态说明搜索词并提供清除出路
+  const search = page.locator('[data-slot="metrics-browser-search"]');
+  await search.fill('zzzz');
+  await expect(page.locator('[data-slot="metrics-browser-empty"]')).toContainText('zzzz');
+  await page.locator('[data-slot="metrics-browser-clear"]').click();
+  await expect(search).toHaveValue('');
+  await expect(page).not.toHaveURL(/browserQ=/);
+
+  // Select 后搜索词与布局留在 URL，回来还能继续挑
+  await search.fill('go_');
+  await page.locator('[data-slot="metrics-browser-layout"] [data-layout="rows"]').click();
+  await page.locator('[data-slot="metrics-browser-select"]').first().click();
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  await expect(page).toHaveURL(/browserQ=go_/);
+  await expect(page).toHaveURL(/browserLayout=rows/);
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').last().click();
+  await expect(search).toHaveValue('go_');
+  await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('data-layout', 'rows');
+});

@@ -21,13 +21,15 @@ export interface MetricsBrowserProps {
   appId: string;
   service: string;
   filterKey?: string;
+  /** App 与指标后端就绪后才发预览，避免首屏用空 app_id 白查一轮 */
+  enabled?: boolean;
   onSelect: (name: string) => void;
 }
 
 export function MetricsBrowser({
-  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, filterKey = '', onSelect,
+  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, filterKey = '', enabled = true, onSelect,
 }: MetricsBrowserProps) {
-  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, true, filterKey);
+  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, enabled, filterKey);
 
   return (
     <div data-slot="metrics-browser">
@@ -111,7 +113,13 @@ export function MetricsBrowser({
       </div>
 
       {browser.filtered.length === 0 && (
-        <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-muted">没有匹配的指标</div>
+        <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-muted" data-slot="metrics-browser-empty">
+          <div>没有匹配「{query.trim()}」的指标</div>
+          <button type="button" onClick={() => onQueryChange('')} data-slot="metrics-browser-clear"
+            className="mt-2 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong">
+            清除搜索
+          </button>
+        </div>
       )}
       {browser.hasMore && (
         <div className="mt-4 text-center">
