@@ -18,6 +18,7 @@ import { useRedPanels } from '@/features/metrics/hooks/useRedPanels';
 import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailability';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
 import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
@@ -407,7 +408,21 @@ export default function MetricsPage() {
                         </button>
                       </div>
                     )}
-                    {queryFormat === 'table'
+                    {metricQuery.error ? (
+                      <div style={{ height: 360 }} className="flex items-center justify-center" role="alert" data-slot="metric-query-error">
+                        <EmptyState
+                          icon="fas fa-exclamation-circle" iconColor="text-danger-600" iconBg="bg-danger-50"
+                          title="查询失败" description={metricQuery.error} size="sm"
+                          action={(
+                            <button type="button" data-slot="metric-query-retry"
+                              onClick={() => void metricQuery.executeQuery()}
+                              className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700">
+                              重试查询
+                            </button>
+                          )}
+                        />
+                      </div>
+                    ) : queryFormat === 'table'
                       ? <QueryResultTable series={metricQuery.chartSeries} />
                       : <TimeSeriesChart
                           series={metricQuery.chartSeries}

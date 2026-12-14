@@ -43,7 +43,9 @@ export default function LogsPage() {
   const [queryInput, setQueryInput] = useState(searchParams.get('query') || '');
   const [selectedService, setSelectedService] = useState(searchParams.get('service') || '');
   const [selectedSeverities, setSelectedSeverities] = useState<string[]>(
-    searchParams.get('severity')?.split(',').filter(Boolean) || [],
+    () => (searchParams.get('severity') ?? '').split(',')
+      .map(v => v.trim().toUpperCase())
+      .filter(v => SEVERITY_OPTIONS.includes(v)),
   );
   const [traceIdInput, setTraceIdInput] = useState(searchParams.get('traceId') || '');
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(

@@ -262,7 +262,9 @@ export default function TracesPage() {
     if (urlTags) setTagsInput(urlTags);
     if (urlMinDuration) setMinDuration(urlMinDuration);
     if (urlMaxDuration) setMaxDuration(urlMaxDuration);
-    if (urlLimit) setLimit(Number(urlLimit));
+    // 非法/越界的 limit 只回落默认，不能把 NaN 写回 URL。
+    const parsedLimit = Number(urlLimit);
+    if (urlLimit && [10, 20, 50, 100].includes(parsedLimit)) setLimit(parsedLimit);
 
     // 标记需要在筛选条件全部落位后自动执行搜索
     setPendingAutoSearch(true);

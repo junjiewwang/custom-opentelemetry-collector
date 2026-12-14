@@ -2714,3 +2714,40 @@ test('严苛细节：采样文案、小字对比度与图标控件可访问名',
   });
   expect(ratio(darkContrast.color, darkContrast.bg)).toBeGreaterThanOrEqual(4.5);
 });
+
+test('故障边界：失败态不误报无数据、可重试，非法参数安全回退', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  let fail = true;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=query');
+  await expect(page.locator('[data-slot="metric-query-error"]')).toContainText('查询失败');
+  await expect(page.locator('[data-slot="metric-query-error"]')).toContainText('vm down');
+  await expect(page.locator('[data-slot="panel-card"]')).not.toContainText('No data');
+  fail = false;
+  await page.locator('[data-slot="metric-query-retry"]').click();
+  await expect(page.locator('[data-slot="metric-query-error"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+
+  // 非法 limit 不能把 NaN 写回 URL
+  await page.goto('/ui/traces?service=svc-a&limit=abc');
+  await expect(page).toHaveURL(/limit=20/);
+  await expect(page).not.toHaveURL(/NaN/);
+  // 非法 severity 不能变成生效条件
+  await page.goto('/ui/logs?severity=NOT_A_SEV');
+  await expect(page.locator('[data-filter-key="severity"]')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/severity=/);
+});

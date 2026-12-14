@@ -3824,3 +3824,66 @@ Logs 的 `Found N logs` 与 Metrics 的 `Found N series` 都是真实总数，�
   本批未统一，避免大范围文案改动影响既有断言。
 - 主题偏好键 `userTheme`、深色配色变量、1024 以下断点与侧栏两项 16px 点击目标均未动。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十八批：故障注入与非法参数下的严苛审阅
+
+### 起因
+
+把"严苛"推到正常流程之外：用 Playwright 注入 16 个边界场景——`/api/v2/apps`
+500 / 空列表 / 坏 JSON、`/metrics/names` 503、`query_range` 500、traces/logs 500、
+localStorage 脏数据（坏面板 JSON、非法列数、非法主题/列设置）、以及非法 URL 参数
+（`range=not-a-range`、`custom_999_111`、`tab=bogus`、`viz/format/queryMode/legend=nope`、
+`filters=%%%%`、`limit=abc`、`severity=NOT_A_SEV`）。
+
+**经得起检查的如实记录**：非法 range/tab/viz/format/filters 均安全回退到
+1h / Dashboard / Lines / 无 chip，不白屏、不发无效请求；损坏的面板 JSON 与非法列数
+回退默认 3 面板/2 列；`[{"id":"x","metric":123}]` 被类型过滤后显示"还没有面板"空态；
+503/500 注入都有错误文案、两视口无溢出；`apps-badjson` 也不崩。
+
+挑出的三处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 非法 limit 污染 URL | `?limit=abc` → 页面写成 `?limit=NaN`（`setLimit(Number(urlLimit))` 无校验） |
+| 非法 severity 被当成生效条件 | `?severity=NOT_A_SEV` 无白名单，chip 显示 `Severity: NOT_A_SEV`、查询带上非法值，结果"未找到日志"还提示"调整搜索条件或时间范围后重试"，用户无从知道是 URL 的问题 |
+| 查询失败同时误报"No data"且没有出路 | 注入 `query_range` 500 后，`role=alert` 显示 `vm down`，结果区又显示 `No data`，`retry` 为空——失败被说成没数据，也不能就地重试 |
+
+### 改动
+
+- `TracesPage` 的 `limit` 只接受 `[10,20,50,100]`，非法值回落默认且不把 `NaN` 写回 URL。
+- `LogsPage` 的 `selectedSeverities` 初始化按 `SEVERITY_OPTIONS` 白名单过滤并统一大写，
+  非法值忽略；下一次成功查询的 patch 会把非法键清出 URL。
+- `MetricsPage` 的 Query Result 在 `metricQuery.error` 时显示「查询失败 + 原因 + 重试查询」
+  （`EmptyState` + `role=alert`），不再落到 `TimeSeriesChart` 的 "No data"；
+  重试按钮直接复用 `executeQuery()`。
+- 新增 e2e 护栏：失败态不误报无数据、可重试恢复、非法 limit/severity 安全回退。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **88/88 通过**（87 + 新增故障边界护栏） |
+| 故障护栏 | **6/6**：非法 limit 回落 `limit=20` 且无 NaN、非法 severity 清出 URL 且正常出 50 行日志、失败态不误报 No data 且给重试、点重试恢复出图、非法 range/viz/format/filters 安全回退且无无效请求、脏存储回退 3 面板/2 列 |
+| 回归护栏 | 严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把 limit 改回无校验，严格重建 + 重新部署后：故障护栏 **E1 精确失败**（URL `limit=NaN`），新增 e2e 护栏在 `toHaveURL(/limit=20/)` 处精确失败；恢复后 6/6 + 88/88 |
+
+过程如实记录：上批的临时严苛护栏 S2 曾把活数据的条数硬编码为 10（真实窗口内可能
+是 9 条），改为「显示条数 ≤ 上限 + 轮询等待」后单独连跑仍偶发一次 9/10（结果区那次
+未出现），属验证脚本对真实数据/时序的敏感性；产品侧 88/88 与基于 mock 的故障边界
+护栏稳定通过，未把该偶发当产品回归。
+
+### 本批边界（如实记录）
+
+- Traces 候选接口 500 时，语句维度 facet 仍显示「暂无候选值」（未把"接口失败"与
+  "该维度无值"区分开）；`servicesUnavailable` 只覆盖 Service 维度。
+- `/api/v2/apps` 500 或空列表时顶部显示「暂无应用」，但仍会用 localStorage 记住的
+  appId 发查询；未做应用列表失败的重试/降级 UI。
+- 面板与预览网格的请求失败仍只有卡内错误文案，没有各自独立的重试按钮；
+  Dashboard 工具栏的 Refresh 可整体重试。
+- 错误态只在 Query 视图的结果区（`timeseries`/`table` 之前）加，未改 Code 模式的
+  表达式校验错误呈现。
+- 脏存储只审了面板配置/列数/主题/列设置四个键，未逐一注入所有 localStorage 键；
+  也没有做 localStorage 写入失败（QuotaExceeded / 隐私模式）的降级验证。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
