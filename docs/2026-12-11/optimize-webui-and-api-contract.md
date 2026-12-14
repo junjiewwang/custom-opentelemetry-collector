@@ -3995,3 +3995,59 @@ localStorage 脏数据（坏面板 JSON、非法列数、非法主题/列设置�
 - apps 接口 500/空列表时仍用记住的 appId 查询、面板/预览失败仍无独立重试，
   沿用前批边界。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十一批：详情视图的键盘边界
+
+### 起因
+
+追第 56 批明确留下的「详情抽屉/底部分栏键盘可达性未审计」边界，并补 1024 以下
+窄屏：打开一条 Trace 详情后逐次 Tab 记录 `activeElement`、测 Esc 与焦点归还、
+切换底部分栏试键盘调整，再在 1024/768/640 三档视口查溢出与关键控件。
+
+**本来正常也如实记录**：Esc 关闭、遮罩点击关闭、打开期间 `body.overflow=hidden`
+且关闭后恢复；1024/768/640 均无横向溢出、Run 按钮与筛选候选可见。
+
+挑出的三个真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 详情抽屉完全没有焦点管理 | 面板无 `role`/`aria-modal`/`tabIndex`；打开后 `activeElement` 是 `BODY`；连续 12 次 Tab 有 11 次落在抽屉外的侧栏链接（Dashboard/Applications/…）；Esc 关闭后焦点停在 `Ops Config` 链接 |
+| 结果行本身不可键盘操作 | `TraceListRow` 是 `<div onClick>`，无 `role`/`tabIndex`/键盘处理；键盘用户既打不开详情，也没法让抽屉把焦点还回来 |
+| 底部分栏拖拽柄只能鼠标用 | 8px 高的 `<div onPointerDown>` 无 `role`/`tabIndex`/`aria-valuenow`，聚焦后按 ↑ 面板高度仍 360 不变 |
+
+### 改动
+
+- `DetailDrawer`：面板加 `role="dialog" aria-modal="true" aria-label` + `tabIndex={-1}`；
+  打开时记录触发元素并 `requestAnimationFrame` 把焦点移入面板；退出动画结束后
+  把焦点还给触发元素；把 Esc 处理与 **focus trap** 合并到同一 keydown handler
+  （Tab / Shift+Tab 在抽屉内循环，焦点在抽屉外时强制回到第一个可聚焦元素）。
+- `TraceListRow` 加 `role="button" tabIndex={0} aria-pressed`、`Enter`/`Space` 打开详情、
+  `focus-visible` 焦点环与 `data-slot="trace-list-row"`。
+- `trace-bottom-resize` 加 `role="separator"`、`aria-orientation/valuemin/valuemax/valuenow`、
+  `tabIndex={0}` 与 ↑/↓ 键盘调整（步长 20、范围 240–640，与拖拽边界一致）。
+- 新增 e2e 护栏：键盘打开抽屉、dialog 语义、Tab 不出抽屉、关闭归还焦点、resize 键盘调高。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **91/91 通过**（90 + 新增详情视图护栏；既有「Traces 详情抽屉：鸟瞰图与布局偏好持久化」用例不受 focus trap 影响） |
+| 真实页面护栏 | **10/10**：结果行可聚焦、抽屉 dialog 语义且焦点进入、14 次 Tab 始终在抽屉内、Esc 后焦点回到 `trace-list-row`、resize separator 语义与 ↑↓ 调整（360→380→360）、三档窄屏无溢出且查询按钮可见、0 console error |
+| 回归护栏 | 跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 先只去掉 focus trap 注册并重新部署，护栏仍 10/10（焦点已进入抽屉，8/14 次 Tab 还没走完抽屉内按钮，扰动不够精确，**不算负向验证成功**）；再同时去掉打开时的焦点进入后：护栏 **H2/H3 精确失败**（`a0` 停在 `trace-list-row`、14 次 Tab 全在抽屉外），新增 e2e 在「焦点应在 dialog 内」处精确失败；恢复后 10/10 + 91/91 |
+
+### 本批边界（如实记录）
+
+- `DetailDrawer` 是共享组件（Instances/Tasks 等页也用），focus trap 与焦点归还对所有
+  调用方生效；本批只跑了 Traces 详情与既有 e2e，未逐页审计其它抽屉的键盘路径。
+- focus trap 的选择器覆盖 `button/[href]/input/select/textarea/[tabindex]`，
+  未处理 shadow DOM、`<iframe>` 或动态 `contenteditable`。
+- 底部分栏高度仍只在内存中（`bottomPaneHeight` 初值 360），键盘调整与拖拽都不持久化；
+  `aria-valuenow` 随当前高度更新。
+- 1024 以下只审到 640px、且侧栏仍固定 256px，未做移动端折叠/抽屉宽度适配；
+  「无溢出」不等于所有内容都未被侧栏遮挡。
+- `aria-pressed` 只表示当前选中行，未把详情展开状态用 `aria-expanded` 表达；
+  面板 `aria-label` 在 `hideHeader` 时用固定「详情面板」。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

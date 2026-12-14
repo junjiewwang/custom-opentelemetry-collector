@@ -77,6 +77,7 @@ export default function DetailDrawer({
   bodyClassName = '',
 }: DetailDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { acquireFloatingUILock } = useShellChrome();
   const [shouldRender, setShouldRender] = useState(open);
@@ -90,8 +91,11 @@ export default function DetailDrawer({
         clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
+      if (!shouldRender) prevFocusRef.current = document.activeElement as HTMLElement | null;
       setShouldRender(true);
       setIsClosing(false);
+      // 打开后把焦点放进抽屉，键盘/读屏用户不必从页面开头 Tab 进来。
+      requestAnimationFrame(() => drawerRef.current?.focus());
       return;
     }
 
@@ -102,6 +106,9 @@ export default function DetailDrawer({
       setShouldRender(false);
       setIsClosing(false);
       closeTimerRef.current = null;
+      // 退出动画结束后把焦点还给打开抽屉的那个控件。
+      prevFocusRef.current?.focus();
+      prevFocusRef.current = null;
     }, DRAWER_ANIMATION_MS);
 
     return () => {
@@ -117,11 +124,24 @@ export default function DetailDrawer({
   useEffect(() => {
     if (!shouldRender) return;
 
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key !== 'Tab') return;
+      const panel = drawerRef.current;
+      if (!panel) return;
+      const focusables = [...panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+      )].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0; });
+      if (focusables.length === 0) { e.preventDefault(); panel.focus(); return; }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (!panel.contains(active)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && (active === first || active === panel)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
     };
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
   }, [shouldRender, onClose]);
 
   // ── 抽屉在 DOM 中期间都锁定 body 滚动；退出动画结束后再释放 ─────────
@@ -169,7 +189,11 @@ export default function DetailDrawer({
       {/* 抽屉面板 */}
       <div
         ref={drawerRef}
-        className={`fixed right-0 top-0 h-full w-full ${widthClass} bg-surface shadow-2xl flex flex-col z-10 ${panelAnimationClass} ${className}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || '详情面板'}
+        tabIndex={-1}
+        className={`fixed right-0 top-0 h-full w-full ${widthClass} bg-surface shadow-2xl flex flex-col z-10 outline-none ${panelAnimationClass} ${className}`}
         style={{ animationDuration: `${DRAWER_ANIMATION_MS}ms` }}
       >
         {/* 头部 */}

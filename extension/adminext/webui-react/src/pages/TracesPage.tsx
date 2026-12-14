@@ -1012,8 +1012,21 @@ export default function TracesPage() {
         >
           <div
             data-slot="trace-bottom-resize"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="拖拽或按上下方向键调整分栏高度"
+            aria-valuemin={240}
+            aria-valuemax={640}
+            aria-valuenow={bottomPaneHeight}
+            tabIndex={0}
             onPointerDown={startBottomResize}
-            className="h-2 flex-shrink-0 cursor-ns-resize bg-line hover:bg-primary-400 transition-colors"
+            onKeyDown={e => {
+              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+              e.preventDefault();
+              const delta = e.key === 'ArrowUp' ? 20 : -20;
+              setBottomPaneHeight(prev => Math.max(240, Math.min(640, prev + delta)));
+            }}
+            className="h-2 flex-shrink-0 cursor-ns-resize bg-line hover:bg-primary-400 focus-visible:bg-primary-400 focus-visible:outline-none transition-colors"
             title="拖拽调整分栏高度"
           />
           <div className="min-h-0 flex-1">
@@ -1120,8 +1133,15 @@ interface TraceListRowProps {
 function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps) {
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={isSelected}
+      data-slot="trace-list-row"
       onClick={onClick}
-      className={`bg-surface rounded-xl shadow-sm border cursor-pointer transition-all hover:shadow-md ${
+      onKeyDown={e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
+      }}
+      className={`bg-surface rounded-xl shadow-sm border cursor-pointer transition-all hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
         isSelected ? 'border-primary-400 ring-2 ring-primary-100' : 'border-line hover:border-line'
       }`}
     >

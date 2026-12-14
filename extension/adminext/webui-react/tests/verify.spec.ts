@@ -2831,3 +2831,39 @@ test('跨标签偏好同步与候选接口失败文案', async ({ page, context 
   await expect(methodFacet).toContainText('候选值接口不可用');
   await expect(methodFacet).not.toContainText('暂无候选值');
 });
+
+test('详情视图键盘边界：结果行、抽屉焦点与分栏 resize', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await mockTraces(page, [], ['svc-a']);
+  await page.goto('/ui/traces?service=svc-a');
+  const row = page.locator('[data-slot="trace-list-row"]').first();
+  await expect(row).toHaveAttribute('role', 'button');
+  expect(await row.evaluate(e => e.tabIndex)).toBe(0);
+  // 键盘打开抽屉，焦点进入 dialog 且 Tab 不跑到抽屉外
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]');
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  }
+  // Esc 关闭后焦点回到触发行
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('data-slot'))).toBe('trace-list-row');
+  // 底部分栏的拖拽柄也能用键盘调高
+  await row.click();
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  await page.locator('[data-slot="trace-layout-switch"] [data-layout="bottom"]').click();
+  const resize = page.locator('[data-slot="trace-bottom-resize"]');
+  await expect(resize).toHaveAttribute('role', 'separator');
+  await expect(resize).toHaveAttribute('aria-valuenow', '360');
+  await resize.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(resize).toHaveAttribute('aria-valuenow', '380');
+  await page.keyboard.press('ArrowDown');
+  await expect(resize).toHaveAttribute('aria-valuenow', '360');
+});
