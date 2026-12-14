@@ -816,6 +816,12 @@ func parseMetricRangeQuery(r *http.Request) observabilitystorageext.MetricRangeQ
 		query.Labels = parseTags(v)
 	}
 
+	// Parse labelNot (not-equal, same key:value format as labels).
+	// Used by the Metrics page ad hoc filter variables.
+	if v := q.Get("labelNot"); v != "" {
+		query.LabelNot = parseTags(v)
+	}
+
 	// Parse labelMatch (regex match, format: key:/pattern/,key2:/pattern2/)
 	if v := q.Get("labelMatch"); v != "" {
 		query.LabelMatch = parseLabelMatch(v)

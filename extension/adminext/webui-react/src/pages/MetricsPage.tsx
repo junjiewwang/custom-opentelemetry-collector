@@ -29,6 +29,8 @@ import QueryResultTable from '@/features/metrics/components/QueryResultTable';
 import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
+import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
+import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
@@ -64,6 +66,13 @@ export default function MetricsPage() {
   // 指标预览网格的搜索与布局也落在 URL，刷新/分享可还原
   const [browserQuery, setBrowserQuery] = useState(searchParams.get('browserQ') ?? '');
   const [browserLayout, setBrowserLayout] = useState<'grid' | 'rows'>(searchParams.get('browserLayout') === 'rows' ? 'rows' : 'grid');
+  // Grafana 式 ad hoc filter 变量：作用到整页所有查询
+  const [adhocFilters, setAdhocFilters] = useState<AdHocFilter[]>(() => decodeFilters(searchParams.get('filters')));
+  const filterKey = encodeFilters(adhocFilters);
+  const changeFilters = useCallback((next: AdHocFilter[]) => {
+    setAdhocFilters(next);
+    patch({ filters: encodeFilters(next) || null });
+  }, [patch]);
   // Grafana Explore 式查询选项（URL 即状态）
   const [queryMode, setQueryModeState] = useState<'builder' | 'code'>(searchParams.get('queryMode') === 'code' ? 'code' : 'builder');
   const [queryExpr, setQueryExpr] = useState('');
@@ -96,14 +105,14 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const metricQuery = useMetricQuery(getParams, appId);
+  const metricQuery = useMetricQuery(getParams, appId, filterKey);
 
   // -- RED Dashboard -----------------------------------------------------
   const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
-    activeTab === 'dashboard' && available === true, timeRange);
+    activeTab === 'dashboard' && available === true, timeRange, filterKey);
 
   /** 从指标预览网格 Select：直接把该指标加成 Dashboard 面板并切过去。 */
   const selectBrowserMetric = useCallback((name: string) => {
@@ -222,6 +231,11 @@ export default function MetricsPage() {
         )}
       />
 
+      {/* Grafana 式变量栏：ad hoc filters 作用于整页 */}
+      {available === true && (
+        <MetricVariableBar filters={adhocFilters} onChange={changeFilters} labelNames={labelNames} />
+      )}
+
       {/* -- Backend unavailable -- */}
       {available === false && (
         <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center" data-slot="metric-unavailable">
@@ -286,6 +300,7 @@ export default function MetricsPage() {
               getTimeParams={getParams}
               appId={appId}
               service={service}
+              filterKey={filterKey}
               onSelect={selectBrowserMetric}
             />
           )}

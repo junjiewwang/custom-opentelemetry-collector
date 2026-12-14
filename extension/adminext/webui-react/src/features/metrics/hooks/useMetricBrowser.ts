@@ -11,6 +11,7 @@ import { apiClient } from '@/api/client';
 import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { TimeParams } from './useTimeRange';
+import { decodeFilters, filterParams } from '../utils/filters';
 
 export const BROWSER_PAGE_SIZE = 12;
 
@@ -38,6 +39,7 @@ export function useMetricBrowser(
   appId: string,
   service: string,
   enabled: boolean,
+  filterKey = '',
 ): UseMetricBrowserReturn {
   const [count, setCount] = useState(BROWSER_PAGE_SIZE);
   const [items, setItems] = useState<Record<string, BrowserItem>>({});
@@ -76,6 +78,7 @@ export function useMetricBrowser(
     const names = visibleKey ? visibleKey.split('|') : [];
     if (names.length === 0) { setItems({}); return; }
     const { start, end, step } = getTimeParams();
+    const scoped = filterParams(decodeFilters(filterKey));
     setItems(prev => {
       const next: Record<string, BrowserItem> = {};
       for (const name of names) next[name] = { name, series: prev[name]?.series ?? [], loading: true, error: '' };
@@ -85,6 +88,7 @@ export function useMetricBrowser(
       try {
         const resp = await apiClient.metricQueryRange({
           metric: name, app_id: appId || undefined, service: service || undefined,
+          labels: scoped.labels, labelNot: scoped.labelNot,
           start, end, step,
         });
         if (id !== seq.current) return;
@@ -96,7 +100,7 @@ export function useMetricBrowser(
       }
     }));
     return () => { seq.current += 1; };
-  }, [visibleKey, appId, service, getTimeParams, enabled]);
+  }, [visibleKey, appId, service, getTimeParams, enabled, filterKey]);
 
   return {
     filtered, visible, items,

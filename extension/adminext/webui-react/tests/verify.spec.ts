@@ -2127,3 +2127,70 @@ test('Metrics Explore 编辑器：Code 解析、Options 与可视化类型', asy
   await expect(page).toHaveURL(/viz=bar/);
   await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]')).toHaveAttribute('aria-pressed', 'true');
 });
+
+/** Grafana 式 ad hoc filter 变量：整页所有查询带 labels / labelNot，删除后消失。 */
+test('Metrics 变量栏：ad hoc filters 作用于整页', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => {
+    const u = new URL(route.request().url());
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: u.pathname.includes('/job/') ? '{"data":["vm-self"]}' : '{"data":["svc-a"]}' });
+  });
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/metrics');
+  const bar = page.locator('[data-slot="metric-variable-bar"]');
+  await expect(bar).toBeVisible();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  // 添加 key = value：URL 与所有面板请求都带上 labels
+  const beforeEq = queries.length;
+  await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+  await page.locator('[data-slot="metric-adhoc-key"]').selectOption('job');
+  await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+  await page.locator('[data-slot="metric-adhoc-add"]').click();
+  await expect(page).toHaveURL(/filters=job(%3D|=)vm-self/);
+  await expect(page.locator('[data-slot="metric-adhoc-chip"]')).toHaveCount(1);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeEq);
+  expect(queries.slice(beforeEq).every(q => new URLSearchParams(q).get('labels') === 'job:vm-self')).toBe(true);
+
+  // 指标预览网格也受同一变量影响
+  const beforeBrowser = queries.length;
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').last().click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeBrowser);
+  expect(queries.slice(beforeBrowser).every(q => new URLSearchParams(q).get('labels') === 'job:vm-self')).toBe(true);
+
+  // 改成 != 走 labelNot
+  await page.locator('[data-slot="metric-variable-bar"] [data-slot="metric-adhoc-remove"]').click();
+  const beforeNe = queries.length;
+  await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+  await page.locator('[data-slot="metric-adhoc-key"]').selectOption('job');
+  await page.locator('[data-slot="metric-adhoc-op"]').selectOption('!=');
+  await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+  await page.locator('[data-slot="metric-adhoc-add"]').click();
+  await expect(page).toHaveURL(/filters=job(%21|!)(%3D|=)vm-self/);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeNe);
+  expect(queries.slice(beforeNe).every(q => new URLSearchParams(q).get('labelNot') === 'job:vm-self')).toBe(true);
+
+  // 删除后请求不再带条件
+  const beforeClear = queries.length;
+  await page.locator('[data-slot="metric-variable-bar"] [data-slot="metric-adhoc-remove"]').click();
+  await expect(page).not.toHaveURL(/filters=/);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(beforeClear);
+  expect(queries.slice(beforeClear).every(q => !new URLSearchParams(q).get('labelNot') && !new URLSearchParams(q).get('labels'))).toBe(true);
+});

@@ -20,13 +20,14 @@ export interface MetricsBrowserProps {
   getTimeParams: () => TimeParams;
   appId: string;
   service: string;
+  filterKey?: string;
   onSelect: (name: string) => void;
 }
 
 export function MetricsBrowser({
-  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, onSelect,
+  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, filterKey = '', onSelect,
 }: MetricsBrowserProps) {
-  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, true);
+  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, true, filterKey);
 
   return (
     <div data-slot="metrics-browser">

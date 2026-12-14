@@ -584,6 +584,7 @@ class ApiClient {
     if (params.service) query.set('service', params.service);
     if (params.labels) query.set('labels', params.labels);
     if (params.labelMatch) query.set('labelMatch', params.labelMatch);
+    if (params.labelNot) query.set('labelNot', params.labelNot);
     query.set('start', String(params.start));
     query.set('end', String(params.end));
     query.set('step', params.step);

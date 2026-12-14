@@ -11,6 +11,7 @@ import { apiClient } from '@/api/client';
 import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { TimeParams } from './useTimeRange';
+import { decodeFilters, mergeLabels } from '../utils/filters';
 
 export interface MetricPanelConfig {
   id: string;
@@ -78,7 +79,10 @@ export function useMetricPanels(
   enabled: boolean,
   /** 时间范围值；变化即刷新所有面板，避免把每次渲染都变的时间戳放进依赖 */
   refreshKey: string,
+  /** ad hoc filter 变量的 URL 编码；变化即让所有面板带上新条件 */
+  filterKey = '',
 ): UseMetricPanelsReturn {
+  const filters = useMemo(() => decodeFilters(filterKey), [filterKey]);
   const [panels, setPanels] = useState<MetricPanelConfig[]>(readPanels);
   const [columns, setColumnsState] = useState<1 | 2>(() => {
     try { return window.localStorage.getItem(METRIC_PANELS_LAYOUT_KEY) === '1' ? 1 : 2; } catch { return 2; }
@@ -167,11 +171,13 @@ export function useMetricPanels(
     });
     await Promise.all(targets.map(async panel => {
       try {
+        const scoped = mergeLabels(panel.labels.trim() || undefined, filters);
         const resp = await apiClient.metricQueryRange({
           metric: panel.metric.trim(),
           app_id: appId || undefined,
           service: service || undefined,
-          labels: panel.labels.trim() || undefined,
+          labels: scoped.labels,
+          labelNot: scoped.labelNot,
           aggregation: panel.aggregation !== 'avg' ? panel.aggregation : undefined,
           start,
           end,
@@ -185,7 +191,7 @@ export function useMetricPanels(
         setStates(prev => ({ ...prev, [panel.id]: { series: [], loading: false, error: message } }));
       }
     }));
-  }, [querySignature, appId, service, getTimeParams, enabled, refreshKey]);
+  }, [querySignature, appId, service, getTimeParams, enabled, refreshKey, filters]);
 
   const refresh = useCallback(() => { void load(); }, [load]);
 

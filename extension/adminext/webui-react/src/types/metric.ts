@@ -61,6 +61,7 @@ export interface MetricRangeQueryParams {
   service?: string;
   labels?: string;        // key:value,key:value (exact match)
   labelMatch?: string;    // key:/regex/ (regex match)
+  labelNot?: string;      // key:value (ad hoc filter 的 != 条件)
   start: number;          // Unix ms
   end: number;            // Unix ms
   step: string;           // e.g. "15s", "1m", "5m"

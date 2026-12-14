@@ -12,6 +12,7 @@ import { apiClient } from '@/api/client';
 import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { TimeParams } from './useTimeRange';
+import { decodeFilters, mergeLabels } from '../utils/filters';
 
 export interface QueryOverrides {
   metric?: string;
@@ -46,7 +47,7 @@ export interface UseMetricQueryReturn {
   reset: () => void;
 }
 
-export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): UseMetricQueryReturn {
+export function useMetricQuery(getTimeParams: () => TimeParams, appId = '', filterKey = ''): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [labels, setLabels] = useState('');
@@ -61,6 +62,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
   const run = useCallback(async (metric: string, overrides?: QueryOverrides) => {
     const effMetric = overrides?.metric ?? metric;
     const effLabels = overrides?.labels ?? labels;
+    const scoped = mergeLabels(effLabels.trim() || undefined, decodeFilters(filterKey));
     const effAgg = overrides?.aggregation ?? aggregation;
     const effStep = overrides?.step ?? step;
     const effService = overrides?.service ?? serviceFilter;
@@ -78,7 +80,8 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
         metric: effMetric.trim(),
         app_id: appId || undefined,
         service: effService || undefined,
-        labels: effLabels.trim() || undefined,
+        labels: scoped.labels,
+        labelNot: scoped.labelNot,
         start,
         end,
         step: effStep || defaultStep,
@@ -98,7 +101,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     } finally {
       setLoading(false);
     }
-  }, [serviceFilter, labels, step, aggregation, groupBy, fill, getTimeParams, appId]);
+  }, [serviceFilter, labels, step, aggregation, groupBy, fill, getTimeParams, appId, filterKey]);
 
   const executeQuery = useCallback((overrides?: QueryOverrides) => run(metricInput.trim(), overrides), [run, metricInput]);
   const selectMetric = useCallback((name: string) => {

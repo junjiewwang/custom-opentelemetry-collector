@@ -3198,3 +3198,50 @@ Add query / Query inspector、结果区的 Lines/Bars/Points/Stacked 快捷切�
   Explain、Query inspector、Add query 多查询、Split、Metrics browser 弹层。
 - `stacked-*` 使用单一 ECharts stack，不按 label 动态分组堆叠；bar 类型不做直方图桶语义。
 - Legend=Hidden 时隐藏统计列，ECharts 原生 legend 仍在（只控制统计与位置）。
+
+## 第四十八批：Grafana 式 ad hoc filter 变量栏
+
+### 起因
+
+本地 Grafana 的 38 个 example dashboard 里变量以 `query` 类型为主（90 个），
+Metrics Drilldown 也有「Filter by label values」变量栏；我们的 Metrics 页只有 App/Service
+两个固定下拉，且面板/查询各自带 labels 输入，没有作用于整页的变量。
+本批补 ad hoc filters（`key = value` / `key != value`），并让它作用于所有视图的查询。
+
+### 改动
+
+- 后端 `parseMetricRangeQuery` 增加 `labelNot` 参数解析（`MetricRangeQuery.LabelNot`
+  与 VM `buildSelector` 的 `labelNot` 本来就有），新增
+  `TestParseMetricRangeQueryLabelNot` 单测；不带该参数时行为不变，Tempo 兼容端点未动。
+  前端 `MetricRangeQueryParams` 与 `apiClient.metricQueryRange` 同步加 `labelNot`。
+- 新增 `utils/filters.ts`：`AdHocFilter`、URL 编解码
+  （`filters=key=value,key!=value2`）、`filterParams`（拆成 labels / labelNot）、
+  `mergeLabels`（变量与面板/查询自带 labels 合并）。
+- 新增 `MetricVariableBar`：顶部 `Filters` 变量栏，已选条件为可删 chip，
+  `+ Add filter` 展开 label key（`/metrics/labels`）、操作符 `=`/`!=`、
+  值（`/metrics/labels/{key}/values`）；变量写 URL `filters`。
+- `useMetricPanels` / `useMetricQuery` / `useMetricBrowser` 都接受 `filterKey`，
+  把变量转成 `labels` / `labelNot` 传给 `metricQueryRange`；变量变化即让整页重取。
+- 新增护栏：添加 `=`/`!=`、URL 编码、Dashboard 与 Browser 的请求都带条件、删除后消失。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **79/79 通过** |
+| Go 测试（含新 `labelNot` 单测）/ `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | 变量栏显示 `Filters [job = vm-self ×] [+ Add filter]`；加 `job = vm-self` 后 URL `filters=job%3Dvm-self`，3 个面板请求都带 `labels=job:vm-self`（`go_goroutines`/`process_cpu_seconds_total` 仍有曲线，只有 `service_name` label 的 Memory RSS 变 `No data`，正是 ad hoc filter 的精确匹配语义）；Browser 12 个预览请求全带 `labels`；删除后 12 个请求都不带条件；0 console error |
+| 截图 | `/tmp/b50-variables.png` |
+| 负向验证 | 临时让 `filterParams` 不生成 `labelNot`，严格重建后目标用例精确失败（期望 true 收到 false）；恢复后 79/79 |
+
+### 本批边界（如实记录）
+
+- 变量是精确匹配（`labels`）与不等（`labelNot`），没有正则匹配变量、没有变量联动
+  （Grafana 的 chained variables）或多选值。
+- 变量与面板/查询自带 labels 合并为逗号串；同一 key 冲突时后端 `parseTags` 后写入 map，
+  后写覆盖前写（变量在后，故变量优先）。这与"变量作用于整页"的意图一致，但不是 Grafana
+  那种按 key 合并替换的语义。
+- ad hoc filter 通过 VM `buildSelector` 加精确 label 条件，会把不匹配的序列排除（Memory RSS
+  变 No data 是预期行为）；未复用第 43 批的按指标隔离 label 探测（那是 app_id/service_name 结构字段）。
+- 变量栏只在 metric 后端可用时显示；切换 App 时 filters 保留（与 Grafana 变量独立于数据源一致）。
