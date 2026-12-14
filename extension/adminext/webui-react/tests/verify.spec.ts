@@ -2450,3 +2450,66 @@ test('Metrics 数据口径：时间窗对齐步长且统计列与响应一致', 
   await expect(row).toContainText('15');
   await expect(row).toContainText('18');
 });
+
+test('Metrics 交互体验：后退前进还原、焦点不被遮挡与反馈语义', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    await new Promise(r => setTimeout(r, 250));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  const snap = () => page.evaluate(() => ({
+    url: location.search,
+    tab: document.querySelector('[role="tablist"][aria-label="Metrics views"] [aria-selected="true"]')?.textContent?.trim(),
+    time: document.querySelector('[data-slot="time-range-control"]')?.textContent?.trim(),
+    histLen: history.length,
+  }));
+  await page.goto('/ui/metrics');
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  const a = await snap();
+  // 切视图入历史栈，改时间范围只替换当前项
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(1).click();
+  await expect(page).toHaveURL(/tab=query/);
+  await page.locator('[data-slot="time-range-control"]').click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
+  await expect(page).toHaveURL(/range=15m/);
+  const b = await snap();
+  expect(b.histLen).toBe(a.histLen + 1);
+  // 取数中的反馈语义
+  await expect(page.locator('[data-slot="panel-card"][aria-busy="true"]')).toBeVisible();
+  await expect(page.locator('[role="status"]').first()).toBeVisible();
+  // 后退/前进把视图与时间窗同步回界面
+  await page.goBack(); await page.waitForTimeout(600);
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  expect((await snap()).time).toBe('近 1 小时');
+  await page.goForward(); await page.waitForTimeout(600);
+  expect((await snap()).tab).toBe('Metric Query');
+  expect((await snap()).time).toBe('近 15 分钟');
+
+  // GROUP BY 下拉：Tab 离开收起（不遮挡后续控件），但点候选项仍能加标签
+  const group = page.locator('input[aria-label="按标签分组"]');
+  await group.focus();
+  await expect(page.locator('div.px-3.py-2.cursor-pointer').first()).toBeVisible();
+  const label = (await page.locator('div.px-3.py-2.cursor-pointer').first().innerText()).trim();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('div.px-3.py-2.cursor-pointer')).toHaveCount(0);
+  await group.focus();
+  await page.locator('div.px-3.py-2.cursor-pointer').first().click();
+  await expect(page.locator('span.rounded-full.border').filter({ hasText: label })).toBeVisible();
+  // 页内点击目标不小于 24px
+  const tiny = await page.evaluate(() => [...document.querySelectorAll('button,select,input')]
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24 &&
+      !['Toggle theme','Logout'].includes((e.getAttribute('aria-label')||e.textContent?.trim()||'')); })
+    .map(e => (e.getAttribute('data-slot') || e.textContent?.trim()).slice(0, 30)));
+  expect(tiny).toEqual([]);
+});

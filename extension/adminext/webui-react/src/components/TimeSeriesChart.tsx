@@ -114,7 +114,7 @@ export default function TimeSeriesChart({
   // -- Loading State ----------------------------------------------------
   if (loading) {
     return (
-      <div style={{ height }} className="bg-canvas rounded-lg">
+      <div style={{ height }} className="bg-canvas rounded-lg" role="status" aria-live="polite">
         <EmptyState
           icon="fas fa-spinner fa-spin"
           iconColor="text-blue-300"

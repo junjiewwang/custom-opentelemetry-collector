@@ -176,10 +176,19 @@ export default function MetricsPage() {
 
   // -- Apply URL tab on mount (once) -------------------------------------
   useEffect(() => {
-    if (urlTab === 'red') setActiveTab('red');
-    if (urlTab === 'query') setActiveTab('query');
-    if (urlTab === 'browser') setActiveTab('browser');
+    setActiveTab(urlTab === 'red' ? 'red' : urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
   }, [urlTab]);
+
+  // 后退/前进时 URL 才是事实源：把视图与时间范围同步回界面状态。
+  // effect 只由 URL 变化触发；若把 timeRange 放进依赖，主动改范围时 URL 尚未更新，
+  // 会把 state 回退到旧值，形成「新→旧→新」的重复查询。
+  const urlRange = searchParams.get(DRILLDOWN.range);
+  const timeRangeRef = useRef(timeRange);
+  timeRangeRef.current = timeRange;
+  useEffect(() => {
+    const next = urlRange || '1h';
+    if (timeRangeRef.current !== next) setTimeRange(next);
+  }, [urlRange, setTimeRange]);
 
   const setQueryMode = useCallback((v: 'builder' | 'code') => { setQueryModeState(v); patch({ queryMode: v === 'builder' ? null : v }); }, [patch]);
   const setQueryLegend = useCallback((v: 'verbose' | 'hidden') => { setQueryLegendState(v); patch({ legend: v === 'verbose' ? null : v }); }, [patch]);
@@ -291,7 +300,11 @@ export default function MetricsPage() {
               { id: 'browser', label: 'Metrics Browser', icon: 'fas fa-grip-vertical' },
             ]}
             value={activeTab}
-            onChange={(id) => { setActiveTab(id as TabType); patch({ tab: id === 'dashboard' ? null : id }); }}
+            onChange={(id) => {
+              setActiveTab(id as TabType);
+              // 切视图是导航级动作，入历史栈以便浏览器后退；筛选类调整仍用 replace。
+              patch({ tab: id === 'dashboard' ? null : id }, { replace: false });
+            }}
           />
 
           {/* Grafana Metrics Drilldown 风格：指标预览网格 */}
@@ -382,6 +395,7 @@ export default function MetricsPage() {
                       </div>
                     )}
                     className="mb-0"
+                    busy={metricQuery.loading}
                   >
                     {!metricQuery.loading && metricQuery.chartSeries.length === 0 && adhocFilters.length > 0 && (
                       <div data-slot="metric-empty-hint"

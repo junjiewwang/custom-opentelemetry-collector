@@ -3567,3 +3567,69 @@ Query 图例与 Format=Table、Dashboard 面板图例 / Stat / Table、Metrics B
 - `computeSeriesStats` 的 avg 是采样点算术平均，未做时间加权；step 由范围预设派生，
   本批未改 `calculateStep` 或任一 API 参数。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十四批：专业用户视角的交互体验打磨
+
+### 起因
+
+上一批偏数据口径，本批回到**交互体验**，但仍用可量化的专业审计：
+4 个视图采集可聚焦元素顺序/可访问名/点击目标尺寸/`aria-*`，逐次 Tab 检查焦点环与
+`elementFromPoint` 遮挡，只用键盘完成「改时间范围」，再测后退/前进与瞬时反馈语义。
+
+本来就是好的部分如实记录：`noName=0`（上批 aria-label 生效）、45 次 Tab 焦点环全可见、
+无焦点跑出视口、键盘 Enter 能打开时间选择器并选预设、URL 写回且只发 1 次请求。
+
+发现的问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 浏览器后退直接离开页面 | `history.length` 始终 2，`goBack()` 到 `about:blank`。`useUrlState.patch` 默认 `replace` 是**有意设计**（注释写明避免筛选调整污染历史栈），但视图切换也用了它 |
+| 即使 URL 还原，界面也不跟着还原 | `activeTab` 只在初始化读 `urlTab` 且没处理「无 tab = Dashboard」；`timeRange` 只在 `useTimeRange` 初始化读一次 URL |
+| GROUP BY 下拉造成键盘焦点陷阱 | 逐次 Tab 到第 39/40/43 项，`elementFromPoint` 返回悬浮的 `GOARCH`/`GOOS` 候选项（DIV/SPAN），遮住 Examples 的 Memory/Goroutines 与 Format 下拉：输入框 `onFocus` 打开下拉，Tab 离开时没有关闭 |
+| 加载/错误状态没有辅助技术语义 | 4 个视图稳定态 `aria-busy`/`role=status`/`role=alert`/`aria-live` 全为 0；取数中与失败时读屏用户无从得知 |
+| 点击目标偏小 | Query Examples 20px 高、Browser Select 23px、GROUP BY 标签删除 × 16px；全局侧栏 Toggle theme / Logout 16px |
+
+### 改动
+
+- `MetricsPage`：视图切换 `patch(..., { replace: false })` 入历史栈（筛选类调整仍 replace）；
+  `activeTab` 的 URL effect 补全「无 tab → Dashboard」；新增 `urlRange` 同步 effect，
+  **只由 URL 变化触发、用 `timeRangeRef` 读当前值**，后退/前进才把时间范围写回 state。
+- `MetricQueryPanel`：GROUP BY 输入框加 `onBlur` 收起下拉；候选项加
+  `onMouseDown={e => e.preventDefault()}` 阻止先失焦，保证点击仍能加标签（含多选）；
+  错误 banner / Code 错误加 `role="alert"`；Examples 与标签删除按钮做到 ≥24px。
+- `PanelCard` 新增 `busy`，Query Result 取数中带 `aria-busy`；
+  `TimeSeriesChart` 的 Loading 空态带 `role="status" aria-live="polite"`；
+  面板加载中/失败文案补 `role="status"` / `role="alert"`；
+  `metrics-browser-grid` 在预览取数中带 `aria-busy`；Browser `Select` 按钮 ≥24px。
+- 新增 e2e 护栏：历史栈行为、后退前进还原、焦点不被遮挡、反馈语义、页内点击目标。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **84/84 通过**（83 + 新增交互体验护栏） |
+| 真实交互护栏 | **13/13**：切视图 `history.length` +1、改时间范围不新增项、后退还原 Dashboard/1h、前进还原 Metric Query/15m；键盘完成时间范围任务；45 次 Tab 无无名控件/无不可见焦点环/无遮挡、页内点击目标 ≥24px；GROUP BY 候选项点击仍能加标签；取数中 `aria-busy` + `role=status`、失败 `role=alert`；0 console error |
+| 回归护栏 | 数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把视图切换改回 replace，严格重建 + 重新部署后：交互护栏 **I1/I2/I3 精确失败**（`history.length` 2→2、后退 `url:""`），新增 e2e 护栏在 `expect(b.histLen).toBe(a.histLen + 1)` 处精确失败；恢复后 13/13 + 84/84 |
+
+过程如实记录：新加的 `urlRange` effect 第一版把 `timeRange` 放进依赖，主动改范围时
+URL 尚未更新，effect 把 state 回退到旧值，形成 `15m→1h→15m` 三次查询，
+导致 1 个 e2e 用例与条件一致性护栏 5/6 失败；改成只依赖 `urlRange` + ref 读当前值后
+恢复 6/6 与 84/84。另一次 e2e 新护栏暴露 GROUP BY 标签删除按钮 16px，已一并修到 24px。
+
+### 本批边界（如实记录）
+
+- 只有**视图切换**进历史栈；时间范围、filters、搜索、布局、viz 等筛选键仍 replace，
+  也没有做 popstate 的全量状态同步（`adhocFilters` / `browserQuery` / `queryMode` 等
+  仍只在初始化读 URL）。后退/前进保证还原的是 tab 与 range。
+- `useUrlState.patch` 的默认 replace 语义未改；本批只在调用方显式传 `{ replace: false }`。
+- 全局侧栏的 Toggle theme / Logout 仍是 16px 高（跨所有页面的共享组件，改动会碰到
+  视觉基线），本批只修了 Metrics 页内的点击目标。
+- `aria-busy` 只加在 Query Result 卡壳与预览网格；面板/card 的加载与错误用
+  `role="status"` / `role="alert"`，未做全站统一的 live region 或进度播报策略。
+- GROUP BY 下拉点击候选项后仍保持打开以便多选（`addTag` 会 focus 输入框），
+  Tab 离开或 Escape 才收起；下拉仍是 `div` 候选项 + `onMouseDown` 阻止失焦，
+  未改成标准 listbox/option 语义。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

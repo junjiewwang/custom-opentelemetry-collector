@@ -45,7 +45,7 @@ export function MetricPanelCard({
 
   const renderView = () => {
     if (state?.loading && series.length === 0) {
-      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint">加载中…</div>;
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" role="status">加载中…</div>;
     }
     if (series.length === 0) {
       return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint">No data</div>;
@@ -228,7 +228,7 @@ export function MetricPanelCard({
             在上方编辑器里选择一个指标
           </div>
         )}
-        {state?.error && <p className="px-2 pb-2 text-xs text-red-600">{state.error}</p>}
+        {state?.error && <p className="px-2 pb-2 text-xs text-red-600" role="alert">{state.error}</p>}
       </div>
     </section>
   );

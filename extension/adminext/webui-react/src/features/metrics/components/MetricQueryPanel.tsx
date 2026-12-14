@@ -227,7 +227,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); removeTag(tag); }}
-                  className="text-primary-400 hover:text-primary-600 leading-none"
+                  className="flex h-6 w-6 items-center justify-center rounded leading-none text-primary-400 hover:bg-primary-100 hover:text-primary-600"
                 >
                   ×
                 </button>
@@ -240,6 +240,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               aria-label="按标签分组"
               onChange={(e) => { setFilterText(e.target.value); setDropdownOpen(true); }}
               onFocus={() => setDropdownOpen(true)}
+              // Tab 离开输入框时收起下拉，否则候选项会悬浮遮住后续控件。
+              onBlur={() => setDropdownOpen(false)}
               onKeyDown={handleKeyDown}
               placeholder={selectedTags.length === 0 ? 'Select labels to group by...' : ''}
               className="flex-1 min-w-[100px] bg-transparent outline-none text-sm py-0.5"
@@ -253,6 +255,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
                     <div
                       key={label}
                       onClick={() => addTag(label)}
+                      // 阻止 mousedown 让输入框失焦，onBlur 才不会先把下拉收掉。
+                      onMouseDown={e => e.preventDefault()}
                       className="px-3 py-2 text-sm cursor-pointer hover:bg-primary-50 transition-colors"
                     >
                       <span className="text-ink-soft">{label}</span>
@@ -290,7 +294,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           <button
             key={eq.label}
             onClick={() => setMetricInput(eq.metric)}
-            className="px-2 py-0.5 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition"
+            className="px-2 py-1 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition"
           >
             {eq.label}
           </button>
@@ -318,7 +322,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               <i className="fas fa-play text-xs mr-1.5" />Run Query
             </button>
           </div>
-          {codeError && <p className="mt-2 text-xs text-red-600" data-slot="metric-query-code-error">{codeError}</p>}
+          {codeError && <p className="mt-2 text-xs text-red-600" data-slot="metric-query-code-error" role="alert">{codeError}</p>}
         </div>
       )}
 
@@ -347,7 +351,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Error */}
       {error && (
-        <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
+        <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert">
           <i className="fas fa-exclamation-circle mr-2" />
           {error}
         </div>

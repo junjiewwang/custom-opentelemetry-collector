@@ -76,7 +76,9 @@ export function MetricsBrowser({
         </div>
       </div>
 
-      <div className={`grid gap-4 ${layout === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`} data-slot="metrics-browser-grid" data-layout={layout}>
+      <div className={`grid gap-4 ${layout === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`}
+        data-slot="metrics-browser-grid" data-layout={layout}
+        aria-busy={Object.values(browser.items).some(i => i.loading) || undefined}>
         {browser.visible.map(name => {
           const item = browser.items[name];
           const stats = computeSeriesStats(item?.series ?? []);
@@ -89,7 +91,7 @@ export function MetricsBrowser({
                   type="button"
                   data-slot="metrics-browser-select"
                   onClick={() => onSelect(name)}
-                  className="flex-shrink-0 rounded border border-primary-200 bg-primary-50 px-2 py-0.5 text-[11px] text-primary-700 hover:bg-primary-100"
+                  className="flex-shrink-0 rounded border border-primary-200 bg-primary-50 px-2 py-1 text-[11px] text-primary-700 hover:bg-primary-100"
                 >
                   Select
                 </button>

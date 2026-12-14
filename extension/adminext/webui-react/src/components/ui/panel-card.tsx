@@ -19,13 +19,16 @@ export interface PanelCardProps {
   children: ReactNode;
   /** 结果列表场景：内容贴边、分割线贯通，外框不加内边距 */
   flush?: boolean;
+  /** 取数中：让辅助技术知道内容正在更新 */
+  busy?: boolean;
   className?: string;
 }
 
-export function PanelCard({ title, description, actions, children, flush, className }: PanelCardProps) {
+export function PanelCard({ title, description, actions, children, flush, busy, className }: PanelCardProps) {
   return (
     <section
       data-slot="panel-card"
+      aria-busy={busy || undefined}
       className={cn('mb-6 rounded-xl border border-line bg-surface shadow-sm', flush ? 'overflow-hidden' : 'p-4', className)}
     >
       <div className={cn('flex flex-wrap items-center justify-between gap-3', flush ? 'px-4 py-3' : 'mb-3')}>
