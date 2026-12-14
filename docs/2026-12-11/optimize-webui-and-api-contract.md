@@ -4110,3 +4110,60 @@ Apps/Instances 页的抽屉触发 selector 没命中，不能据此下结论，�
 - Apps 页的 `AppDetailDrawer` 与 Instances 的 Task Detail 抽屉本批未逐页审计触发路径；
   640px 下页头时间控件左边界仍为 -66（未支持的断点），未改布局。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十三批：把打磨补齐到遗漏的实现
+
+### 起因
+
+追上批明确"未审计 / 未改"的三处：其它页抽屉的真实触发路径、640px 页头裁切、
+以及 Browser/RED 失败态与 Dashboard 的一致性。
+
+**经得起检查的如实记录**：Instances 页的"详情"是右侧分栏、行本身是 `<button>`；
+`InstanceTasksTab` 用的是共享 `DetailDrawer`（上批已修）；1024/768 四页页头都不裁切；
+RED 视图本次没有渲染出卡片（数据/门控原因），不能下结论，本批未改。
+
+挑出的三个真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| `AppDetailDrawer` 没跟上共享抽屉的打磨 | 它是独立实现：无 `role`/`aria-modal`/`tabIndex`；点 Configure 后焦点还在该按钮，连续 10 次 Tab 全在抽屉外（表格的 Manage Token/Delete/Copy token），Esc 关闭后焦点落在 Delete |
+| 640px 页头操作区被裁 | Metrics Query 的 `page-time-controls` 左边界 x=-66（裁 66px），Logs 裁 4px；Traces/Dashboard 正常。根因是 `PageTimeControls` 固定 `nowrap` + 时间控件 `w-56 flex-shrink-0` |
+| Browser 预览失败只把错误串塞进预览区 | 注入 `query_range` 500 后 12 张卡显示 `vm down`，无 `role=alert`、无重试，与 Dashboard 面板/Query 结果区的错误态不一致 |
+
+### 改动
+
+- `AppDetailDrawer` 对齐 `DetailDrawer`：面板加 `role="dialog" aria-modal aria-label` +
+  `tabIndex={-1}` + ref；打开时记录触发元素并移入焦点、关闭时归还；Esc 处理与
+  focus trap 合并到同一 keydown handler。
+- `PageTimeControls` 改 `flex flex-wrap justify-end`，时间控件容器
+  `w-full min-w-0 md:w-56 md:flex-shrink-0`，窄屏换行而不是被裁。
+- `useMetricBrowser` 增加 `retry(name)`（只重发一张预览卡，复用竞态序号与 filter 合并）；
+  `MetricsBrowser` 失败卡片显示「查询失败 + 原因（`title`）+ 重试」并带 `role=alert`，
+  不再落到 "No data"。
+- 新增 e2e 护栏：App 抽屉焦点、640 四页页头、预览卡失败与单卡重试。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **93/93 通过**（92 + 新增遗漏处一致性护栏；视觉基线用例不受 `PageTimeControls` 换行影响） |
+| 真实页面护栏 | **9/9**：App 抽屉 dialog 语义且焦点进入、10 次 Tab 不出抽屉且关闭归还 Configure、0 console error；1024/768/640 四页页头无裁切无溢出；12 张预览失败卡不误报 No data 且各给重试、点一张只补 1 个请求并恢复曲线 |
+| 回归护栏 | 失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时同时去掉 App 抽屉的焦点进入与 focus trap，严格重建 + 重新部署后：护栏 **K1/K2 精确失败**（`a0` 停在 Configure、10 次 Tab 全在抽屉外），新增 e2e 在「焦点应在 dialog 内」处精确失败；恢复后 9/9 + 93/93 |
+
+过程如实记录：新 e2e 护栏的窄屏循环里路径少了 `/ui` 前缀，导致
+`page-time-controls` 一直找不到；补前缀并 `waitFor` 后通过，属测试夹具问题，不是产品缺陷。
+
+### 本批边界（如实记录）
+
+- `AppDetailDrawer` 只是把共享模式补齐，**没有复用 `DetailDrawer` 组件**；
+  两处 focus trap 逻辑各自维护，未来仍可能漂移。
+- `PageTimeControls` 是共享组件，换行对所有页生效；1024/768 下操作区宽度比之前略窄
+  （容器随内容收缩），视觉基线用例全部通过。
+- `retry(name)` 用递增 `seq` 成为"最新操作"，会让同时在途的其它预览响应作废；
+  `refreshCallback` 仍没有 browser 分支，页头 Refresh 对 Browser 视图依旧不触发重取。
+- RED 视图本次没有卡片可观测，失败态/重试未改；Instances 的 Task Detail 抽屉也仍未
+  逐页实测（用的是共享 `DetailDrawer`，理论上已覆盖）。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

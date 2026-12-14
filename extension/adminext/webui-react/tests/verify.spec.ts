@@ -2907,3 +2907,64 @@ test('失败降级：应用列表与面板都给准确原因和就地重试', as
   await expect(page.locator('[data-slot="metric-panel-error"]')).toHaveCount(2);
   expect(panelCalls - before).toBe(1);
 });
+
+test('遗漏处一致性：App 抽屉、窄屏页头与预览卡失败态', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-1","name":"alpha","created_at":"2026-12-01"}],"total":1}',
+  }));
+  await page.route('**/api/v2/apps/**/retention**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  // AppDetailDrawer 与共享 DetailDrawer 一样有 dialog 语义与焦点约束
+  await page.goto('/ui/apps');
+  const configure = page.locator('button[title="Configure"]').first();
+  await configure.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]');
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('title'))).toBe('Configure');
+
+  // 640 下四页页头操作区都不能被裁
+  await page.setViewportSize({ width: 640, height: 900 });
+  for (const path of ['/ui/metrics?tab=query', '/ui/logs', '/ui/traces', '/ui/dashboard']) {
+    await page.goto(path);
+    await page.locator('[data-slot="page-time-controls"]').waitFor({ timeout: 10_000 });
+    const clipped = await page.evaluate(() => {
+      const e = document.querySelector('[data-slot="page-time-controls"]');
+      if (!e) return -1;
+      const r = e.getBoundingClientRect();
+      return Math.max(0, -r.x) + Math.max(0, r.right - innerWidth);
+    });
+    expect(clipped, path).toBe(0);
+  }
+
+  // 预览卡失败态：原因 + 重试，不再把错误塞成 No data
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let previewFail = true;
+  let calls = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    calls += 1;
+    if (previewFail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=browser');
+  await expect(page.locator('[data-slot="metrics-browser-error"]').first()).toContainText('查询失败');
+  await expect(page.locator('[data-slot="metrics-browser-retry"]').first()).toBeVisible();
+  previewFail = false;
+  const before = calls;
+  await page.locator('[data-slot="metrics-browser-retry"]').first().click();
+  await expect(page.locator('[data-slot="metrics-browser-card"] canvas').first()).toBeVisible();
+  expect(calls - before).toBe(1);
+});

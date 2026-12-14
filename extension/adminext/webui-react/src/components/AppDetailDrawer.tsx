@@ -8,7 +8,7 @@
  * - 300ms ease-out 滑动动画
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import AppRetentionRow from '@/components/AppRetentionRow';
@@ -28,6 +28,8 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
   const [retention, setRetention] = useState<AppRetentionResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [showToken, setShowToken] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const loadRetention = useCallback(async () => {
     if (!app) return;
@@ -44,8 +46,30 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
   }, [open, app, loadRetention]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    if (open) document.addEventListener('keydown', onKey);
+    if (!open) {
+      prevFocusRef.current?.focus();
+      prevFocusRef.current = null;
+      return;
+    }
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    requestAnimationFrame(() => drawerRef.current?.focus());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key !== 'Tab') return;
+      const panel = drawerRef.current;
+      if (!panel) return;
+      const focusables = [...panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+      )].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0; });
+      if (focusables.length === 0) { e.preventDefault(); panel.focus(); return; }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (!panel.contains(active)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && (active === first || active === panel)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
@@ -59,7 +83,14 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
       <div className="fixed inset-0 z-30 bg-black/30 backdrop-blur-sm transition-opacity" onClick={onClose} />
 
       {/* Drawer */}
-      <div className="fixed top-0 right-0 z-40 h-full w-full max-w-md bg-surface shadow-2xl transform transition-transform duration-300 ease-out overflow-y-auto">
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`应用 ${app.name || app.id} 配置`}
+        tabIndex={-1}
+        className="fixed top-0 right-0 z-40 h-full w-full max-w-md bg-surface shadow-2xl transform transition-transform duration-300 ease-out overflow-y-auto outline-none"
+      >
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 border-b border-line bg-surface">
           <div>

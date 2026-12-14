@@ -31,9 +31,9 @@ export function PageTimeControls({
 }: PageTimeControlsProps) {
   const refreshing = refreshInterval !== 'off';
   return (
-    <div data-slot="page-time-controls" className={cn('flex items-center gap-2', className)}>
+    <div data-slot="page-time-controls" className={cn('flex flex-wrap items-center justify-end gap-2', className)}>
       {leading}
-      <div className="w-56 flex-shrink-0">
+      <div className="w-full min-w-0 md:w-56 md:flex-shrink-0">
         <TimeRangeControl value={value} onChange={onChange} />
       </div>
       {onRefreshIntervalChange && (

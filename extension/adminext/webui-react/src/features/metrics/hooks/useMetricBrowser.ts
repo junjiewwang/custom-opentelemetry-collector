@@ -28,6 +28,8 @@ export interface UseMetricBrowserReturn {
   items: Record<string, BrowserItem>;
   hasMore: boolean;
   loadMore: () => void;
+  /** 只重试一张预览卡，不必整页重取 */
+  retry: (name: string) => void;
   sort: 'default' | 'name' | 'data';
   setSort: (v: 'default' | 'name' | 'data') => void;
 }
@@ -122,10 +124,32 @@ export function useMetricBrowser(
     return () => { seq.current += 1; };
   }, [visibleKey, appId, service, getTimeParams, enabled, filterKey]);
 
+  const retry = useCallback((name: string) => {
+    const id = ++seq.current;
+    setItems(prev => ({ ...prev, [name]: { name, series: prev[name]?.series ?? [], loading: true, error: '' } }));
+    const { start, end, step } = getTimeParams();
+    const scoped = filterParams(decodeFilters(filterKey));
+    void (async () => {
+      try {
+        const resp = await apiClient.metricQueryRange({
+          metric: name, app_id: appId || undefined, service: service || undefined,
+          labels: scoped.labels, labelNot: scoped.labelNot,
+          start, end, step,
+        });
+        if (id !== seq.current) return;
+        setItems(prev => ({ ...prev, [name]: { name, series: seriesToChartSeries(resp), loading: false, error: '' } }));
+      } catch (e: unknown) {
+        if (id !== seq.current) return;
+        const message = (e as { message?: string }).message ?? 'Query failed';
+        setItems(prev => ({ ...prev, [name]: { name, series: [], loading: false, error: message } }));
+      }
+    })();
+  }, [getTimeParams, appId, service, filterKey]);
+
   return {
     filtered, visible, items,
     hasMore: count < filtered.length,
-    loadMore, sort, setSort,
+    loadMore, retry, sort, setSort,
   };
 }
 
