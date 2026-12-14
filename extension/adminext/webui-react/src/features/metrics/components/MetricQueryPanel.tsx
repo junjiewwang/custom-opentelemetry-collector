@@ -12,12 +12,29 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
 import { AGGREGATION_OPTIONS, FILL_OPTIONS } from '@/types/metric';
+import { buildExpr, parseExpr } from '../utils/expr';
 import type { UseMetricQueryReturn } from '@/features/metrics/hooks/useMetricQuery';
+
+export type ChartViz = 'line' | 'area' | 'points' | 'stacked-area' | 'bar' | 'stacked-bar';
+
+export interface ExploreOptions {
+  mode: 'builder' | 'code';
+  setMode: (v: 'builder' | 'code') => void;
+  expr: string;
+  setExpr: (v: string) => void;
+  legend: 'verbose' | 'hidden';
+  setLegend: (v: 'verbose' | 'hidden') => void;
+  format: 'timeseries' | 'table';
+  setFormat: (v: 'timeseries' | 'table') => void;
+  viz: ChartViz;
+  setViz: (v: ChartViz) => void;
+}
 
 interface MetricQueryPanelProps {
   query: UseMetricQueryReturn;
   metricNames: string[];
   labelNames: string[];
+  explore: ExploreOptions;
 }
 
 const EXAMPLE_METRICS = [
@@ -28,10 +45,11 @@ const EXAMPLE_METRICS = [
   { label: 'Goroutines', metric: 'go_goroutines' },
 ];
 
-export default function MetricQueryPanel({ query, metricNames, labelNames }: MetricQueryPanelProps) {
+export default function MetricQueryPanel({ query, metricNames, labelNames, explore }: MetricQueryPanelProps) {
   const {
     metricInput, setMetricInput,
     serviceFilter, setServiceFilter,
+    labels, setLabels, step, setStep,
     aggregation, setAggregation,
     groupBy, setGroupBy,
     fill, setFill,
@@ -41,6 +59,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
   // -- GROUP BY tag multi-select state ---------------------------------
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const [codeError, setCodeError] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -97,8 +116,40 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
     }
   }, [filterText, labelNames, addTag, removeTag, selectedTags, executeQuery]);
 
+  const runCode = useCallback(() => {
+    const parsed = parseExpr(explore.expr);
+    if ('error' in parsed) { setCodeError(parsed.error); return; }
+    setCodeError('');
+    setMetricInput(parsed.metric);
+    setLabels(parsed.labels);
+    setAggregation(parsed.aggregation);
+    void executeQuery({ metric: parsed.metric, labels: parsed.labels, aggregation: parsed.aggregation });
+  }, [explore.expr, setMetricInput, setLabels, setAggregation, executeQuery]);
+
+  const switchMode = (v: 'builder' | 'code') => {
+    if (v === 'code') explore.setExpr(buildExpr(metricInput, labels, aggregation));
+    setCodeError('');
+    explore.setMode(v);
+  };
+
   return (
     <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
+      {/* Grafana Explore 式 Builder / Code 切换 */}
+      <div className="mb-3 flex items-center justify-between gap-2" data-slot="metric-query-mode">
+        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
+          {(['builder', 'code'] as const).map(v => (
+            <button key={v} type="button" data-mode={v} aria-pressed={explore.mode === v}
+              onClick={() => switchMode(v)}
+              className={`rounded-md px-3 py-1 text-xs ${explore.mode === v ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}>
+              {v === 'builder' ? 'Builder' : 'Code'}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] text-ink-faint">自有 API 按 metric + labels 查询，Code 支持等价表达式</span>
+      </div>
+
+{explore.mode === 'builder' ? (
+        <>
       {/* Main Row: Metric + Aggregation + Query Button */}
       <div className="flex items-end gap-3">
         <div className="flex-1">
@@ -127,7 +178,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
         </div>
 
         <button
-          onClick={executeQuery}
+          onClick={() => executeQuery()}
           disabled={loading || !metricInput.trim()}
           className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50 h-[42px]"
         >
@@ -144,10 +195,17 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
             type="text"
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && executeQuery()}
+            onKeyDown={(e) => e.key === 'Enter' && void executeQuery()}
             placeholder="Service (optional)"
             className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
           />
+        </div>
+
+        <div className="w-44">
+          <label className="block text-xs font-medium text-ink-faint mb-1">标签过滤 (key:value,...)</label>
+          <input type="text" value={labels} onChange={e => setLabels(e.target.value)}
+            placeholder="job:vm-self" data-slot="metric-query-labels"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
         </div>
 
         <div className="flex-1" ref={dropdownRef}>
@@ -233,6 +291,54 @@ export default function MetricQueryPanel({ query, metricNames, labelNames }: Met
             {eq.label}
           </button>
         ))}
+      </div>
+
+        </>
+      ) : (
+        <div>
+          <div className="mb-2 text-xs text-ink-faint">Kick start your query · 支持 [agg(]metric&#123;key="value",...&#125;[)]</div>
+          <div className="flex items-start gap-2">
+            <textarea
+              value={explore.expr}
+              onChange={e => explore.setExpr(e.target.value)}
+              onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') runCode(); }}
+              aria-label="MetricsQL 表达式"
+              data-slot="metric-query-expr"
+              rows={2}
+              placeholder='avg(go_goroutines{job="vm-self"})'
+              className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink outline-none focus:border-primary-500"
+            />
+            <button type="button" onClick={runCode} disabled={loading}
+              data-slot="metric-query-code-run"
+              className="flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50">
+              <i className="fas fa-play text-xs mr-1.5" />Run Query
+            </button>
+          </div>
+          {codeError && <p className="mt-2 text-xs text-red-600" data-slot="metric-query-code-error">{codeError}</p>}
+        </div>
+      )}
+
+      {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐） */}
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" data-slot="metric-query-options">
+        <span className="font-medium text-ink-faint">Options</span>
+        <label className="flex items-center gap-1.5">Legend:
+          <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
+            data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1">
+            <option value="verbose">Verbose</option><option value="hidden">Hidden</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">Step:
+          <select value={step} onChange={e => setStep(e.target.value)}
+            data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1">
+            <option value="">auto</option><option value="15s">15s</option><option value="1m">1m</option><option value="5m">5m</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">Format:
+          <select value={explore.format} onChange={e => explore.setFormat(e.target.value as 'timeseries' | 'table')}
+            data-slot="metric-query-format" className="rounded border border-line bg-canvas px-1.5 py-1">
+            <option value="timeseries">Time series</option><option value="table">Table</option>
+          </select>
+        </label>
       </div>
 
       {/* Error */}

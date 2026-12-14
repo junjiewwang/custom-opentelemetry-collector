@@ -2056,3 +2056,74 @@ test('Metrics Browser 指标预览网格：搜索、预览曲线与 Select', asy
   await expect(page.locator('[data-slot="metric-panel"]').last()).toContainText('go_goroutines');
   await expect(page).not.toHaveURL(/tab=browser/);
 });
+
+/** Grafana Explore 式编辑器：Builder/Code、Options 行与可视化类型切换。 */
+test('Metrics Explore 编辑器：Code 解析、Options 与可视化类型', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 3 }, { timeUnixMilli: String(now), value: 7 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics?tab=query');
+  await expect(page.locator('[data-slot="metric-query-mode"]')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-query-mode"] [data-mode="builder"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  // 切到 Code：显示 Builder 的等价表达式，解析后回填 Builder 并执行查询
+  await page.locator('[data-slot="metric-query-mode"] [data-mode="code"]').click();
+  const expr = page.locator('[data-slot="metric-query-expr"]');
+  await expect(expr).toHaveValue('metric-a');
+  const before = queries.length;
+  await expr.fill('avg(metric-a{job="vm-self"})');
+  await page.locator('[data-slot="metric-query-code-run"]').click();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const last = new URLSearchParams(queries.at(-1)!);
+  expect(last.get('metric')).toBe('metric-a');
+  expect(last.get('labels')).toBe('job:vm-self');
+  await expect(page.locator('[data-slot="metric-query-code-error"]')).toHaveCount(0);
+
+  // 无效表达式给明确错误且不发请求
+  const beforeBad = queries.length;
+  await expr.fill('sum by (job) (metric-a)');
+  await page.locator('[data-slot="metric-query-code-run"]').click();
+  await expect(page.locator('[data-slot="metric-query-code-error"]')).toContainText('只支持');
+  expect(queries.length).toBe(beforeBad);
+
+  // 切回 Builder 显示回填结果
+  await page.locator('[data-slot="metric-query-mode"] [data-mode="builder"]').click();
+  await expect(page.locator('[data-slot="metric-query-labels"]')).toHaveValue('job:vm-self');
+
+  // Options 行：Legend / Step / Format 写回 URL
+  await page.locator('[data-slot="metric-query-legend"]').selectOption('hidden');
+  await page.locator('[data-slot="metric-query-step"]').selectOption('1m');
+  await page.locator('[data-slot="metric-query-format"]').selectOption('table');
+  await expect(page).toHaveURL(/legend=hidden/);
+  await expect(page).toHaveURL(/format=table/);
+  await expect(page.locator('[data-slot="metric-query-table"]')).toContainText('last');
+
+  // 结果区可视化类型快捷切换
+  await page.locator('[data-slot="metric-query-format"]').selectOption('timeseries');
+  await expect(page.locator('[data-slot="metric-viz-switch"] button')).toHaveCount(6);
+  await page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]').click();
+  await expect(page).toHaveURL(/viz=bar/);
+  await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]')).toHaveAttribute('aria-pressed', 'true');
+});

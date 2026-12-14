@@ -3149,3 +3149,52 @@ deleted 日志消失，`/` 回到 61% / 40G 可用，工具通道稳定。Grafan
 - 未做 Grafana 的 query 变量 / ad hoc label filters、Builder/Code 查询编辑器、
   面板 Options 行、可视化类型快捷切换、Split/Query inspector。
 - 默认面板只在 localStorage 无已存视图时生效；浏览器视图变量在 Select 后从 URL 清除。
+
+## 第四十七批：Explore 式查询编辑器与可视化类型切换
+
+### 取证依据
+
+第 46 批用登录凭证看到的 Grafana Explore 真实页面：Builder/Code 切换、
+Metrics browser / Explain、Options 行（Legend: Verbose / Format / Step / Type / Exemplars）、
+Add query / Query inspector、结果区的 Lines/Bars/Points/Stacked 快捷切换与完整 label 图例。
+本批挑「Builder/Code + Options 行 + 可视化类型切换」三点落地，且明确自有 API 的能力边界。
+
+### 改动
+
+- `chartTheme.buildTimeSeriesOption` 与 `TimeSeriesChart` 的 `chartType` 扩展为
+  `line / area / points / stacked-area / bar / stacked-bar`（注册 `BarChart`，
+  按类型设置 `stack`、`symbol`、`barMaxWidth`、`areaStyle`），旧 line/area 行为不变。
+- `useMetricQuery` 增加 `labels` / `step` state 与 `run(metric, overrides?)` 覆盖参数，
+  使 Code 模式解析出的条件能与 Builder 等价地执行，避免 setState 时序竞态。
+- 新增 `utils/expr.ts`：`buildExpr` 把 Builder 字段渲染成等价表达式，
+  `parseExpr` 把 `[agg(]metric{key="value",...}[)]` 解析回 `metric / labels / aggregation`；
+  不支持的形式给明确错误，不假装执行任意 PromQL（自有 `/metrics/query_range`
+  只暴露 metric + labels + aggregation 等参数）。
+- `MetricQueryPanel`：Builder/Code 切换条、Code 的表达式输入与 Run Query、
+  标签过滤 (key:value,...) 输入、Options 行（Legend / Step / Format）；
+  无效表达式显示 `metric-query-code-error` 且不发请求。
+- `MetricsPage` Query 视图：`Query Result` 标题栏新增 6 个可视化类型快捷按钮
+  （`metric-viz-switch`），Format=Table 时用 `QueryResultTable` 显示 min/max/avg/last；
+  Legend=Verbose 时图例带统计并放右侧；`queryMode / legend / format / viz` 写 URL。
+- 新增护栏：Code 解析执行并回填 Builder、无效表达式不发请求、Options 与 Viz 写 URL、
+  Format=Table 出现统计表。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **78/78 通过** |
+| Go 测试 / `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | Builder 默认 Lines 曲线 + Verbose 图例；切 Code 填 `avg(go_goroutines{job="vm-self"})` → 请求带 `labels=job:vm-self` 并返回 1 条真实序列；切回 Builder 标签过滤回填 `job:vm-self`；Step=1m + Format=Table 显示真实统计（min 107 / max 109 / avg 108.10 / last 108）；Viz=Bars 后柱状图渲染、URL `viz=bar`；0 console error |
+| 截图 | `/tmp/b49-builder.png`、`b49-code.png`、`b49-table.png`、`b49-bars.png` |
+| 负向验证 | 临时让 `parseExpr` 恒返回错误，严格重建后目标用例精确失败（请求数期望 >1 收到 1）；恢复后 78/78 |
+
+### 本批边界（如实记录）
+
+- Code 只支持 `[agg(]metric{key="value",...}[)]` 这一等价形态；
+  不支持 `sum by (...)`、rate()/increase()、结构运算符、pipeline 等任意 PromQL。
+- Options 行只做 Legend / Step / Format；未做 Grafana 的 Type(Both)、Exemplars、
+  Explain、Query inspector、Add query 多查询、Split、Metrics browser 弹层。
+- `stacked-*` 使用单一 ECharts stack，不按 label 动态分组堆叠；bar 类型不做直方图桶语义。
+- Legend=Hidden 时隐藏统计列，ECharts 原生 legend 仍在（只控制统计与位置）。

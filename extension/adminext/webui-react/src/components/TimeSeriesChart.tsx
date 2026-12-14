@@ -15,7 +15,7 @@
 import { useMemo, useCallback } from 'react';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
-import { LineChart } from 'echarts/charts';
+import { BarChart, LineChart } from 'echarts/charts';
 import {
   TooltipComponent,
   LegendComponent,
@@ -35,6 +35,7 @@ import {
 // 注册 ECharts 组件（Tree-shaking 按需加载）
 echarts.use([
   LineChart,
+  BarChart,
   TooltipComponent,
   LegendComponent,
   GridComponent,
@@ -45,7 +46,7 @@ echarts.use([
 
 interface TimeSeriesChartProps {
   series: ChartSeries[];
-  chartType?: 'line' | 'area';
+  chartType?: 'line' | 'area' | 'points' | 'stacked-area' | 'bar' | 'stacked-bar';
   unit?: string;
   height?: number;
   loading?: boolean;

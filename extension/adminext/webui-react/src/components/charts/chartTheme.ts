@@ -68,7 +68,7 @@ export function computeSeriesStats(series: ChartSeries[]): SeriesStats[] {
 
 export function buildTimeSeriesOption(params: {
   series: ChartSeries[];
-  chartType: 'line' | 'area';
+  chartType: 'line' | 'area' | 'points' | 'stacked-area' | 'bar' | 'stacked-bar';
   yAxisFormatter: (value: number) => string;
   showDataZoom?: boolean;
   legendPlacement?: 'bottom' | 'right';
@@ -84,7 +84,10 @@ export function buildTimeSeriesOption(params: {
     showLegendStats = false,
     threshold,
   } = params;
-  const isArea = chartType === 'area';
+  const isArea = chartType === 'area' || chartType === 'stacked-area';
+  const isBar = chartType === 'bar' || chartType === 'stacked-bar';
+  const isStacked = chartType === 'stacked-area' || chartType === 'stacked-bar';
+  const isPoints = chartType === 'points';
   const showLegend = series.length > 1;
   const stats = showLegendStats ? computeSeriesStats(series) : [];
 
@@ -226,12 +229,15 @@ export function buildTimeSeriesOption(params: {
   // -- Series -----------------------------------------------------------
   const echartsSeries: echarts.EChartsCoreOption['series'] = series.map((s, i) => ({
     name: s.name,
-    type: 'line' as const,
+    type: (isBar ? 'bar' : 'line') as 'line' | 'bar',
     data: s.data.map(d => [d.time, d.value]),
-    smooth: true,
-    symbol: 'none',
+    smooth: !isBar && !isPoints,
+    symbol: isPoints ? 'circle' : 'none',
+    symbolSize: isPoints ? 5 : undefined,
+    stack: isStacked ? 'total' : undefined,
+    barMaxWidth: isBar ? 18 : undefined,
     lineStyle: {
-      width: 1.5,
+      width: isPoints ? 0 : 1.5,
       color: GRAFANA_COLORS[i % GRAFANA_COLORS.length],
     },
     itemStyle: {

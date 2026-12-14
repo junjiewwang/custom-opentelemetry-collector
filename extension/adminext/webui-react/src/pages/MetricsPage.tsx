@@ -24,7 +24,8 @@ import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drill
 import { PageTimeControls } from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
 import { useAppFilter } from '@/hooks/useAppFilter';
-import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
+import MetricQueryPanel, { type ChartViz, type ExploreOptions } from '@/features/metrics/components/MetricQueryPanel';
+import QueryResultTable from '@/features/metrics/components/QueryResultTable';
 import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
@@ -63,6 +64,15 @@ export default function MetricsPage() {
   // 指标预览网格的搜索与布局也落在 URL，刷新/分享可还原
   const [browserQuery, setBrowserQuery] = useState(searchParams.get('browserQ') ?? '');
   const [browserLayout, setBrowserLayout] = useState<'grid' | 'rows'>(searchParams.get('browserLayout') === 'rows' ? 'rows' : 'grid');
+  // Grafana Explore 式查询选项（URL 即状态）
+  const [queryMode, setQueryModeState] = useState<'builder' | 'code'>(searchParams.get('queryMode') === 'code' ? 'code' : 'builder');
+  const [queryExpr, setQueryExpr] = useState('');
+  const [queryLegend, setQueryLegendState] = useState<'verbose' | 'hidden'>(searchParams.get('legend') === 'hidden' ? 'hidden' : 'verbose');
+  const [queryFormat, setQueryFormatState] = useState<'timeseries' | 'table'>(searchParams.get('format') === 'table' ? 'table' : 'timeseries');
+  const [queryViz, setQueryVizState] = useState<ChartViz>(() => {
+    const v = searchParams.get('viz');
+    return (['line','area','points','stacked-area','bar','stacked-bar'] as const).includes(v as ChartViz) ? v as ChartViz : 'line';
+  });
   useEffect(() => {
     let cancelled = false;
     void apiClient.getMetricLabelValues('service_name')
@@ -157,6 +167,22 @@ export default function MetricsPage() {
     if (urlTab === 'query') setActiveTab('query');
     if (urlTab === 'browser') setActiveTab('browser');
   }, [urlTab]);
+
+  const setQueryMode = useCallback((v: 'builder' | 'code') => { setQueryModeState(v); patch({ queryMode: v === 'builder' ? null : v }); }, [patch]);
+  const setQueryLegend = useCallback((v: 'verbose' | 'hidden') => { setQueryLegendState(v); patch({ legend: v === 'verbose' ? null : v }); }, [patch]);
+  const setQueryFormat = useCallback((v: 'timeseries' | 'table') => { setQueryFormatState(v); patch({ format: v === 'timeseries' ? null : v }); }, [patch]);
+  const setQueryViz = useCallback((v: ChartViz) => { setQueryVizState(v); patch({ viz: v === 'line' ? null : v }); }, [patch]);
+  const explore: ExploreOptions = {
+    mode: queryMode, setMode: setQueryMode, expr: queryExpr, setExpr: setQueryExpr,
+    legend: queryLegend, setLegend: setQueryLegend,
+    format: queryFormat, setFormat: setQueryFormat,
+    viz: queryViz, setViz: setQueryViz,
+  };
+  const VIZ_OPTIONS: { value: ChartViz; label: string }[] = [
+    { value: 'line', label: 'Lines' }, { value: 'area', label: 'Area' },
+    { value: 'points', label: 'Points' }, { value: 'stacked-area', label: 'Stacked area' },
+    { value: 'bar', label: 'Bars' }, { value: 'stacked-bar', label: 'Stacked bars' },
+  ];
 
   // ======================================================================
   // Render
@@ -278,7 +304,7 @@ export default function MetricsPage() {
           {/* 顶部查询栏：query 视图的查询构造器整条常驻 */}
           {activeTab === 'query' && (
             <div className="mb-6" data-slot="metric-query-bar">
-              <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} />
+              <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore} />
             </div>
           )}
 
@@ -314,16 +340,32 @@ export default function MetricsPage() {
                     title="Query Result"
                     description="所选时间范围内的指标序列"
                     actions={metricQuery.chartSeries.length > 0 && (
-                      <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
+                      <div className="flex items-center gap-2" data-slot="metric-viz-switch">
+                        <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
+                        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
+                          {VIZ_OPTIONS.map(opt => (
+                            <button key={opt.value} type="button" data-viz={opt.value}
+                              aria-pressed={queryViz === opt.value}
+                              onClick={() => setQueryViz(opt.value)}
+                              className={`rounded-md px-2 py-1 text-[11px] ${queryViz === opt.value ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}>
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                     className="mb-0"
                   >
-                    <TimeSeriesChart
-                      series={metricQuery.chartSeries}
-                      chartType="line"
-                      loading={metricQuery.loading}
-                      height={360}
-                    />
+                    {queryFormat === 'table'
+                      ? <QueryResultTable series={metricQuery.chartSeries} />
+                      : <TimeSeriesChart
+                          series={metricQuery.chartSeries}
+                          chartType={queryViz}
+                          loading={metricQuery.loading}
+                          height={360}
+                          showLegendStats={queryLegend === 'verbose'}
+                          legendPlacement="right"
+                        />}
                   </PanelCard>
                 </>
               )}

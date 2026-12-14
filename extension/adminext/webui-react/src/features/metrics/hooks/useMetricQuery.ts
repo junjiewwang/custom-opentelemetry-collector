@@ -13,11 +13,23 @@ import { seriesToChartSeries } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { TimeParams } from './useTimeRange';
 
+export interface QueryOverrides {
+  metric?: string;
+  labels?: string;
+  aggregation?: string;
+  step?: string;
+  service?: string;
+}
+
 export interface UseMetricQueryReturn {
   metricInput: string;
   setMetricInput: (v: string) => void;
   serviceFilter: string;
   setServiceFilter: (v: string) => void;
+  labels: string;
+  setLabels: (v: string) => void;
+  step: string;
+  setStep: (v: string) => void;
   aggregation: string;
   setAggregation: (v: string) => void;
   groupBy: string;
@@ -27,7 +39,7 @@ export interface UseMetricQueryReturn {
   chartSeries: ChartSeries[];
   loading: boolean;
   error: string;
-  executeQuery: () => Promise<void>;
+  executeQuery: (overrides?: QueryOverrides) => Promise<void>;
   /** 从左栏 facet 选中指标：写入输入框并用该名称立即查询，避免 setState 时序竞态 */
   selectMetric: (name: string) => Promise<void>;
   /** 切换 Applications 时清掉本页查询条件与结果 */
@@ -37,6 +49,8 @@ export interface UseMetricQueryReturn {
 export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
+  const [labels, setLabels] = useState('');
+  const [step, setStep] = useState('');
   const [aggregation, setAggregation] = useState('avg');
   const [groupBy, setGroupBy] = useState('');
   const [fill, setFill] = useState('null');
@@ -44,8 +58,13 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const run = useCallback(async (metric: string) => {
-    if (!metric.trim()) {
+  const run = useCallback(async (metric: string, overrides?: QueryOverrides) => {
+    const effMetric = overrides?.metric ?? metric;
+    const effLabels = overrides?.labels ?? labels;
+    const effAgg = overrides?.aggregation ?? aggregation;
+    const effStep = overrides?.step ?? step;
+    const effService = overrides?.service ?? serviceFilter;
+    if (!effMetric.trim()) {
       setError('Please enter a metric name');
       return;
     }
@@ -54,15 +73,16 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     setError('');
 
     try {
-      const { start, end, step } = getTimeParams();
+      const { start, end, step: defaultStep } = getTimeParams();
       const resp = await apiClient.metricQueryRange({
-        metric: metric.trim(),
+        metric: effMetric.trim(),
         app_id: appId || undefined,
-        service: serviceFilter || undefined,
+        service: effService || undefined,
+        labels: effLabels.trim() || undefined,
         start,
         end,
-        step,
-        aggregation: aggregation !== 'avg' ? aggregation : undefined,
+        step: effStep || defaultStep,
+        aggregation: effAgg !== 'avg' ? effAgg : undefined,
         groupBy: groupBy || undefined,
         fill: fill !== 'null' ? fill : undefined,
       });
@@ -78,9 +98,9 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     } finally {
       setLoading(false);
     }
-  }, [serviceFilter, aggregation, groupBy, fill, getTimeParams, appId]);
+  }, [serviceFilter, labels, step, aggregation, groupBy, fill, getTimeParams, appId]);
 
-  const executeQuery = useCallback(() => run(metricInput.trim()), [run, metricInput]);
+  const executeQuery = useCallback((overrides?: QueryOverrides) => run(metricInput.trim(), overrides), [run, metricInput]);
   const selectMetric = useCallback((name: string) => {
     setMetricInput(name);
     return run(name);
@@ -88,6 +108,7 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
   const reset = useCallback(() => {
     setMetricInput('');
     setServiceFilter('');
+    setLabels('');
     setChartSeries([]);
     setError('');
   }, []);
@@ -97,6 +118,10 @@ export function useMetricQuery(getTimeParams: () => TimeParams, appId = ''): Use
     setMetricInput,
     serviceFilter,
     setServiceFilter,
+    labels,
+    setLabels,
+    step,
+    setStep,
     aggregation,
     setAggregation,
     groupBy,
