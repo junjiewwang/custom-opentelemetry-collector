@@ -6,7 +6,7 @@
  * 也不必再为同一维度另设「快捷筛选 / 属性维度」入口。
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 export interface TraceFacetGroupProps {
   facetKey: string;
@@ -16,16 +16,38 @@ export interface TraceFacetGroupProps {
   onSelect: (value: string | null) => void;
   emptyText?: string;
   loading?: boolean;
+  /** 默认只渲染前 N 个候选，避免长列表成为键盘/滚动陷阱；搜索时显示全部匹配 */
+  maxVisible?: number;
 }
 
 export function TraceFacetGroup({
-  facetKey, label, options, selected, onSelect, emptyText = '暂无候选值', loading = false,
+  facetKey, label, options, selected, onSelect, emptyText = '暂无候选值', loading = false, maxVisible,
 }: TraceFacetGroupProps) {
   const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? options.filter(o => o.toLowerCase().includes(q)) : options;
   }, [options, query]);
+  const limited = maxVisible !== undefined && !expanded && !query.trim();
+  const top = limited ? filtered.slice(0, maxVisible!) : filtered;
+  // 折叠状态下也要让用户看见勾中的那一项，否则「已选」只能靠顶部文字猜。
+  const visible = selected && !top.includes(selected) && filtered.includes(selected)
+    ? [...top, selected]
+    : top;
+
+  // 选中项落在滚动区之外时把列表滚到它，只滚动这个列表、不牵动页面。
+  useEffect(() => {
+    const list = listRef.current;
+    const el = list?.querySelector('[data-selected="true"]');
+    if (!list || !el) return;
+    const r = el.getBoundingClientRect();
+    const lr = list.getBoundingClientRect();
+    if (r.top < lr.top || r.bottom > lr.bottom) {
+      list.scrollTop += r.top - lr.top - 4;
+    }
+  }, [selected, expanded, query, visible.length]);
 
   return (
     <div data-slot="trace-facet" data-facet-key={facetKey}>
@@ -47,14 +69,14 @@ export function TraceFacetGroup({
           className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-primary-500"
         />
       </div>
-      <div className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1">
+      <div ref={listRef} className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1">
         {(loading || options.length === 0) && (
           <div className="px-1.5 py-1 text-[11px] text-ink-faint">{loading ? '加载候选值…' : emptyText}</div>
         )}
         {!loading && options.length > 0 && filtered.length === 0 && (
           <div className="px-1.5 py-1 text-[11px] text-ink-faint">没有匹配的候选值</div>
         )}
-        {filtered.map(option => {
+        {visible.map(option => {
           const isSelected = option === selected;
           return (
             <button
@@ -73,6 +95,18 @@ export function TraceFacetGroup({
             </button>
           );
         })}
+        {filtered.length > visible.length && (
+          <button type="button" data-slot="trace-facet-more" onClick={() => setExpanded(true)}
+            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-primary-600 hover:bg-surface">
+            显示更多（还有 {filtered.length - visible.length} 个）
+          </button>
+        )}
+        {expanded && maxVisible !== undefined && !query.trim() && filtered.length > maxVisible && (
+          <button type="button" data-slot="trace-facet-less" onClick={() => setExpanded(false)}
+            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-ink-faint hover:bg-surface">
+            收起
+          </button>
+        )}
       </div>
     </div>
   );

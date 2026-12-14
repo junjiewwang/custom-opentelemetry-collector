@@ -28,13 +28,13 @@ export function PanelCard({ title, description, actions, children, flush, classN
       data-slot="panel-card"
       className={cn('mb-6 rounded-xl border border-line bg-surface shadow-sm', flush ? 'overflow-hidden' : 'p-4', className)}
     >
-      <div className={cn('flex items-center justify-between gap-3', flush ? 'px-4 py-3' : 'mb-3')}>
+      <div className={cn('flex flex-wrap items-center justify-between gap-3', flush ? 'px-4 py-3' : 'mb-3')}>
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink-soft">{title}</h3>
           {description && <p className="mt-0.5 text-xs text-ink-muted">{description}</p>}
         </div>
         {actions && (
-          <div data-slot="panel-actions" className="flex flex-shrink-0 items-center gap-2">
+          <div data-slot="panel-actions" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
             {actions}
           </div>
         )}

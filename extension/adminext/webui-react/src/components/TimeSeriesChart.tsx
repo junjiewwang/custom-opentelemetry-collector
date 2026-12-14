@@ -30,6 +30,7 @@ import { formatYAxisValue } from '@/utils/metric';
 import {
   buildTimeSeriesOption,
   computeSeriesStats,
+  GRAFANA_COLORS as GRAFANA_STATS_COLORS,
 } from '@/components/charts/chartTheme';
 
 // 注册 ECharts 组件（Tree-shaking 按需加载）
@@ -147,23 +148,26 @@ export default function TimeSeriesChart({
       />
       {/* Legend Stats Footer (below chart, Grafana-style) */}
       {stats && stats.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-faint">
-          {stats.map((s, i) => (
-            <div key={s.name} className="flex items-center gap-2">
+        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted" data-slot="chart-legend-stats">
+          {stats.slice(0, 8).map((s, i) => (
+            <div key={s.name} className="flex min-w-0 items-center gap-2" title={s.name}>
               <span
-                className="inline-block w-3 h-3 rounded-full flex-shrink-0"
+                className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
                 style={{
-                  backgroundColor: [
-                    '#5470c6', '#91cc75', '#fac858', '#ee6666',
-                  ][i % 4],
+                  backgroundColor: GRAFANA_STATS_COLORS[i % GRAFANA_STATS_COLORS.length],
                 }}
               />
-              <span className="truncate max-w-[120px]">{s.name}</span>
-              <span className="tabular-nums">
-                min:{yAxisFormatter(s.min)} max:{yAxisFormatter(s.max)} avg:{yAxisFormatter(s.avg)}
+              <span className="truncate max-w-[220px] text-ink-soft">{s.name}</span>
+              <span className="flex flex-shrink-0 gap-2 tabular-nums text-ink-muted">
+                <span>min:{yAxisFormatter(s.min)}</span>
+                <span>max:{yAxisFormatter(s.max)}</span>
+                <span>avg:{yAxisFormatter(s.avg)}</span>
               </span>
             </div>
           ))}
+          {stats.length > 8 && (
+            <span className="text-[11px] text-ink-faint">还有 {stats.length - 8} 条序列…</span>
+          )}
         </div>
       )}
     </div>

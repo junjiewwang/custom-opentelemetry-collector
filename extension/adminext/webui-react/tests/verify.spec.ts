@@ -168,7 +168,7 @@ test('错误契约：body.error 映射为提示文案，code/request_id 不直�
   expect(text).not.toContain('req-contract-123');
 });
 
-/** tapm-web Content.Header.operation：页面级操作控件统一落在 PageHeader 的 actions 插槽。 */
+/** 页面级操作控件统一落在 PageHeader 的 actions 插槽。 */
 const ACTION_PAGES = [
   '/ui/apps', '/ui/ops-config', '/ui/storage', '/ui/tenants', '/ui/traces',
   '/ui/instances', '/ui/services', '/ui/instrumentation', '/ui/metrics',
@@ -442,7 +442,7 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   expect(await list.evaluate(el => {
     const s = getComputedStyle(el);
     return { bg: s.backgroundColor, radius: s.borderRadius, margin: s.marginBottom };
-  })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '24px' });
+  })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '16px' });
 
   const tabs = list.getByRole('tab');
   await expect(tabs).toHaveCount(4);
@@ -899,7 +899,7 @@ test('Logs 搜索后仍保留 referer 返回上下文', async ({ page }) => {
   await expect(page).toHaveURL(/range=1h/);
 });
 
-/** 借鉴 tapm-web 的 operation 槽：三页右上角同一组件、同一顺序，且切范围写回 URL。 */
+/** 页面头部 operation 槽：三页右上角同一组件、同一顺序，且切范围写回 URL。 */
 test('统一右上角时间控件：三页同形态且 Metrics 切范围写回 range', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1440, height: 900 });

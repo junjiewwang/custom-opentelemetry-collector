@@ -3245,3 +3245,64 @@ Metrics Drilldown 也有「Filter by label values」变量栏；我们的 Metric
 - ad hoc filter 通过 VM `buildSelector` 加精确 label 条件，会把不匹配的序列排除（Memory RSS
   变 No data 是预期行为）；未复用第 43 批的按指标隔离 label 探测（那是 app_id/service_name 结构字段）。
 - 变量栏只在 metric 后端可用时显示；切换 App 时 filters 保留（与 Grafana 变量独立于数据源一致）。
+
+## 第四十九批：Metrics 页面布局、样式与交互精细打磨
+
+### 起因
+
+前八批在 Metrics 页连续堆了面板网格、视图模式、预览网格、Explore 编辑器、ad hoc 变量栏，
+功能齐了但页面细节粗糙。本批**不加任何功能**，选这一页做一次逐视口的真实浏览器审计
+（1600/1440/1280/1024 × Dashboard / Metric Query / Metrics Browser / RED Dashboard），
+采集 `scrollWidth`、`getBoundingClientRect`、computed style、可聚焦元素数、console error，
+再按问题清单逐项打磨。审计发现的都是体验问题，不是缺功能：
+
+| 问题 | 审计证据 |
+|---|---|
+| 1024 窄屏页头标题被 App/时间操作区挤压 | Query 视图 `main 788/768`，VIZ 组右边界 `1044 > 1024`，按钮 "Stacked ba…" 被裁 |
+| 左栏 Metric 候选值一次铺 119 个，形成键盘/滚动陷阱 | Query 视图可聚焦元素 169 个，筛选栏折叠高度不足 28px |
+| 序列统计区把 100 条序列全铺出来，且长序列名无提示 | `chart-legend-stats` 100 行、名称 `truncate` 后无 `title` |
+| 默认指标取候选首项 `flag`（100 条序列） | 进入 Query 就是一团曲线 + `Found 100 series` |
+| 左栏写着「已选：go_goroutines」但勾中项在滚动区外 | 折叠状态只渲染前 20 项，选中项不可见 |
+
+### 改动
+
+- `components/ui/panel-card.tsx`：卡壳头部与操作区都允许换行，操作区改
+  `min-w-0 max-w-full flex-wrap justify-end`，不再 `flex-shrink-0` 把内容顶出视口。
+- `pages/MetricsPage.tsx`：页头 `className="flex-wrap"`（窄屏标题与操作区分行，不再重叠）；
+  Tabs 下边距 24→16px；VIZ 组 `max-w-full flex-wrap`；默认指标优先取低基数的
+  `go_goroutines`，缺失时仍退回候选项首项。
+- `components/TimeSeriesChart.tsx`：图例统计区改为「色点 + 名称（带 `title`）+ min/max/avg」
+  一行一条、最多 8 条，超出显示「还有 N 条序列…」；色点复用 `GRAFANA_COLORS`。
+- `features/traces/TraceFacetGroup.tsx`：新增 `maxVisible`，默认只渲染前 N 项并给
+  「显示更多 / 收起」；搜索时不受上限；选中项不在当前列表时补进列表，并用
+  `scrollTop` 把勾中项滚进视区（只滚该列表，不牵动页面）。
+- `features/metrics/MetricFacetSidebar.tsx`：Metric 维度传 `maxVisible={20}`，补
+  「指标较多时请用上方搜索框」提示。
+- `components/ui/filter-group.tsx`：折叠按钮 `min-h-[28px]`、hover 反馈与 28px 触点；
+  `features/metrics/components/MetricsBrowser.tsx`：预览网格 `gap-3`→`gap-4`。
+- `tests/verify.spec.ts`：Tabs 下边距断言 24→16px；清理两处注释里的外部项目名，
+  源码与测试代码关键词扫描归零。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build（`✓ built`）/ 镜像重建（`Built`）/ pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 完全一致 | 全通过（3 个 assets 均 200） |
+| Playwright（Ingress） | **79/79 通过** |
+| Go 测试（adminext + observabilitystorageext 全包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 四视口真实布局 | 1600/1440/1280/1024 × 3 视图：`doc` 与 `main` 均无横向溢出、越界元素 0、`vizRight` 最大 1563/1403/1243/987（各自 ≤ 视口宽）、卡壳圆角/描边/阴影 1 种变体、0 console error |
+| 交互 | facet 20→119（显示更多）→20（收起），搜索 `goroutines` 只显示 1 项；选中项超出前 20 项时补为第 21 项并滚入视区（「还有 98 个」同步正确）；折叠按钮 28px 且能收起筛选栏；VIZ 六个按钮逐个点击 `aria-pressed=true` 且画布始终 1 个 |
+| 首屏与统计 | 默认 `go_goroutines` → `Found 1 series`、统计 1 行、名称带 `title`；点 `flag` → `Found 100 series`、统计 8 行 +「还有 92 条序列…」，`main` 仍无溢出 |
+| 截图 | `/tmp/b51-final-dashboard.png`、`b51-final-query.png`、`b51-final-query-1024.png`、`b51-flag.png`、`b51-append.png` |
+| 负向验证 | 临时把 `panel-actions` 改回 `flex-shrink-0` 不换行，严格重建 + 重新部署后，11 项真实页面护栏中**精确 3 项失败**（`main 773/768`、越界元素 3、`vizRight 1029 > 1024`），其余 8 项仍通过；恢复后 11/11 且 79/79 |
+
+### 本批边界（如实记录）
+
+- 统计区上限 8 条只是**显示**收敛，图表仍绘制查询返回的全部 100 条序列；
+  未做按 label 过滤序列、legend 分页或查询侧 limit。
+- `PanelCard` 与 `filter-group` 是共享组件，换行与 28px 触点也会作用到其他页面；
+  `PageHeader` 的 `flex-wrap` 只加在 Metrics 页，其他页页头布局未改。
+- 默认指标优先 `go_goroutines` 是针对 Go collector 自身运行态指标的静态偏好，
+  不是按序列基数动态探测；环境里没有该指标时退回字母序首项。
+- 审计下限 1024px；未覆盖 768px 以下的移动端（侧边栏在该宽度以下另有折叠逻辑）。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

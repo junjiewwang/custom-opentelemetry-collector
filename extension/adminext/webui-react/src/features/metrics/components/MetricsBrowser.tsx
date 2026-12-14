@@ -74,7 +74,7 @@ export function MetricsBrowser({
         </div>
       </div>
 
-      <div className={`grid gap-3 ${layout === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`} data-slot="metrics-browser-grid" data-layout={layout}>
+      <div className={`grid gap-4 ${layout === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`} data-slot="metrics-browser-grid" data-layout={layout}>
         {browser.visible.map(name => {
           const item = browser.items[name];
           const stats = computeSeriesStats(item?.series ?? []);

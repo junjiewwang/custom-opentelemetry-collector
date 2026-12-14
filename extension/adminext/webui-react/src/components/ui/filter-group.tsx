@@ -27,7 +27,7 @@ export function FilterGroup({ title, badge, defaultOpen = true, children, classN
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(o => !o)}
-        className="flex w-full items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        className="flex min-h-[28px] w-full items-center gap-2 rounded px-1 -mx-1 text-xs font-semibold uppercase tracking-wide text-ink-muted transition-colors hover:text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
         {title}
         {typeof badge === 'number' && badge > 0 && (

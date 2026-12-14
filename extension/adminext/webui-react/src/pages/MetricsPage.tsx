@@ -131,13 +131,15 @@ export default function MetricsPage() {
     defaultQueryRef.current = false;
   }, [appId, selectApp, metricQuery, redPanels]);
 
-  // 页面进入即带默认查询条件：后端可用时选第一个候选指标自动查一次。
+  // 页面进入即带默认查询条件。候选指标按名称排序时第一个往往是高基数指标
+  // （如 flag 有上百条序列），首屏会变成一团曲线；优先用 collector 自身的
+  // 低基数运行态指标，缺失时再退回第一个候选项。
   const defaultQueryRef = useRef(false);
   useEffect(() => {
     if (available !== true || appsLoading || defaultQueryRef.current) return;
     if (activeTab !== 'query' || metricNames.length === 0 || metricQuery.metricInput.trim()) return;
     defaultQueryRef.current = true;
-    void metricQuery.selectMetric(metricNames[0]!);
+    void metricQuery.selectMetric(metricNames.find(name => name === 'go_goroutines') ?? metricNames[0]!);
   }, [available, appsLoading, activeTab, metricNames, metricQuery]);
 
   // -- Auto Refresh ------------------------------------------------------
@@ -205,6 +207,7 @@ export default function MetricsPage() {
         icon="fas fa-chart-line"
         description="查询和可视化 OTel 指标数据"
         leading={<RefererBackLink />}
+        className="flex-wrap"
         actions={available === true && (
           <PageTimeControls
             leading={
@@ -277,7 +280,7 @@ export default function MetricsPage() {
           {/* 视图切换 */}
           <Tabs
             variant="segmented"
-            className="mb-6"
+            className="mb-4"
             ariaLabel="Metrics views"
             items={[
               { id: 'dashboard', label: 'Dashboard', icon: 'fas fa-th-large' },
@@ -355,9 +358,9 @@ export default function MetricsPage() {
                     title="Query Result"
                     description="所选时间范围内的指标序列"
                     actions={metricQuery.chartSeries.length > 0 && (
-                      <div className="flex items-center gap-2" data-slot="metric-viz-switch">
+                      <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-slot="metric-viz-switch">
                         <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>
-                        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
+                        <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5">
                           {VIZ_OPTIONS.map(opt => (
                             <button key={opt.value} type="button" data-viz={opt.value}
                               aria-pressed={queryViz === opt.value}

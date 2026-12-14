@@ -38,6 +38,7 @@ export function MetricFacetSidebar({
                 selected={selectedMetric}
                 onSelect={value => onPickMetric(value ?? '')}
                 emptyText="暂无候选指标"
+                maxVisible={20}
               />
             ) : (
               <TraceFacetGroup
@@ -51,7 +52,7 @@ export function MetricFacetSidebar({
             )}
             <p className="text-[11px] leading-relaxed text-ink-faint">
               {view === 'query'
-                ? '聚合函数、分组标签与填充策略在上方查询栏设置。'
+                ? '聚合函数、分组标签与填充策略在上方查询栏设置；指标较多时请用上方搜索框。'
                 : 'RED 面板使用预设指标，选中服务后自动加载 6 个面板。'}
             </p>
           </div>
