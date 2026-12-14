@@ -27,7 +27,7 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
           <button
             type="button"
             data-slot="metric-add-panel"
-            onClick={addPanel}
+            onClick={() => addPanel()}
             className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700"
           >
             <i className="fas fa-plus mr-1.5" />Add panel

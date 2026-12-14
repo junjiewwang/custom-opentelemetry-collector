@@ -3089,3 +3089,63 @@ Traces / Logs / Metrics 各做过一次逐项审计都挖出真问题，Dashboar
 - 图例「右侧表格」由 `TimeSeriesChart.legendPlacement='right'` 驱动（ECharts option 层），
   未做独立的 HTML legend 表格；`stat` / `table` 视图不支持点击数据点下钻。
 - 默认面板只在 localStorage 无已存视图时生效。
+
+## 第四十六批：Grafana Metrics Drilldown 风格的指标预览网格
+
+### 取证：登录本地 Grafana 后的真实页面
+
+用户提供了 Grafana 登录凭证并明确**不要重置 admin 密码**，因此只用凭证读取、未改 Grafana 配置。
+API 取证：`Collector-Metrics`(prometheus) / `Collector-Traces`(tempo) / `Collector-Logs`(loki) / `jaeger`(默认)
+4 个数据源；`/api/search`、`/api/folders` 均为空（没有自建 dashboard）；启用
+`grafana-metricsdrilldown-app`、`grafana-exploretraces-app`、`grafana-lokiexplore-app` 等插件。
+
+真实页面截图取证：
+- **Explore**（Collector-Metrics）：Builder/Code 切换、Metrics browser、Explain、
+  Options 行（Legend: Verbose / Format / Step / Type / Exemplars）、Add query / Query inspector；
+  结果区有 Lines/Bars/Points/Stacked 快捷切换与完整 label 表达式图例。
+- **Metrics Drilldown**：变量栏（Data source / Filters「Filter by label values」/ Sort by）、
+  Search metric（117 个）、Grid/Rows 布局切换、**3 列指标预览图网格**
+  （每个指标一张 sparkline + 标题 + Select 按钮 + `avg` 小图例）。
+
+### 改动
+
+- 新增 `useMetricBrowser`：候选来自 `/metrics/names`，按搜索词过滤后**只对可见的
+  N 个指标**（默认 12，可「加载更多」）并发查 `query_range` 预览曲线；
+  竞态序号 + 卸载保护；支持 Default / Name / 有数据优先 排序。
+- 新增 `MetricsBrowser` 与 `MetricSparkline`：`Search metric`（带计数）、
+  Sort by、Grid/Rows 布局；每张卡片是指标名 + Select + 极简 sparkline + `avg` 图例。
+  sparkline 隐藏坐标轴标签（Grafana 预览图同样如此），修正了首版复用
+  `TimeSeriesChart` 时小卡片 x 轴标签互相重叠的视觉缺陷。
+- `MetricsPage` 增加第 4 个 Tab `Metrics Browser`（默认仍是 Dashboard）；
+  `browserQ` / `browserLayout` / `tab` 写 URL，刷新/分享可还原。
+  `useMetricPanels.addPanel(metric?)` 支持预选指标；卡片 Select 直接把该指标
+  加成 Dashboard 面板并切过去，同时清掉浏览器视图的 URL 变量。
+- Tabs 数护栏 3→4；新增 1 条浏览器护栏覆盖候选数、前 12 个请求带 app_id、
+  预览 canvas、搜索/布局 URL 化、Select 后面板新增。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建 / Ingress assets 一致 | 全通过 |
+| Playwright（Ingress） | **77/77 通过** |
+| Go 测试 / `go build ./...` / `git diff --check` / 源码关键词扫描 | 全通过 |
+| **真实页面** | `tab=browser` 显示 **119 个指标候选**（与 Grafana 的 117 动态接近）、首屏 12 张卡片**全部有真实曲线**（`go_gc_duration_seconds` 5 序列、`flag` 100 序列，0 个 No data），12 个 `query_range` 请求全带 `app_id`；搜索 `go_goroutines` → 1 张有曲线的卡片；Rows 布局写 URL；Select 后切回 Dashboard 得 4 个面板且 URL 只剩 `app_id`；0 console error |
+| 截图 | `/tmp/b48-browser.png`、`b48-after-select.png`、`/tmp/grafana-explore.png`、`/tmp/grafana-drilldown.png` |
+| 负向验证 | 临时让预览数据层不查询，严格重建后目标用例精确失败（请求数期望 ≥12 收到 0）；恢复后 77/77 |
+
+### 环境事件
+
+上一批残留的 `customcol-verify-linux`（PID 356376）仍通过 deleted-open 的
+`/tmp/verify-collector.log` 把 `/` 写满；本批按用户授权 `kill -9` 并确认
+deleted 日志消失，`/` 回到 61% / 40G 可用，工具通道稳定。Grafana 密码未重置。
+
+### 本批边界（如实记录）
+
+- 预览只查当前可见的 12 个指标（可加载更多），不一次打满 119 个；
+  「有数据优先」排序只对已探测过的指标生效。
+- sparkline 不显示坐标/tooltip/点击下钻；预览图按 Grafana 形态只给趋势 + `avg`。
+- Select 是「新增一个该指标的 Dashboard 面板」，不是 Grafana 那种完整指标下钻页。
+- 未做 Grafana 的 query 变量 / ad hoc label filters、Builder/Code 查询编辑器、
+  面板 Options 行、可视化类型快捷切换、Split/Query inspector。
+- 默认面板只在 localStorage 无已存视图时生效；浏览器视图变量在 Select 后从 URL 清除。

@@ -62,7 +62,7 @@ export interface UseMetricPanelsReturn {
   states: Record<string, MetricPanelState>;
   columns: 1 | 2;
   setColumns: (n: 1 | 2) => void;
-  addPanel: () => void;
+  addPanel: (metric?: string) => void;
   removePanel: (id: string) => void;
   updatePanel: (id: string, changes: Partial<MetricPanelConfig>) => void;
   resetPanels: () => void;
@@ -100,12 +100,12 @@ export function useMetricPanels(
     setSaved(false);
   }, []);
 
-  const addPanel = useCallback(() => {
+  const addPanel = useCallback((metric = '') => {
     setPanels(prev => {
       const next = [...prev, {
         id: `panel-${Date.now()}`,
         title: `Panel ${prev.length + 1}`,
-        metric: '',  // 新面板先引导选指标，不默认落到字母序第一（可能是无序列的 flag）
+        metric,  // 默认留空引导选指标；从指标预览网格 Select 时预选该指标
         labels: '', aggregation: 'avg', chartType: 'line' as const, unit: 'none', threshold: '',
         view: 'timeseries' as const, legendPlacement: 'bottom' as const, showLegendStats: true,
       }];

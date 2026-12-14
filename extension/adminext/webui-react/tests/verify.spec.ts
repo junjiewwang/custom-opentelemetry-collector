@@ -445,7 +445,7 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '24px' });
 
   const tabs = list.getByRole('tab');
-  await expect(tabs).toHaveCount(3);
+  await expect(tabs).toHaveCount(4);
   expect(await tabs.nth(0).evaluate(el => {
     const s = getComputedStyle(el);
     return { bg: s.backgroundColor, color: s.color, radius: s.borderRadius, icon: el.querySelector('i')?.className };
@@ -771,7 +771,7 @@ test('Metrics tab 切换写回 URL 且刷新保持', async ({ page }) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.goto('/ui/metrics');
   const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
-  await expect(tabs).toHaveCount(3);
+  await expect(tabs).toHaveCount(4);
   await tabs.nth(2).click();
   await expect(page).toHaveURL(/tab=red/);
   await page.reload();
@@ -2002,4 +2002,57 @@ test('Metrics 面板视图：Stat/Table/Time series 与图例模式', async ({ p
   await expect(firstPanel).toHaveAttribute('data-view', 'timeseries');
   await expect(firstPanel.locator('canvas')).toHaveCount(1);
   expect(queries.length, '图例配置不应重新查询').toBe(before);
+});
+
+/** Grafana Metrics Drilldown 风格：指标预览网格、搜索/布局与 Select 进面板。 */
+test('Metrics Browser 指标预览网格：搜索、预览曲线与 Select', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  const names = Array.from({ length: 20 }, (_, i) => i === 0 ? 'go_goroutines' : `metric_${i}`);
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: names }) }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics?tab=browser');
+  const browser = page.locator('[data-slot="metrics-browser"]');
+  await expect(browser).toBeVisible();
+  await expect(page.locator('[data-slot="metrics-browser-count"]')).toHaveText('20');
+  // 默认只查可见的 12 个指标，且请求带 app_id
+  await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(12);
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(12);
+  expect(queries.slice(0, 12).every(q => new URLSearchParams(q).get('app_id') === 'app-2')).toBe(true);
+  await expect(page.locator('[data-slot="metrics-browser-card"]').first().locator('canvas')).toHaveCount(1);
+
+  // 搜索与布局写回 URL
+  await page.locator('[data-slot="metrics-browser-search"]').fill('go_');
+  await expect(page).toHaveURL(/browserQ=go_/);
+  await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(1);
+  await page.locator('[data-slot="metrics-browser-layout"] [data-layout="rows"]').click();
+  await expect(page).toHaveURL(/browserLayout=rows/);
+  await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('data-layout', 'rows');
+
+  // Select 把该指标加成 Dashboard 面板并切回去
+  await page.locator('[data-slot="metrics-browser-select"]').first().click();
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
+  await expect(page.locator('[data-slot="metric-panel"]').last()).toContainText('go_goroutines');
+  await expect(page).not.toHaveURL(/tab=browser/);
 });

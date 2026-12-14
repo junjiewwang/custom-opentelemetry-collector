@@ -1,0 +1,131 @@
+/**
+ * MetricsBrowser — Grafana Metrics Drilldown 风格的指标预览网格
+ *
+ * 顶部变量栏（指标搜索 / 排序 / Grid·Rows 布局），下面是每个指标一张精简预览图，
+ * 与 Grafana 12 的 Metrics Drilldown 形态一致；Select 把指标送进 Dashboard 面板。
+ */
+
+import MetricSparkline from './MetricSparkline';
+import { computeSeriesStats } from '@/components/charts/chartTheme';
+import { formatYAxisValue } from '@/utils/metric';
+import { useMetricBrowser } from '../hooks/useMetricBrowser';
+import type { TimeParams } from '../hooks/useTimeRange';
+
+export interface MetricsBrowserProps {
+  metricNames: string[];
+  query: string;
+  onQueryChange: (v: string) => void;
+  layout: 'grid' | 'rows';
+  onLayoutChange: (v: 'grid' | 'rows') => void;
+  getTimeParams: () => TimeParams;
+  appId: string;
+  service: string;
+  onSelect: (name: string) => void;
+}
+
+export function MetricsBrowser({
+  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, onSelect,
+}: MetricsBrowserProps) {
+  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, true);
+
+  return (
+    <div data-slot="metrics-browser">
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3" data-slot="metrics-browser-toolbar">
+        <div className="relative min-w-[220px] flex-1">
+          <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-ink-faint" />
+          <input
+            type="text"
+            value={query}
+            onChange={e => onQueryChange(e.target.value)}
+            placeholder="Search metric"
+            aria-label="Search metric"
+            data-slot="metrics-browser-search"
+            className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-8 pr-14 text-sm text-ink outline-none focus:border-primary-500"
+          />
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-faint" data-slot="metrics-browser-count">
+            {browser.filtered.length}
+          </span>
+        </div>
+        <select
+          aria-label="Sort by"
+          value={browser.sort}
+          onChange={e => browser.setSort(e.target.value as 'default' | 'name' | 'data')}
+          className="rounded-lg border border-line bg-canvas px-2 py-1.5 text-xs text-ink-soft"
+          data-slot="metrics-browser-sort"
+        >
+          <option value="default">Default</option>
+          <option value="name">Name</option>
+          <option value="data">有数据优先</option>
+        </select>
+        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5" data-slot="metrics-browser-layout">
+          {(['grid', 'rows'] as const).map(v => (
+            <button
+              key={v}
+              type="button"
+              data-layout={v}
+              aria-pressed={layout === v}
+              onClick={() => onLayoutChange(v)}
+              className={`rounded-md px-2 py-1 text-xs ${layout === v ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}
+            >
+              {v === 'grid' ? 'Grid' : 'Rows'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className={`grid gap-3 ${layout === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`} data-slot="metrics-browser-grid" data-layout={layout}>
+        {browser.visible.map(name => {
+          const item = browser.items[name];
+          const stats = computeSeriesStats(item?.series ?? []);
+          const avg = stats.length > 0 ? stats.reduce((s, x) => s + x.avg, 0) / stats.length : null;
+          return (
+            <section key={name} className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <h4 className="min-w-0 truncate text-xs font-semibold text-ink-soft" title={name}>{name}</h4>
+                <button
+                  type="button"
+                  data-slot="metrics-browser-select"
+                  onClick={() => onSelect(name)}
+                  className="flex-shrink-0 rounded border border-primary-200 bg-primary-50 px-2 py-0.5 text-[11px] text-primary-700 hover:bg-primary-100"
+                >
+                  Select
+                </button>
+              </div>
+              <div className="px-2 pb-1" data-slot="metrics-browser-preview">
+                {item?.series.length ? (
+                  <MetricSparkline series={item.series} height={110} />
+                ) : (
+                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-faint">
+                    {item?.loading ? '加载中…' : item?.error || 'No data'}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-faint">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary-500" />
+                avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {browser.filtered.length === 0 && (
+        <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-muted">没有匹配的指标</div>
+      )}
+      {browser.hasMore && (
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            data-slot="metrics-browser-more"
+            onClick={browser.loadMore}
+            className="rounded-lg border border-line bg-surface px-4 py-1.5 text-xs text-ink-soft hover:bg-canvas"
+          >
+            加载更多（还有 {browser.filtered.length - browser.visible.length} 个）
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default MetricsBrowser;

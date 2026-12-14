@@ -27,13 +27,14 @@ import { useAppFilter } from '@/hooks/useAppFilter';
 import MetricQueryPanel from '@/features/metrics/components/MetricQueryPanel';
 import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import MetricDashboard from '@/features/metrics/components/MetricDashboard';
+import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
 import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
 import { PanelCard } from '@/components/ui/panel-card';
 
-type TabType = 'dashboard' | 'query' | 'red';
+type TabType = 'dashboard' | 'query' | 'red' | 'browser';
 
 export default function MetricsPage() {
   // -- Routing -----------------------------------------------------------
@@ -45,7 +46,8 @@ export default function MetricsPage() {
   const { apps, appId, selectApp, loading: appsLoading } = useAppFilter();
 
   // -- Tab & Time Range --------------------------------------------------
-  const [activeTab, setActiveTab] = useState<TabType>(urlTab === 'red' ? 'red' : urlTab === 'query' ? 'query' : 'dashboard');
+  const [activeTab, setActiveTab] = useState<TabType>(
+    urlTab === 'red' ? 'red' : urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
   const { timeRange, setTimeRange, getParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '1h',
   );
@@ -58,6 +60,9 @@ export default function MetricsPage() {
   // -- Dashboard 变量：Service 候选来自真实 label-values 端点 ---------------
   const [service, setService] = useState(searchParams.get('service') ?? '');
   const [serviceOptions, setServiceOptions] = useState<string[]>([]);
+  // 指标预览网格的搜索与布局也落在 URL，刷新/分享可还原
+  const [browserQuery, setBrowserQuery] = useState(searchParams.get('browserQ') ?? '');
+  const [browserLayout, setBrowserLayout] = useState<'grid' | 'rows'>(searchParams.get('browserLayout') === 'rows' ? 'rows' : 'grid');
   useEffect(() => {
     let cancelled = false;
     void apiClient.getMetricLabelValues('service_name')
@@ -69,7 +74,14 @@ export default function MetricsPage() {
     setService(value);
     patch({ service: value || null });
   }, [patch]);
-
+  const changeBrowserQuery = useCallback((value: string) => {
+    setBrowserQuery(value);
+    patch({ browserQ: value || null });
+  }, [patch]);
+  const changeBrowserLayout = useCallback((value: 'grid' | 'rows') => {
+    setBrowserLayout(value);
+    patch({ browserLayout: value === 'grid' ? null : value });
+  }, [patch]);
   // -- Backend Availability ----------------------------------------------
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
@@ -82,6 +94,13 @@ export default function MetricsPage() {
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
     activeTab === 'dashboard' && available === true, timeRange);
+
+  /** 从指标预览网格 Select：直接把该指标加成 Dashboard 面板并切过去。 */
+  const selectBrowserMetric = useCallback((name: string) => {
+    metricPanels.addPanel(name);
+    setActiveTab('dashboard');
+    patch({ tab: null, browserQ: null, browserLayout: null });
+  }, [metricPanels.addPanel, patch]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
   const changeApp = useCallback((id: string) => {
@@ -136,6 +155,7 @@ export default function MetricsPage() {
   useEffect(() => {
     if (urlTab === 'red') setActiveTab('red');
     if (urlTab === 'query') setActiveTab('query');
+    if (urlTab === 'browser') setActiveTab('browser');
   }, [urlTab]);
 
   // ======================================================================
@@ -223,10 +243,26 @@ export default function MetricsPage() {
               { id: 'dashboard', label: 'Dashboard', icon: 'fas fa-th-large' },
               { id: 'query', label: 'Metric Query', icon: 'fas fa-terminal' },
               { id: 'red', label: 'RED Dashboard', icon: 'fas fa-tachometer-alt' },
+              { id: 'browser', label: 'Metrics Browser', icon: 'fas fa-grip-vertical' },
             ]}
             value={activeTab}
             onChange={(id) => { setActiveTab(id as TabType); patch({ tab: id === 'dashboard' ? null : id }); }}
           />
+
+          {/* Grafana Metrics Drilldown 风格：指标预览网格 */}
+          {activeTab === 'browser' && (
+            <MetricsBrowser
+              metricNames={metricNames}
+              query={browserQuery}
+              onQueryChange={changeBrowserQuery}
+              layout={browserLayout}
+              onLayoutChange={changeBrowserLayout}
+              getTimeParams={getParams}
+              appId={appId}
+              service={service}
+              onSelect={selectBrowserMetric}
+            />
+          )}
 
           {/* Grafana 风格默认视图：变量栏 + 可配置面板网格 */}
           {activeTab === 'dashboard' && (
@@ -247,7 +283,7 @@ export default function MetricsPage() {
           )}
 
           {/* 左筛选栏 + 右结果区（旧视图保留，Dashboard 是全宽网格） */}
-          {activeTab !== 'dashboard' && <div className="flex flex-col lg:flex-row items-start gap-6">
+          {(activeTab === 'query' || activeTab === 'red') && <div className="flex flex-col lg:flex-row items-start gap-6">
             <MetricFacetSidebar
               view={activeTab}
               metricNames={metricNames}
