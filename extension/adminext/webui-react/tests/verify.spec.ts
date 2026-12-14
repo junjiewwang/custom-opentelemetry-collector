@@ -2407,3 +2407,46 @@ test('Metrics Browser 预览加载语义：排序稳定、增量补取与 Select
   await expect(search).toHaveValue('go_');
   await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('data-layout', 'rows');
 });
+
+test('Metrics 数据口径：时间窗对齐步长且统计列与响应一致', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines","metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: '1797229530000', value: 12 }, { timeUnixMilli: '1797229545000', value: 18 }] }] }) });
+  });
+
+  await page.goto('/ui/metrics?range=15m');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  // 同一批面板请求共享一个对齐到 step 的时间窗
+  const batch = queries.slice(0, 3).map(q => new URLSearchParams(q));
+  expect(new Set(batch.map(p => p.get('end'))).size).toBe(1);
+  expect(batch.every(p => Number(p.get('end')) % 15_000 === 0)).toBe(true);
+  expect(batch.every(p => Number(p.get('end')) - Number(p.get('start')) === 15 * 60_000)).toBe(true);
+  // 图例统计补上 last，与 Table/Stat 口径一致（12/18 两点 → min12 max18 avg15 last18）
+  const legend = page.locator('[data-slot="chart-legend-stats"]').first();
+  await expect(legend).toContainText('min:12');
+  await expect(legend).toContainText('max:18');
+  await expect(legend).toContainText('avg:15');
+  await expect(legend).toContainText('last:18');
+
+  await page.goto('/ui/metrics?tab=query&range=15m');
+  await page.locator('label:has-text("Format:") select').selectOption('table');
+  const row = page.locator('[data-slot="metric-query-table"] tbody tr').first();
+  await expect(row).toContainText('12');
+  await expect(row).toContainText('15');
+  await expect(row).toContainText('18');
+});

@@ -37,9 +37,12 @@ export function useTimeRange(initialValue = '1h'): UseTimeRangeReturn {
     }
     const preset = TIME_RANGE_PRESETS.find(p => p.value === timeRange);
     const seconds = preset?.seconds ?? 3600;
-    const end = Date.now();
-    const start = end - seconds * 1000;
     const step = calculateStep(seconds);
+    // 相对范围的 end 对齐到采样步长：同一时刻各视图/各面板拿到同一个窗口，
+    // 统计值可复现；跨过一个 step 才自然前移，保证数据仍然新鲜。
+    const stepMs = (Number.parseInt(step, 10) || 1) * 1000;
+    const end = Math.floor(Date.now() / stepMs) * stepMs;
+    const start = end - seconds * 1000;
     return { start, end, step, seconds };
   }, [timeRange]);
 

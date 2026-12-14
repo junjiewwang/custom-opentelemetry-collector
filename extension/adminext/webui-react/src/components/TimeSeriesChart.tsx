@@ -162,11 +162,12 @@ export default function TimeSeriesChart({
                 <span>min:{yAxisFormatter(s.min)}</span>
                 <span>max:{yAxisFormatter(s.max)}</span>
                 <span>avg:{yAxisFormatter(s.avg)}</span>
+                <span>last:{yAxisFormatter(s.last)}</span>
               </span>
             </div>
           ))}
           {stats.length > 8 && (
-            <span className="text-[11px] text-ink-faint">还有 {stats.length - 8} 条序列…</span>
+            <span className="text-[11px] text-ink-faint">仅显示前 8 条，还有 {stats.length - 8} 条序列…</span>
           )}
         </div>
       )}
