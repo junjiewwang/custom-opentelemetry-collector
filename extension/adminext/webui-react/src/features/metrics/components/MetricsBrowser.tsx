@@ -105,7 +105,7 @@ export function MetricsBrowser({
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-faint"
+              <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
                 title="当前时间窗内可见序列 avg 的平均（原始值，未做单位换算）">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary-500" />
                 avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}

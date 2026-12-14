@@ -55,7 +55,7 @@ export function MetricPanelCard({
         <div className="flex min-h-[220px] flex-wrap items-center justify-around gap-3 p-3" data-slot="metric-stat-view">
           {stats.map(s => (
             <div key={s.name} className="min-w-0 text-center">
-              <div className="truncate text-[11px] text-ink-faint" title={s.name}>{s.name}</div>
+              <div className="truncate text-[11px] text-ink-muted" title={s.name}>{s.name}</div>
               <div className="mt-1 text-3xl font-semibold tabular-nums text-ink">{fmt(s.last)}</div>
               <div className="mt-1 text-[10px] text-ink-faint">last</div>
             </div>
@@ -111,7 +111,7 @@ export function MetricPanelCard({
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-line">
         <div className="min-w-0">
           <h4 className="truncate text-sm font-semibold text-ink-soft">{panel.title}</h4>
-          <p className="truncate text-[11px] text-ink-faint" title={panel.metric}>
+          <p className="truncate text-[11px] text-ink-muted" title={panel.metric}>
             {panel.metric || '未选择指标'}{panel.labels ? ` · ${panel.labels}` : ''}
           </p>
         </div>
@@ -123,6 +123,7 @@ export function MetricPanelCard({
             aria-expanded={editing}
             onClick={() => setEditing(v => !v)}
             className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-canvas"
+            aria-label="编辑面板"
             title="编辑面板"
           >
             <i className="fas fa-sliders-h" />
@@ -132,6 +133,7 @@ export function MetricPanelCard({
             data-slot="metric-panel-remove"
             onClick={onRemove}
             className="rounded px-2 py-1 text-xs text-ink-faint hover:bg-red-50 hover:text-red-600"
+            aria-label="删除面板"
             title="删除面板"
           >
             <i className="fas fa-times" />

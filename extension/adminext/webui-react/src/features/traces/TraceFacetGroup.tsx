@@ -53,7 +53,7 @@ export function TraceFacetGroup({
     <div data-slot="trace-facet" data-facet-key={facetKey}>
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-ink-soft">{label}</span>
-        <span className="truncate text-[10px] text-ink-faint" data-slot="trace-facet-selected">
+        <span className="truncate text-[10px] text-ink-muted" data-slot="trace-facet-selected">
           已选：{selected || '全部'}
         </span>
       </div>

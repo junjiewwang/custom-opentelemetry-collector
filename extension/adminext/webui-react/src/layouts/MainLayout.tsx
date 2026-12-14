@@ -46,6 +46,7 @@ export default function MainLayout() {
           className={`fixed top-5 z-[51] w-6 h-6 bg-gray-700 hover:bg-gray-600 text-ink-faint hover:text-white rounded-full flex items-center justify-center transition-all duration-300 shadow-md ${
             collapsed ? 'left-[52px]' : 'left-[244px]'
           }`}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           <i className={`fas fa-chevron-${collapsed ? 'right' : 'left'} text-[10px]`} />

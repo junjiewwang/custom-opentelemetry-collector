@@ -901,10 +901,10 @@ export default function TracesPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4" data-slot="trace-result-toolbar">
           <div className="flex items-center gap-3 min-w-0">
             <span className="text-sm font-medium text-ink-soft" role="status">
-              {loading ? '正在搜索…' : `Found ${traces.length} trace${traces.length !== 1 ? 's' : ''}`}
+              {loading ? '正在搜索…' : `Showing ${traces.length} trace${traces.length !== 1 ? 's' : ''}`}
             </span>
             <span className="text-xs text-ink-muted" data-slot="trace-sample-hint">
-              为您检索符合条件的前 {limit} 条记录
+              最多返回 {limit} 条（当前条件的检索上限）
             </span>
           </div>
 

@@ -981,7 +981,7 @@ test('Traces 结果集工具栏：采样提示与列设置写回 URL', async ({ 
 
   await page.goto('/ui/traces?service=svc-a&lookback=1h');
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator('[data-slot="trace-sample-hint"]')).toContainText('前 20 条记录');
+  await expect(page.locator('[data-slot="trace-sample-hint"]')).toContainText('最多返回 20 条');
   const meta = page.locator('[data-slot="trace-row-meta"]').first();
   await expect(meta).toContainText('3 Spans');
 
@@ -2648,4 +2648,69 @@ test('Traces 条件一致性：高级条件草稿、清空与时间范围都同�
   fail = true;
   await page.locator('[data-slot="traceql-run"]').click();
   await expect(page.locator('[role="alert"]').first()).toBeVisible();
+});
+
+test('严苛细节：采样文案、小字对比度与图标控件可访问名', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const lum = (c: string) => {
+    const [r, g, b] = (c.match(/\d+/g) ?? ['0','0','0']).slice(0, 3).map(Number)
+      .map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [{
+          traceId: 'abcdef1234567890abcdef1234567890', durationNano: '1000000', spanCount: 3,
+          serviceCount: 1, rootServiceName: 'svc-a', rootSpanName: '/v1/traces',
+          spans: [{ traceId: 'abcdef1234567890abcdef1234567890', spanId: 's1', name: '/v1/traces',
+            kind: 'SPAN_KIND_SERVER', startTimeUnixNano: String(Date.now() * 1_000_000),
+            endTimeUnixNano: String(Date.now() * 1_000_000 + 1_000_000), serviceName: 'svc-a' }],
+        }], total: 1 }) });
+    }
+    if (u.pathname.endsWith('/services') || u.pathname.includes('/operations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' });
+    }
+    return route.continue();
+  });
+  await page.goto('/ui/traces?service=svc-a');
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+  // 后端 total 就是取回条数，不能把「显示 N 条」说成「找到 N 条」
+  await expect(page.locator('[data-slot="trace-result-toolbar"]')).toContainText('Showing 1 trace');
+  await expect(page.locator('[data-slot="trace-sample-hint"]')).toContainText('最多返回 20 条');
+  // 信息性 10px 小字不能只用最浅的 faint 令牌
+  const contrast = await page.evaluate(() => {
+    const e = document.querySelector('[data-slot="trace-facet-selected"]')!;
+    const s = getComputedStyle(e);
+    let bg = 'rgb(255,255,255)', q = e.parentElement;
+    while (q) { const c = getComputedStyle(q).backgroundColor; if (c && c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } q = q.parentElement; }
+    return { color: s.color, bg, size: s.fontSize };
+  });
+  expect(contrast.size).toBe('10px');
+  expect(ratio(contrast.color, contrast.bg)).toBeGreaterThanOrEqual(4.5);
+  // 图标控件不能只靠 hover 的 title
+  const hoverOnly = await page.evaluate(() => [...document.querySelectorAll('button[title],a[title]')]
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+    .filter(e => !(e.textContent || '').trim() && !e.getAttribute('aria-label'))
+    .map(e => e.getAttribute('title')));
+  expect(hoverOnly).toEqual([]);
+  // 深色偏好刷新保持，且深色下对比度同样达标
+  await page.getByRole('button', { name: /Toggle theme|Switch to dark|Switch to light/ }).first().click();
+  await expect(page.locator('html.dark')).toBeVisible();
+  await page.reload(); await page.waitForTimeout(600);
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(true);
+  const darkContrast = await page.evaluate(() => {
+    const e = document.querySelector('[data-slot="trace-facet-selected"]')!;
+    const s = getComputedStyle(e);
+    let bg = 'rgb(15,23,42)', q = e.parentElement;
+    while (q) { const c = getComputedStyle(q).backgroundColor; if (c && c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } q = q.parentElement; }
+    return { color: s.color, bg };
+  });
+  expect(ratio(darkContrast.color, darkContrast.bg)).toBeGreaterThanOrEqual(4.5);
 });

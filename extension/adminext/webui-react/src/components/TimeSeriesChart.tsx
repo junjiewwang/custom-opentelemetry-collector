@@ -167,7 +167,7 @@ export default function TimeSeriesChart({
             </div>
           ))}
           {stats.length > 8 && (
-            <span className="text-[11px] text-ink-faint">仅显示前 8 条，还有 {stats.length - 8} 条序列…</span>
+            <span className="text-[11px] text-ink-muted">仅显示前 8 条，还有 {stats.length - 8} 条序列…</span>
           )}
         </div>
       )}

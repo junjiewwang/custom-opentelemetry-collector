@@ -3762,3 +3762,65 @@ facet 候选、"选择即查"、上批修好的筛选 chip 点击目标（页内
 - Traces 页仍全用 replace，浏览器后退会离开页面；详情抽屉/底部详请分栏的
   键盘可达性、结果行语义本批未审计未改。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第五十七批：严苛用户的挑刺审阅
+
+### 起因
+
+以"挑刺"的标准做跨页审阅：5 个视图 × 1600/1024 两视口采集字号、截断、
+hover-only 信息与中英混排；再单独核对深色模式持久化、无偏好 context 的深链还原、
+以及工具栏数字口径。
+
+**经得起检查的如实记录**：深链在无偏好 context 下完整还原
+（`tab/range/filters/viz/format/queryMode/app_id` + 表格）；深色主题写到 `userTheme`
+且刷新后保持；所有截断文本都有 `title`；两视口无溢出、0 console error；
+Logs 的 `Found N logs` 与 Metrics 的 `Found N series` 都是真实总数，口径正确。
+
+挑出的三个真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| Traces 工具栏把"上限采样"说成"找到总数" | 后端 `total` 就是取回条数：`limit=20 → total=20,n=20`，`limit=10 → total=10,n=10`。`Found 20 traces` +「为您检索符合条件的前 20 条记录」会让用户以为符合条件的一共只有 20 条 |
+| 承载状态/数值的 10px 小字对比度不足 | `text-ink-faint` 在浅色 `rgb(148,163,184)/白` = **2.56:1**、深色 `rgb(100,116,139)/rgb(30,41,59)` = **3.07:1**，低于 WCAG AA 对普通小字的 4.5:1。涉及 facet「已选：X」、Browser 卡片 avg、图例剩余提示、面板序列名/指标名 |
+| 图标控件只靠 hover 才能知道用途 | 面板「编辑面板 / 删除面板」、侧栏 Collapse sidebar 只有 `title`，没有 `aria-label` |
+
+### 改动
+
+- `TracesPage` 工具栏改为 `Showing N traces`，hint 改为「最多返回 N 条（当前条件的检索上限）」，
+  明确是展示条数与上限，不冒充总数；后端 `total` 口径不动。
+- 信息性小字从 `text-ink-faint` 提升到 `text-ink-muted`（浅/深色分别约 4.8:1 / 5.3:1）：
+  `TraceFacetGroup` 的「已选」、`MetricsBrowser` 的 avg 行、`TimeSeriesChart` 的
+  「仅显示前 8 条…」、`MetricPanelCard` 的序列名与指标名。
+- `MetricPanelCard` 的编辑/删除按钮与 `MainLayout` 的折叠侧栏按钮补 `aria-label`。
+- 新增 e2e 护栏：采样文案、浅/深色小字对比度 ≥4.5、图标控件可访问名、主题持久化。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **87/87 通过**（86 + 新增严苛细节护栏） |
+| 真实页面护栏 | **10/10**：`Showing` 与上限文案、limit=10 后同步、浅/深色「已选」对比度 ≥4.5、主题刷新保持、无仅靠 title 的图标控件、Browser avg 与图例剩余提示对比度、1024 无溢出、0 console error；单独连跑 3 次均 10/10 |
+| 回归护栏 | Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把「已选」改回 `text-ink-faint`，严格重建 + 重新部署后：护栏 **S3/S4 精确失败**（2.56:1 / 3.07:1），新增 e2e 护栏在 `expect(ratio).toBeGreaterThanOrEqual(4.5)` 处精确失败；恢复后 10/10 + 87/87 |
+
+过程如实记录：既有 e2e 用例断言旧文案「前 20 条记录」，随本批文案同步更新为
+「最多返回 20 条」；上批临时护栏的 `Found` 正则同步为 `(Found|Showing)`。
+一次全套 e2e 因 shell 目录跳到仓库根报 ENOENT，重新在 webui-react 目录执行才得到
+87/87；多个临时护栏串行时曾偶发一次 9/10，单独连跑 3 次均 10/10，未定位到确定性原因，
+不作为产品回归依据。
+
+### 本批边界（如实记录）
+
+- 只改了使用处的 class，**没有改 `--ui-ink-faint` 设计令牌**；装饰性标签
+  （面板 `timeseries` / `stat` 徽标、Stat 的 "last"、侧栏分组标题、密度图刻度）
+  仍是最浅色 10px 小字，未逐一提升。
+- 10px 字号本身未改，只把信息性文字的对比度提到 4.5:1 以上；未做全站字号审计或
+  引入最小字号令牌。
+- Traces 后端的 `total` 仍等于取回条数，本批只用文案说明上限，没有引入真实总数统计、
+  分页或"还有更多"提示；Logs / Metrics 的 `Found` 文案保持原样。
+- 中英混排术语（「视角（View As）」「结果条数 Limit」「Duration 分布」「HTTP 方法」等）
+  本批未统一，避免大范围文案改动影响既有断言。
+- 主题偏好键 `userTheme`、深色配色变量、1024 以下断点与侧栏两项 16px 点击目标均未动。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
