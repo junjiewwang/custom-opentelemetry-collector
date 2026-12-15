@@ -55,6 +55,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
   const [draftEnd, setDraftEnd] = useState(initial?.end ?? '');
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -65,10 +66,12 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
     }
   }, [open, value]);
 
-  // Escape 与其它下拉/建议面板一致：按下即收起
+  // Escape 与其它下拉/建议面板一致：按下即收起，并把焦点还给触发按钮
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOpen(false); triggerRef.current?.focus(); }
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
@@ -87,6 +90,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
     if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
       onChange(encodeCustomRange(start, end));
       setOpen(false);
+      triggerRef.current?.focus();
     }
   };
 
@@ -94,8 +98,12 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
     <div className="relative" ref={ref}>
       <button
         type="button"
+        ref={triggerRef}
         data-slot="time-range-control"
         title={formatTimeRangeLabel(value)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="time-range-popover"
         onClick={() => setOpen(o => !o)}
         className="w-full px-3 py-2 border border-line rounded-lg text-sm text-left bg-surface hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
       >
@@ -104,14 +112,15 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
       </button>
 
       {open && (
-        <div className="absolute z-20 mt-1 right-0 bg-surface rounded-lg shadow-lg border border-line p-4 w-[420px]">
+        <div id="time-range-popover" role="dialog" aria-label="时间选择"
+          className="absolute z-20 mt-1 right-0 bg-surface rounded-lg shadow-lg border border-line p-4 w-[420px] max-w-[calc(100vw-2rem)]">
           <div className="text-sm font-medium text-ink-soft mb-3">时间选择</div>
           <div className="grid grid-cols-4 gap-2 mb-3">
             {PRESETS.map(p => (
               <button
                 key={p.value}
                 type="button"
-                onClick={() => { setActivePreset(p.value); onChange(p.value); setOpen(false); }}
+                onClick={() => { setActivePreset(p.value); onChange(p.value); setOpen(false); triggerRef.current?.focus(); }}
                 className={`px-2 py-1.5 text-xs border rounded transition-colors ${
                   activePreset === p.value || (!activePreset && value === p.value)
                     ? 'bg-primary-600 text-white border-primary-600'

@@ -3279,3 +3279,60 @@ test('时间范围控件按 Esc 收起，且收起后仍可重新打开', async 
   await control.click();
   await expect(page.locator('[aria-label="起始时间"]')).toBeVisible();
 });
+
+test('时间选择器的展开语义、焦点归还与窄视口几何', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics?tab=query');
+  const control = page.locator('[data-slot="time-range-control"]');
+  await expect(control).toHaveAttribute('aria-expanded', 'false');
+  await expect(control).toHaveAttribute('aria-haspopup', 'dialog');
+  await control.click();
+  await expect(control).toHaveAttribute('aria-expanded', 'true');
+  const popover = page.locator('#time-range-popover');
+  await expect(popover).toHaveAttribute('role', 'dialog');
+  await page.locator('[aria-label="起始时间"]').focus();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(control).toBeFocused();
+  await expect(control).toHaveAttribute('aria-expanded', 'false');
+  await control.click();
+  await page.getByRole('button', { name: '近 15 分钟' }).click();
+  await expect(control).toBeFocused();
+  await expect(control).toHaveAttribute('title', '近 15 分钟');
+  await control.click();
+  await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').first().click();
+  await expect(page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').first()).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/ui/metrics?tab=query');
+  await page.locator('[data-slot="time-range-control"]').click();
+  const box = await page.locator('#time-range-popover').evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, width: r.width, doc: document.documentElement.scrollWidth };
+  });
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.right).toBeLessThanOrEqual(390);
+  expect(box.width).toBeLessThanOrEqual(358);
+  expect(box.doc).toBe(390);
+});
+
+test('深色主题下 Browser 失败态与重置确认态不再使用浅色红', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' }));
+  await page.goto('/ui/metrics?tab=browser');
+  const failure = page.locator('[data-slot="metrics-browser-error"] span').first();
+  await expect(failure).toBeVisible();
+  expect(await failure.evaluate(el => getComputedStyle(el).color)).toBe('rgb(252, 165, 165)');
+  await page.goto('/ui/metrics');
+  const reset = page.locator('[data-slot="metric-reset-panels"]');
+  await reset.click();
+  const style = await reset.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, color: s.color, border: s.borderColor };
+  });
+  expect(style).toEqual({ bg: 'rgba(127, 29, 29, 0.4)', color: 'rgb(252, 165, 165)', border: 'rgb(153, 27, 27)' });
+});

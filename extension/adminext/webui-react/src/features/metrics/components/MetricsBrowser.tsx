@@ -103,7 +103,7 @@ export function MetricsBrowser({
                   <MetricSparkline series={item.series} height={110} />
                 ) : item?.error ? (
                   <div className="flex h-[110px] flex-col items-center justify-center gap-1" role="alert" data-slot="metrics-browser-error">
-                    <span className="text-[11px] text-red-600">查询失败</span>
+                    <span className="text-[11px] text-danger-600 dark:text-danger-300">查询失败</span>
                     <span className="max-w-[90%] truncate text-[10px] text-ink-muted" title={item.error}>{item.error}</span>
                     <button type="button" data-slot="metrics-browser-retry" onClick={() => browser.retry(name)}
                       className="mt-1 rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong min-h-[24px]">

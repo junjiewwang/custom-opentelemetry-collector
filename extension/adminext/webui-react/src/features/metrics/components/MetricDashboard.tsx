@@ -59,7 +59,7 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
             onClick={() => { if (confirmReset) { resetPanels(); setConfirmReset(false); } else setConfirmReset(true); }}
             onBlur={() => setConfirmReset(false)}
             className={`rounded-lg border px-3 py-1.5 text-xs ${
-              confirmReset ? 'border-red-200 bg-red-50 text-red-600' : 'border-line bg-canvas text-ink-soft hover:bg-line-strong'
+              confirmReset ? 'border-danger-200 bg-danger-50 text-danger-600 dark:border-danger-800 dark:bg-danger-900/40 dark:text-danger-300' : 'border-line bg-canvas text-ink-soft hover:bg-line-strong'
             }`}>
             <i className={`fas ${confirmReset ? 'fa-exclamation-triangle' : 'fa-undo'} mr-1.5`} />
             {confirmReset ? '确认重置？' : 'Reset'}

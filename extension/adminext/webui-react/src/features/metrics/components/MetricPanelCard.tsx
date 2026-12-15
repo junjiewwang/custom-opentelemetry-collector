@@ -134,7 +134,7 @@ export function MetricPanelCard({
             type="button"
             data-slot="metric-panel-remove"
             onClick={onRemove}
-            className="rounded px-2 py-1 text-xs text-ink-faint hover:bg-red-50 hover:text-red-600"
+            className="rounded px-2 py-1 text-xs text-ink-faint hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/40 dark:hover:text-danger-300"
             aria-label="删除面板"
             title="删除面板"
           >

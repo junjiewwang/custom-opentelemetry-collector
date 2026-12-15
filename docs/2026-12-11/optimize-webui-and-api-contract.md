@@ -4681,3 +4681,80 @@ Metrics Query 页在**极端数据**、**键盘收起一致性**、**深色主�
 - 只修 Metrics Query 两处错误文案配色；其它页面硬编码红类（`MetricsBrowser` 的
   "查询失败"、Dashboard 重置确认态等）仍在，留待后续逐处审计。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十三批：时间选择器的键盘/窄屏细节与深色红类收敛
+
+### 起因
+
+继续严苛，沿着上批新装的 Esc 收起继续往下审：按完 Esc 之后键盘用户去了哪里、
+窄屏下 420px 下拉是否越界、以及上批明确留作边界的其它硬编码红类。
+
+浏览器审计（`/tmp/b75-audit.mjs`）的实测结论：
+
+| 现象 | 证据 |
+|---|---|
+| Esc / 选预设 / 点确定后焦点掉回 `BODY` | 从 `[aria-label="起始时间"]` 按 Esc 后 `activeElement=BODY`；选「近 15 分钟」、点「确定」同样是 `BODY`，键盘用户要从文档开头重新 Tab |
+| 触发按钮没有展开态语义 | `aria-expanded` / `aria-haspopup` / `aria-controls` 全为 `null`，下拉本身也没有可引用的 id/role |
+| 390px 视口下下拉左边界越出屏幕 | `left:-46`、`right:374`、`width:420`（固定 `w-[420px]` + `right-0`），左侧预设与输入框被裁掉 |
+| 深色下另有两处浅色红 | `MetricsBrowser` 的「查询失败」与 Dashboard 的「确认重置？」在深色仍是 `rgb(220,38,38)` / `rgb(254,242,242)` |
+
+**经得起检查的部分如实记录**：外部点击收起后焦点留在被点的 tab（`Dashboard`），
+没有被控件抢走，本次修复刻意不改动这条路径。
+
+### 改动
+
+- `src/components/TimeRangeControl.tsx`：触发按钮补 `aria-haspopup="dialog"`、
+  `aria-expanded`、`aria-controls`；下拉加 `id="time-range-popover"`、
+  `role="dialog"`、`aria-label="时间选择"` 与
+  `max-w-[calc(100vw-2rem)]`；Esc、选预设、确认自定义范围三种关闭路径统一
+  把焦点还给触发按钮，外部点击仍不抢焦点。
+- `src/features/metrics/components/MetricsBrowser.tsx`：失败文案改
+  `text-danger-600 dark:text-danger-300`。
+- `src/features/metrics/components/MetricDashboard.tsx`：重置确认态改用
+  `danger` 语义令牌 + `dark:` 变体。
+- `src/features/metrics/components/MetricPanelCard.tsx`：删除面板的 hover 红
+  同步改用语义令牌深色变体。
+- `tests/verify.spec.ts`：新增 2 例（展开语义/焦点归还/窄视口几何、深色
+  Browser 失败态与重置确认态），共 105 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 入口 chunk 部署证据 | 抓取 `index-DTRIgmEW.js` 含 `time-range-popover`；扰动后 `index-DAB8OBxW.js` 命中 0 次 |
+| Playwright（Ingress） | **105/105 通过**（103 + 新增 2 例） |
+| 真实页面护栏 `/tmp/b75-verify.mjs` | **4/4**：展开态语义、三条关闭路径焦点归还且外部点击不抢焦点；390/768/1600 下拉 `left>=0`、`right<=w`、无横向溢出（390px 宽度 ≤358）；深色失败态/确认态语义令牌；浅色配色不变 |
+| 回归护栏 | 第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+五处改动一次性改回问题形态，严格重建 + 重新部署，并抓入口 chunk 确认扰动上线
+（`time-range-popover` 0 命中）：
+
+- 护栏 **1/4**（唯一通过的是"浅色配色不变"，符合预期，不算扰动失效）：
+  W1 三个 `aria` 全 `null`、dialog role/label 为 `null`、Esc/预设/确定后焦点
+  全部 `BODY`；W2 390px 复现 `left:-46`；W3 深色复现浅色红。
+- 新增 2 例 Playwright **2 failed**：展开语义与深色配色断言精确失败。
+
+恢复后重新验证：护栏 4/4、回归 4/4 + 4/4 + 6/6、Playwright **105/105**、
+assets 一致、入口 chunk 回到 `index-DTRIgmEW.js`。
+
+### 运维落实
+
+上批转入后台的 `builder prune` 已完成：minikube 内 legacy builder 回收
+**281.4GB**，该后台脚本里 host daemon 的两条 prune 因 `DOCKER_*` 环境变量未清干净
+而报 `open /root/.docker/ca.pem`，**没有生效**，本批用 `docker --context default`
+补跑（回收 0B）；minikube `image prune` 回收 147.6MB。`/data1` 由 58% 降到
+**29%（672G 可用）**，Ingress 200、pod 就绪。本批三次镜像构建后均顺手 prune。
+
+### 本批边界（如实记录）
+
+- 非模态 `role="dialog"` 只补展开语义与焦点归还，**没有**加焦点陷阱或
+  `aria-modal`；时间选择器内部仍按普通 Tab 顺序在预设/输入框/确定之间移动。
+- 窄屏只保证下拉不出视口（390/768/1600 实测）；更窄视口与横屏输入法弹出
+  未做适配，预设网格仍是 4 列。
+- 深色红类只覆盖 Metrics 三个视图中发现的这几处；其它页面/其它颜色族
+  的硬编码浅色尚未逐处审计。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
