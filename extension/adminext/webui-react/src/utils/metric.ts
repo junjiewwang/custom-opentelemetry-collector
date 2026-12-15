@@ -12,20 +12,26 @@ import type {
 
 /**
  * 将 MetricRangeResult 转换为 ECharts 图表系列数据。
+ *
+ * 后端偶发返回缺 values / 空采样点 / 非数值时不能直接把原始值交给
+ * formatYAxisValue（会调用 toFixed 抛错导致整页白屏）：这里先做形状与数值校验。
  */
 export function seriesToChartSeries(result: MetricRangeResult): ChartSeries[] {
-  if (!result.data || result.data.length === 0) return [];
+  if (!result || !Array.isArray(result.data) || result.data.length === 0) return [];
 
-  return result.data.map((series) => {
-    const safeLabels = series.labels ?? {};
+  return result.data.filter((series): series is NonNullable<typeof series> => Boolean(series)).map((series) => {
+    const safeLabels = series.labels && typeof series.labels === 'object' ? series.labels : {};
     const name = formatMetricLabels(safeLabels);
+    const values = Array.isArray(series.values) ? series.values : [];
     return {
       name,
       labels: safeLabels,
-      data: series.values.map((tv) => ({
-        time: Number(tv.timeUnixMilli), // millisecond Unix timestamp
-        value: tv.value,
-      })),
+      data: values
+        .map((tv) => ({
+          time: Number(tv?.timeUnixMilli),
+          value: Number(tv?.value),
+        }))
+        .filter((d) => Number.isFinite(d.time) && Number.isFinite(d.value)),
     };
   });
 }
@@ -61,6 +67,8 @@ export function calculateStep(rangeSeconds: number): string {
  * 格式化 Y 轴数值。
  */
 export function formatYAxisValue(value: number, unit?: string): string {
+  // NaN / Infinity / 非数值不该让 toFixed 抛错：统一显示占位符
+  if (!Number.isFinite(value)) return '—';
   switch (unit) {
     case 'percent':
       return `${value.toFixed(1)}%`;

@@ -153,9 +153,12 @@ export function useMetricQuery(
       // 空结果由结果区图表自带的 No data 空态表达，不再叠加一条红色错误提示。
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== seqRef.current) return;
-      const apiErr = err as { message?: string; requestId?: string };
-      setError(apiErr.message ?? 'Query failed');
-      setRequestId(apiErr.requestId ?? '');
+      const apiErr = err as { status?: number; message?: string; requestId?: string };
+      // status 存在说明是后端错误信封（含超时），沿用可读的 message；
+      // 否则是客户端解析/类型异常，不把 JS 异常细节推给用户。
+      const serverError = typeof apiErr?.status === 'number';
+      setError(serverError ? (apiErr.message ?? 'Query failed') : '查询结果无法解析，请重试');
+      setRequestId(serverError ? (apiErr.requestId ?? '') : '');
       setChartSeries([]);
     } finally {
       if (mountedRef.current && seq === seqRef.current) setLoading(false);

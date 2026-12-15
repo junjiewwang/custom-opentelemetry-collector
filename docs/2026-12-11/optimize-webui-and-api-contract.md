@@ -5442,3 +5442,77 @@ Ingress 200、pod 就绪。
 - 后退/前进审计只覆盖 `tab`/`browserLayout`/`browserQ` 等可达路径；
   未模拟外部 `history.pushState` 注入的任意 URL 状态。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第八十三批：畸形后端数据不再白屏、不再暴露 JS 异常
+
+### 起因
+
+继续严苛，把"极端/异常数据"从 URL 侧换到**后端响应侧**：向真实 Ingress 页面注入
+13 组畸形 `query_range` 响应（`/tmp/b87-audit.mjs`），逐组看是否白屏、报错或
+把技术细节推给用户。
+
+| 现象 | 证据 |
+|---|---|
+| 3 组采样点异常直接整页白屏 | 空采样点 `values:[{}]`、`value:"NaN"`、`value:null` → `formatYAxisValue` 调 `.toFixed` 抛 `TypeError`，错误边界显示「页面加载失败」、`bodyLen:55`、canvas 0、2 条 pageerror |
+| 4 组形状异常把 JS 异常文案写进错误横幅 | `data:"oops"` → `l.data.map is not a function`；缺 values / `values:null` / `values:{}` → `Cannot read properties of ... (reading 'map')` |
+| 非法 JSON 暴露解析细节 | `{not json` → `Expected property name or '}' in JSON at position 1 ...` 直接显示给用户 |
+| 其余经得起检查 | `data:null`、`[]`、`{}`、超大值 ±1e308、重名序列、合法数据均不崩；后端 500 错误信封契约不变 |
+
+### 改动
+
+- `src/utils/metric.ts`：`seriesToChartSeries` 先校验 `result`/`data` 数组形状、
+  `labels` 对象与 `values` 数组，再逐点过滤时间与数值都有限的采样点；
+  `formatYAxisValue` 对非有限值返回 `—`，做第二层兜底。
+- `src/features/metrics/hooks/useMetricQuery.ts`：catch 里区分
+  `status` 存在的后端错误信封（沿用可读 `message` 与 `requestId`）与客户端
+  解析/类型异常（统一「查询结果无法解析，请重试」，不写 `request_id`）。
+- `tests/verify.spec.ts`：新增 1 例（10 组畸形形状 + 非法 JSON + 重试恢复合法数据），
+  共 119 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像 / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | `MetricsPage-WS391CLF.js` 含「查询结果无法解析」与 `Array.isArray`；扰动版 `MetricsPage-hPfNEGXc.js` 命中 0 次 |
+| Playwright（Ingress） | **119/119 通过**（118 + 新增 1 例；第 71 批 `request_id` 契约用例同时通过） |
+| 真实页面护栏 `/tmp/b87-verify.mjs` | **3/3**：12 组畸形数据不白屏、无 JS 异常/技术错误提示；非法 JSON 给友好文案且无 `data-request-id`，重试后 `Found 1 series`；后端 500 仍是 `vm down` + `data-request-id`/`title` 不外显 |
+| 回归护栏 | 第 82 批 3/3、第 81 批 4/4、第 80 批 3/3、第 79 批 3/3、第 78 批 3/3、第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（一次 e2e 因 shell 目录漂移报 `ENOENT package.json`，锚定后重跑通过） |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把 `src/utils/metric.ts` 与 `useMetricQuery.ts` 精确退回
+上一批实现（保留新用例），严格重建 + 重新部署，抓懒 chunk 确认扰动上线
+（友好文案 0 命中）：
+
+- 护栏 **1/3**：M1 精确复现 3 组 `toFixed` 白屏（`bodyLen:55`、页面加载失败）
+  与 4 组 JS 异常文案；M2 复现 `Expected property name or '}' in JSON ...`。
+  M3（后端 500 错误契约）按预期仍通过，不算扰动失效。
+- 新增用例 **1 failed**：在 `pageerror` 应为 0 处精确失败。
+
+恢复后重新验证：护栏 3/3、全部回归护栏、Playwright **119/119**、assets 一致、
+懒 chunk 回到 `MetricsPage-WS391CLF.js`。
+
+### 如实记录的工具自查
+
+护栏脚本第一版在 M3 的 `route.fulfill` 里少写一个对象闭合括号，
+`node --check` 报 `Unexpected token ')'`；补齐后 3/3。这是脚本语法错误，
+不算负向验证结果。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 37%（594G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 畸形数据一律降级为空/过滤后的序列，用既有 `No data` 空态表达；
+  **不猜测**后端意图、不做插值修复、不发额外请求。
+- `formatYAxisValue` 对非有限值统一显示 `—`，未做单位换算或科学计数法适配。
+- 客户端解析异常统一为「查询结果无法解析，请重试」，不带 `request_id`；
+  后端错误信封仍按第 71 批契约保留 `data-request-id`/`title`，正文只有可读文案。
+- 只审计 `metrics/query_range` 的响应形状；其它端点（名称/标签/应用列表等）
+  沿用前批边界。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

@@ -3678,6 +3678,42 @@ test('非法 q 深链不发后端查询也不展示技术错误，合法深链�
   await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
 });
 
+test('畸形后端数据不白屏且错误信息不暴露 JS 异常', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let body = '';
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body }));
+  const shapes = [
+    '{"data":null}', '{"data":"oops"}', '[]', '{}',
+    '{"data":[{"metric":"m"}]}',
+    '{"data":[{"metric":"m","values":null,"labels":null}]}',
+    '{"data":[{"metric":"m","values":{},"labels":{}}]}',
+    '{"data":[{"metric":"m","values":[{}],"labels":{"__name__":"m"}}]}',
+    '{"data":[{"metric":"m","values":[{"timeUnixMilli":"abc","value":"NaN"}],"labels":{"__name__":"m"}}]}',
+    '{"data":[{"metric":"m","values":[{"timeUnixMilli":"1","value":null}],"labels":{"__name__":"m"}}]}',
+  ];
+  for (const shape of shapes) {
+    body = shape;
+    await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+    await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible();
+    await page.waitForTimeout(300);
+    expect((await page.locator('body').innerText()).length).toBeGreaterThan(1000);
+    expect(await page.locator('[role="alert"]').count(), shape).toBe(0);
+  }
+  expect(errors, 'pageerror').toHaveLength(0);
+  body = '{not json';
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  await expect(page.locator('[data-slot="metric-query-error"]')).toContainText('查询结果无法解析，请重试');
+  expect(await page.locator('[data-slot="metric-query-error"]').getAttribute('data-request-id')).toBeNull();
+  body = JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: { __name__: 'go_cpu_count' },
+    values: [{ timeUnixMilli: String(Date.now()), value: 7 }] }] });
+  await page.locator('[data-slot="metric-query-retry"]').click();
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+});
+
 test('语义色徽标与链接在深浅色下都可读', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
