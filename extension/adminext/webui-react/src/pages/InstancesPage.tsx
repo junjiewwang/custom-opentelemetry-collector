@@ -20,7 +20,7 @@ import SearchableSelect, { type SelectOption } from '@/components/SearchableSele
 import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
-import type { Instance, App, AppService, ApiError } from '@/types/api';
+import type { Instance, App, AppService } from '@/types/api';
 import { Skeleton } from '@/components/ui/skeleton';
 
 // 懒加载终端面板（包含 xterm.js，约 200KB）
@@ -32,8 +32,8 @@ type StatusFilter = 'all' | 'online' | 'offline' | 'arthas_ready' | 'arthas_not_
 type DetailTab = 'overview' | 'tasks';
 
 const STAT_ITEMS: { label: string; filter: StatusFilter; icon: string; activeColor: string; dotColor: string }[] = [
-  { label: 'All',     filter: 'all',              icon: 'fas fa-layer-group', activeColor: 'text-blue-600 bg-blue-50 ring-blue-200',     dotColor: 'bg-gray-400' },
-  { label: 'Online',  filter: 'online',           icon: 'fas fa-circle',      activeColor: 'text-green-600 bg-green-50 ring-green-200',  dotColor: 'bg-green-500' },
+  { label: 'All',     filter: 'all',              icon: 'fas fa-layer-group', activeColor: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40',     dotColor: 'bg-gray-400' },
+  { label: 'Online',  filter: 'online',           icon: 'fas fa-circle',      activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40',  dotColor: 'bg-green-500' },
   { label: 'Offline', filter: 'offline',          icon: 'fas fa-circle',      activeColor: 'text-ink-soft bg-canvas ring-line-strong',    dotColor: 'bg-gray-300' },
   { label: 'Arthas',  filter: 'arthas_ready',     icon: 'fas fa-bug',         activeColor: 'text-purple-600 bg-purple-50 ring-purple-200', dotColor: 'bg-purple-500' },
   { label: 'N/A',     filter: 'arthas_not_ready', icon: 'fas fa-unlink',      activeColor: 'text-orange-600 bg-orange-50 ring-orange-200', dotColor: 'bg-orange-400' },
@@ -148,7 +148,7 @@ export default function InstancesPage() {
       });
     } catch (e) {
       if (gen !== loadGenRef.current) return;
-      showToast(`Failed to load instances: ${(e as ApiError).message}`, 'error');
+      showToast('实例列表加载失败，请重试', 'error');
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
     }
@@ -182,7 +182,7 @@ export default function InstancesPage() {
         loadInstances(appId);
       }
     } catch (e) {
-      showToast(`Failed to load services: ${(e as ApiError).message}`, 'error');
+      showToast('服务列表加载失败，请重试', 'error');
       setServices([]);
     } finally {
       setServicesLoading(false);
@@ -210,7 +210,7 @@ export default function InstancesPage() {
         setSelectedInstance(null);
       }
     } catch (e) {
-      showToast(`Failed to load apps: ${(e as ApiError).message}`, 'error');
+      showToast('应用列表加载失败，请重试', 'error');
     } finally {
       setAppsLoading(false);
     }
@@ -316,7 +316,7 @@ export default function InstancesPage() {
       showToast('Instance removed successfully', 'success');
       refreshCurrentSelection();
     } catch (e) {
-      showToast(`Failed to remove instance: ${(e as ApiError).message}`, 'error');
+      showToast('移除实例失败，请重试', 'error');
     }
   }, [confirm, showToast, loadInstances, selectedAppId, selectedServiceName]);
 
@@ -324,7 +324,7 @@ export default function InstancesPage() {
 
   const copyToClipboard = useCallback((text: string) => {
     void copyText(text).then((ok) => {
-      showToast(ok ? 'Copied' : 'Failed to copy', ok ? 'success' : 'error');
+      showToast(ok ? '已复制' : '复制失败，请重试', ok ? 'success' : 'error');
     });
   }, [showToast]);
 
@@ -344,7 +344,7 @@ export default function InstancesPage() {
   // ── 渲染 ──────────────────────────────────────────
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full" aria-busy={loading || undefined}>
       {/* ═══ 顶部栏：PageHeader 统一操作区（单行） ═══ */}
       <PageHeader
         compact
@@ -365,7 +365,7 @@ export default function InstancesPage() {
                 loading={appsLoading}
                 className="w-44"
               />
-              <i className="fas fa-chevron-right text-ink-faint text-[8px] flex-shrink-0" />
+              <i className="fas fa-chevron-right text-ink-muted text-[8px] flex-shrink-0" />
               <SearchableSelect
                 options={serviceOptions}
                 value={selectedServiceName}
@@ -377,7 +377,7 @@ export default function InstancesPage() {
                 className="w-56"
               />
             </div>
-            <span className="text-[11px] text-ink-faint tabular-nums whitespace-nowrap">
+            <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap">
               <span className="font-bold text-ink-soft">{filteredInstances.length}</span> instances
             </span>
             <button
@@ -385,7 +385,7 @@ export default function InstancesPage() {
                 loadApps(false);
                 refreshCurrentSelection();
               }}
-              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition"
               title="Refresh"
             >
               <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
@@ -395,25 +395,26 @@ export default function InstancesPage() {
       />
 
       {/* ═══ 主体：左右两栏 ═══ */}
-      <div className="flex-1 flex gap-2.5 min-h-0">
-        {/* ── 左侧：实例列表面板 ── */}
-        <div className="w-64 flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
+      <div className="flex-1 flex flex-col gap-2.5 lg:flex-row min-h-0">
+        {/* ── 左侧：实例列表面板；窄屏堆叠并限高，让详情仍可读 ── */}
+        <div className="w-full max-h-[45vh] flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden lg:w-64 lg:max-h-none">
           {/* 搜索框 */}
-          <div className="flex-shrink-0 p-2.5 border-b border-gray-100">
+          <div className="flex-shrink-0 p-2.5 border-b border-line">
             <div className="relative">
-              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint text-[10px]" />
+              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted text-[10px]" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search ID, Host, IP..."
-                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-faint transition"
+                aria-label="Search instances"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
               />
             </div>
           </div>
 
           {/* 状态筛选标签（紧凑单行）- 无数据时淡化 */}
-          <div className={`flex-shrink-0 px-2.5 py-1.5 border-b border-gray-100 flex items-center gap-1 transition-opacity duration-300 ${
+          <div className={`flex-shrink-0 px-2.5 py-1.5 border-b border-line flex items-center gap-1 transition-opacity duration-300 ${
             instances.length === 0 ? 'opacity-30 pointer-events-none' : 'opacity-100'
           }`}>
             {STAT_ITEMS.map(stat => {
@@ -426,7 +427,7 @@ export default function InstancesPage() {
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
                     isActive
                       ? `${stat.activeColor} ring-1`
-                      : 'text-ink-faint hover:text-ink hover:bg-canvas'
+                      : 'text-ink-muted hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${stat.label}: ${count}`}
                 >
@@ -442,7 +443,7 @@ export default function InstancesPage() {
             {emptyReason === 'loading' ? (
               <div className="p-2 space-y-1">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-50" style={{ animationDelay: `${i * 80}ms` }}>
+                  <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-line" style={{ animationDelay: `${i * 80}ms` }}>
                     <Skeleton className="w-6 h-6 rounded-md flex-shrink-0" />
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <Skeleton className="h-3 rounded w-3/4" />
@@ -453,39 +454,39 @@ export default function InstancesPage() {
               </div>
             ) : emptyReason === 'no_apps' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-cube text-blue-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-primary-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-cube text-primary-400 dark:text-primary-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">暂无应用</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">还没有注册任何应用<br/>实例上线后将自动注册</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">还没有注册任何应用<br/>实例上线后将自动注册</p>
               </div>
             ) : emptyReason === 'no_services' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-sitemap text-amber-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-warning-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-sitemap text-warning-500 dark:text-warning-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">该应用下暂无服务</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">请选择其他应用<br/>或等待服务注册</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">请选择其他应用<br/>或等待服务注册</p>
               </div>
             ) : emptyReason === 'no_instances' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-green-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-server text-green-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-success-50 dark:bg-success-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-server text-success-500 dark:text-success-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">该服务下暂无实例</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">实例上线后将自动出现</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">实例上线后将自动出现</p>
               </div>
             ) : emptyReason === 'search_empty' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-purple-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-search text-purple-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-purple-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-search text-primary-400 dark:text-primary-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">没有匹配的实例</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">尝试调整搜索条件或筛选状态</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">尝试调整搜索条件或筛选状态</p>
                 {search && (
                   <button
                     onClick={() => setSearch('')}
-                    className="mt-2 text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+                    className="mt-2 text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
                   >
                     <i className="fas fa-times mr-1 text-[8px]" />清除搜索
                   </button>
@@ -493,7 +494,7 @@ export default function InstancesPage() {
                 {statusFilter !== 'all' && (
                   <button
                     onClick={() => setStatusFilter('all')}
-                    className="mt-2 ml-2 text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+                    className="mt-2 ml-2 text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
                   >
                     <i className="fas fa-filter mr-1 text-[8px]" />重置筛选
                   </button>
@@ -508,9 +509,9 @@ export default function InstancesPage() {
                     <button
                       key={inst.agent_id}
                       onClick={() => { setSelectedInstance(inst); setActiveTab('overview'); }}
-                      className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-gray-50 ${
+                      className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-line ${
                         isSelected
-                          ? 'bg-blue-50/80 border-l-[3px] border-l-blue-500'
+                          ? 'bg-primary-50/80 border-l-[3px] border-l-primary-500 dark:bg-primary-900/30 dark:border-l-primary-300'
                           : 'hover:bg-canvas/80 border-l-[3px] border-l-transparent'
                       }`}
                     >
@@ -518,7 +519,7 @@ export default function InstancesPage() {
                         {/* 状态指示器 */}
                         <div className="relative flex-shrink-0">
                           <div className={`w-6 h-6 rounded-md flex items-center justify-center text-[9px] ${
-                            isOnline ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
+                            isOnline ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200' : 'bg-canvas text-ink-muted'
                           }`}>
                             <i className="fas fa-server" />
                           </div>
@@ -529,19 +530,19 @@ export default function InstancesPage() {
                         {/* 信息 */}
                         <div className="overflow-hidden flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-ink-soft'}`}>
+                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-primary-700 dark:text-primary-200' : 'text-ink-soft'}`}>
                               {inst.hostname || inst.agent_id.substring(0, 12)}
                             </span>
                             <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                              isOnline ? 'bg-green-500' : 'bg-gray-300'
+                              isOnline ? 'bg-success-500' : 'bg-line-strong'
                             }`} />
                           </div>
                           <div className="flex items-center gap-1 mt-0.5">
-                            <span className="text-[9px] text-ink-faint font-mono truncate">
+                            <span className="text-[9px] text-ink-soft font-mono truncate">
                               {inst.ip || '0.0.0.0'}
                             </span>
-                            <span className="text-[8px] text-gray-200">·</span>
-                            <span className="text-[9px] text-ink-faint truncate">
+                            <span className="text-[8px] text-ink-soft">·</span>
+                            <span className="text-[9px] text-ink-soft truncate">
                               {formatRelativeTime(inst.last_heartbeat)}
                             </span>
                           </div>
@@ -560,14 +561,14 @@ export default function InstancesPage() {
           {selectedInstance ? (
             <>
               {/* 紧凑头部：实例摘要 + Tab + 操作按钮 */}
-              <div className="flex-shrink-0 border-b border-gray-100">
+              <div className="flex-shrink-0 border-b border-line">
                 {/* 第一行：实例摘要信息 + 操作按钮 */}
                 <div className="px-4 pt-3 pb-0 flex items-center justify-between">
                   <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
                     {/* 状态指示点 */}
                     <div className="relative flex-shrink-0">
                       <div className={`w-2 h-2 rounded-full ${
-                        selectedInstance.status?.state === 'online' ? 'bg-green-500' : 'bg-gray-300'
+                        selectedInstance.status?.state === 'online' ? 'bg-success-500' : 'bg-line-strong'
                       }`} />
                       {selectedInstance.status?.state === 'online' && (
                         <div className="absolute inset-0 rounded-full bg-green-400 animate-ping opacity-40" />
@@ -579,19 +580,19 @@ export default function InstancesPage() {
                     </h3>
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase flex-shrink-0 ${
                       selectedInstance.status?.state === 'online'
-                        ? 'bg-green-50 text-green-600'
-                        : 'bg-canvas text-ink-faint'
+                        ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200'
+                        : 'bg-canvas text-ink-muted'
                     }`}>
                       {selectedInstance.status?.state === 'online' ? 'online' : 'offline'}
                     </span>
                     {!!selectedInstance.arthas_tunnel_agent_id && (
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-600 flex-shrink-0">arthas</span>
                     )}
-                    <span className="text-[10px] text-ink-faint flex-shrink-0">v{selectedInstance.version || '?'}</span>
+                    <span className="text-[10px] text-ink-muted flex-shrink-0">v{selectedInstance.version || '?'}</span>
                     {/* Agent ID（可复制） */}
                     <div className="flex items-center gap-1 overflow-hidden ml-1">
-                      <code className="text-[9px] font-mono text-ink-faint truncate">{selectedInstance.agent_id}</code>
-                      <button onClick={() => copyToClipboard(selectedInstance.agent_id)} className="text-ink-faint hover:text-blue-500 transition flex-shrink-0">
+                      <code className="text-[9px] font-mono text-ink-muted truncate">{selectedInstance.agent_id}</code>
+                      <button onClick={() => copyToClipboard(selectedInstance.agent_id)} aria-label="Copy agent ID" title="Copy agent ID" className="text-ink-muted hover:text-primary-600 dark:hover:text-primary-200 transition flex-shrink-0">
                         <i className="fas fa-copy text-[8px]" />
                       </button>
                     </div>
@@ -615,7 +616,7 @@ export default function InstancesPage() {
                     <button
                       onClick={() => handleUnregister(selectedInstance)}
                       disabled={selectedInstance.status?.state === 'online'}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-danger-600 hover:bg-danger-50 dark:hover:text-danger-300 dark:hover:bg-danger-900/30 transition disabled:opacity-20 disabled:cursor-not-allowed"
                       title="Remove instance"
                     >
                       <i className="fas fa-trash-alt text-[10px]" />
@@ -634,8 +635,8 @@ export default function InstancesPage() {
                       onClick={() => setActiveTab(tab.id)}
                       className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
                         activeTab === tab.id
-                          ? 'border-blue-500 text-blue-600'
-                          : 'border-transparent text-ink-faint hover:text-ink'
+                          ? 'border-primary-600 text-primary-700 dark:border-primary-300 dark:text-primary-200'
+                          : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
                       <i className={`${tab.icon} mr-1 text-[9px]`} />
@@ -668,8 +669,8 @@ export default function InstancesPage() {
                     <i className="fas fa-rocket text-blue-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">欢迎使用实例管理</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">当前还没有注册任何应用，请先部署并启动您的服务实例，系统将自动完成注册。</p>
-                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-faint">
+                  <p className="text-[11px] text-ink-muted leading-relaxed">当前还没有注册任何应用，请先部署并启动您的服务实例，系统将自动完成注册。</p>
+                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-muted">
                     <div className="flex items-center gap-1.5">
                       <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
                       <span>部署应用</span>
@@ -692,7 +693,7 @@ export default function InstancesPage() {
                     <i className="fas fa-sitemap text-amber-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">该应用下暂无服务</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">应用 <span className="font-semibold text-ink-muted">{apps.find(a => a.id === selectedAppId)?.name || selectedAppId}</span> 下还没有注册任何服务，请尝试选择其他应用或等待服务上线。</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">应用 <span className="font-semibold text-ink-muted">{apps.find(a => a.id === selectedAppId)?.name || selectedAppId}</span> 下还没有注册任何服务，请尝试选择其他应用或等待服务上线。</p>
                 </div>
               ) : emptyReason === 'no_instances' ? (
                 <div className="text-center max-w-xs">
@@ -700,7 +701,7 @@ export default function InstancesPage() {
                     <i className="fas fa-server text-green-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">该服务下暂无实例</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">服务 <span className="font-semibold text-ink-muted">{selectedServiceName}</span> 下目前没有在线实例，实例启动后将自动出现在列表中。</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">服务 <span className="font-semibold text-ink-muted">{selectedServiceName}</span> 下目前没有在线实例，实例启动后将自动出现在列表中。</p>
                 </div>
               ) : emptyReason === 'search_empty' ? (
                 <div className="text-center max-w-xs">
@@ -708,15 +709,15 @@ export default function InstancesPage() {
                     <i className="fas fa-search text-purple-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">没有匹配的实例</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">当前筛选条件下没有找到实例，请尝试调整搜索关键词或重置筛选条件。</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">当前筛选条件下没有找到实例，请尝试调整搜索关键词或重置筛选条件。</p>
                 </div>
               ) : (
                 <div className="text-center">
                   <div className="w-12 h-12 rounded-2xl bg-canvas flex items-center justify-center mx-auto mb-3">
-                    <i className="fas fa-mouse-pointer text-ink-faint text-lg" />
+                    <i className="fas fa-mouse-pointer text-ink-muted text-lg" />
                   </div>
-                  <p className="text-sm text-ink-faint font-medium">选择一个实例</p>
-                  <p className="text-[10px] text-ink-faint mt-1">查看详情、管理任务等</p>
+                  <p className="text-sm text-ink-muted font-medium">选择一个实例</p>
+                  <p className="text-[10px] text-ink-muted mt-1">查看详情、管理任务等</p>
                 </div>
               )}
             </div>
@@ -728,7 +729,7 @@ export default function InstancesPage() {
       {terminalInstance && (
         <Suspense fallback={
           <div className="fixed inset-4 z-[80] bg-gray-900 rounded-xl shadow-2xl flex items-center justify-center">
-            <div className="text-ink-faint flex items-center gap-3">
+            <div className="text-ink-muted flex items-center gap-3">
               <i className="fas fa-spinner fa-spin text-xl" />
               <span className="text-sm">Loading terminal...</span>
             </div>
@@ -770,11 +771,11 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
         <div className={`p-3 rounded-lg border ${
           !!instance.arthas_tunnel_agent_id
             ? 'bg-purple-50/50 border-purple-200/60'
-            : 'bg-canvas border-gray-100'
+            : 'bg-canvas border-line'
         }`}>
           <div className="flex items-center gap-2.5">
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-              !!instance.arthas_tunnel_agent_id ? 'bg-purple-100 text-purple-600' : 'bg-canvas text-ink-faint'
+              !!instance.arthas_tunnel_agent_id ? 'bg-purple-100 text-purple-600' : 'bg-canvas text-ink-muted'
             }`}>
               <i className="fas fa-bug text-xs" />
             </div>
@@ -803,7 +804,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
                 )}
               </div>
               {instance.ops_revision_applied && (
-                <div className="mt-1 text-[10px] text-ink-faint">
+                <div className="mt-1 text-[10px] text-ink-muted">
                   Ops revision: {instance.ops_revision_applied}
                 </div>
               )}
@@ -818,15 +819,15 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
         {Object.keys(instance.labels || {}).length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
             {Object.entries(instance.labels || {}).map(([key, val]) => (
-              <div key={key} className="p-2 bg-canvas rounded-lg border border-gray-100 overflow-hidden">
-                <div className="text-[9px] text-ink-faint font-mono truncate">{key}</div>
+              <div key={key} className="p-2 bg-canvas rounded-lg border border-line overflow-hidden">
+                <div className="text-[9px] text-ink-soft font-mono truncate">{key}</div>
                 <div className="text-[11px] font-medium text-ink-soft mt-0.5 truncate">{val}</div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-ink-faint bg-canvas border border-gray-100 rounded-lg p-3 text-center">
-            <i className="fas fa-inbox text-gray-200 text-sm block mb-1" />
+          <div className="text-[11px] text-ink-muted bg-canvas border border-line rounded-lg p-3 text-center">
+            <i className="fas fa-inbox text-ink-muted text-sm block mb-1" />
             No metadata
           </div>
         )}
@@ -836,35 +837,35 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
       <section>
         <SectionTitle icon="fas fa-clock" title="Lifecycle" />
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Start Time</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Start Time</p>
             <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.start_time)}</p>
             {instance.start_time > 0 && (
-              <p className="text-[10px] text-blue-600 mt-0.5 font-medium">up {formatUptime(instance.start_time)}</p>
+              <p className="text-[10px] text-primary-700 dark:text-primary-200 mt-0.5 font-medium">up {formatUptime(instance.start_time)}</p>
             )}
           </div>
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Registered At</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Registered At</p>
             <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.registered_at)}</p>
           </div>
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Last Heartbeat</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Last Heartbeat</p>
             <p className="text-[11px] text-ink-soft">{formatTimestamp(instance.last_heartbeat)}</p>
-            <p className="text-[10px] text-green-600 mt-0.5 font-medium">{formatRelativeTime(instance.last_heartbeat)}</p>
+            <p className="text-[10px] text-success-700 dark:text-success-200 mt-0.5 font-medium">{formatRelativeTime(instance.last_heartbeat)}</p>
           </div>
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Status</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Status</p>
             <div className="flex items-center gap-1.5 mt-1">
               <div className="relative flex h-2 w-2">
                 {instance.status?.state === 'online' && (
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
                 )}
                 <span className={`relative inline-flex rounded-full h-2 w-2 ${
-                  instance.status?.state === 'online' ? 'bg-green-500' : 'bg-gray-400'
+                  instance.status?.state === 'online' ? 'bg-success-500' : 'bg-line-strong'
                 }`} />
               </div>
               <span className={`text-[11px] font-bold ${
-                instance.status?.state === 'online' ? 'text-green-600' : 'text-ink-muted'
+                instance.status?.state === 'online' ? 'text-success-700 dark:text-success-200' : 'text-ink-muted'
               }`}>
                 {instance.status?.state === 'online' ? 'Online' : 'Offline'}
               </span>
@@ -880,7 +881,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
 
 function SectionTitle({ icon, title }: { icon: string; title: string }) {
   return (
-    <h4 className="text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2 flex items-center gap-1.5">
+    <h4 className="text-[10px] font-bold text-ink-muted uppercase tracking-widest mb-2 flex items-center gap-1.5">
       <i className={`${icon} text-[8px]`} /> {title}
     </h4>
   );
@@ -890,11 +891,11 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
 
 function InfoCard({ label, value, mono = false, onCopy }: { label: string; value: string; mono?: boolean; onCopy?: () => void }) {
   return (
-    <div className="bg-canvas p-2.5 rounded-lg border border-gray-100 group">
+    <div className="bg-canvas p-2.5 rounded-lg border border-line group">
       <div className="flex items-center justify-between">
-        <p className="text-[9px] font-bold text-ink-faint uppercase">{label}</p>
+        <p className="text-[9px] font-bold text-ink-muted uppercase">{label}</p>
         {onCopy && (
-          <button onClick={onCopy} className="text-ink-faint hover:text-blue-500 transition opacity-0 group-hover:opacity-100">
+          <button onClick={onCopy} aria-label="Copy" title="Copy" className="text-ink-muted hover:text-primary-600 dark:hover:text-primary-200 transition opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary-500">
             <i className="fas fa-copy text-[8px]" />
           </button>
         )}

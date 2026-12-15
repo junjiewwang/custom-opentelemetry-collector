@@ -5967,3 +5967,92 @@ builder cache 回收 12.4GB；`/data1` 28%（677G 可用），Ingress 200、pod 
   未动共享 toast 语义；其它页面使用 `SearchableSelect` 的占位符同步受益。
 - `InstancesPage`/`InstanceTasksTab` 仍有 `text-ink-faint` 9px 标签，本批未逐页收敛。
 - 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。
+
+## 第八十九批：Instances 与 Tasks 页签的精细打磨（窄屏、小字、状态色、失败文案）
+
+### 起因
+
+继续严苛，追第 88 批明确留下的「`InstancesPage`/`InstanceTasksTab` 未逐页收敛」边界。
+用 `/tmp/b94-audit.mjs`、`/tmp/b94-tasks.mjs` 在真实 Ingress 注入 3 个含 120 字符
+不可断 agent id/主机名/标签的实例与 1 个任务，按 390/768/1600 三档视口、深浅两套
+主题逐项审计几何、WCAG 对比度、可访问名称、加载/失败态与页签交互：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 下详情栏只剩 92px | 左栏固定 `w-64`，右栏 `l:282 r:374 w:92` 而 `scrollWidth:156`，被 `overflow-hidden` 裁掉；768/1600 才正常 |
+| 8–11px 小字大面积不达 AA | 亮色 30 处 / 暗色 28 处低于 4.5：`text-gray-200` 分隔符 1.14、`text-ink-faint` 字段标签/IP/相对时间 2.45（暗色 3.75）、`text-green-600` 状态 3.15、`text-blue-600` 运行时长 3.45、计数 `font-bold tabular-nums` 3.07；`border-gray-100` 在深色仍是 `rgb(243,244,246)` 亮线 |
+| 两个图标按钮没有可访问名称 | 搜索框无 `aria-label`/`id`/label；Agent ID 复制按钮和详情项复制按钮只有 `<i>` 图标 |
+| 失败 toast 是英文技术细节 | 500 后 `Failed to load instances: boom`，加载期间 `aria-busy:0`；services/apps/remove/copy 也有同类英文拼接 |
+| Tasks 页签 9px 标签同样不达标 | `text-[9px] text-ink-faint` 的 `-`/Started/Completed 等 2.45/3.75，状态 chip 3.15；41 处 faint 与 8 处 `border-gray-100` |
+| 经得起检查 | `loadInstances` 已有 `loadGenRef` generation counter 防竞态；`apiClient` 对相同 GET 做在途去重，两次同参刷新只发 1 个请求 |
+
+### 改动
+
+- `src/pages/InstancesPage.tsx`：主体 `flex flex-col gap-2.5 lg:flex-row`，
+  左栏 `w-full max-h-[45vh] lg:w-64 lg:max-h-none`；39 处 `text-ink-faint`→
+  `text-ink-muted`、次要行/分隔符→`text-ink-soft`，蓝/绿/红/灰/琥珀/紫改
+  `primary`/`success`/`danger`/`warning`/`line` 语义令牌并补深色变体，
+  `border-gray-*`→`border-line`，选中名→`text-primary-700 dark:text-primary-200`；
+  搜索框 `aria-label="Search instances"`，复制按钮补 `aria-label`/`title` 与
+  `focus-visible` 焦点环；根容器 `aria-busy`；5 处失败/复制 toast 改中文可操作文案，
+  不再拼后端 message，移除不再使用的 `ApiError` 类型导入。
+- `src/components/InstanceTasksTab.tsx`：41 处 faint→muted、8 处
+  `border-gray-100`→`border-line`，任务状态色/错误文案/复制链接改语义色并补深色变体，
+  JSON 深色代码面板保持原样。
+- `tests/verify.spec.ts`：新增 4 例（深浅色小字与状态色、窄屏堆叠与控件可访问名、
+  中文失败文案/加载态/重试、Tasks 页签深浅色与窄屏），共 137 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 入口 chunk 部署证据 | 正向 `index-CTq1GD5H.js` 含「实例列表加载失败，请重试」；扰动版 `index-BLX6fWvR.js` 为 0 且含 `Failed to load instances` 3 命中 |
+| Playwright（Ingress） | **137/137 通过**（133 + 新增 4 例） |
+| 真实页面护栏 `/tmp/b94-verify.mjs` | **7/7**：T1 深浅色 0 处 <4.5、状态色 `success-700`/`success-200`；T2 三档视口无裁切、窄屏两栏各 ≥300px；T3 搜索/复制按钮可访问名与 Tab 可达；T4 中文失败文案 + `aria-busy` + 重试恢复；T5 窄屏搜索/选中/清空；T6 骨架屏与空态；T7 Tasks 页签深浅色/390px 小字达 AA |
+| 回归护栏（20 个） | 第 61 批 9/9、72 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 4 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认扰动上线：
+
+- 护栏 T1–T4 在预期断言处精确失败：T1 复现 1.14/2.36/2.45 长串低对比度；
+  T2 找不到堆叠容器（`cols:[]`）；T3 `input:null`、`untitled:2`、`reached:false`；
+  T4 `during.busy:0` 与英文 toast；T5 因找不到带可访问名的搜索框超时而提前终止，
+  后面两项不算通过。
+- 定向 e2e **4 failed**：4 个新增用例各红一次。
+- 恢复后：护栏 7/7、20 个回归护栏、Playwright **137/137**、assets 一致、
+  入口 chunk 回到 `index-CTq1GD5H.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- Tasks 页签审计第一版用 `getByRole('button',{name:'Tasks',exact:true})`，按钮实际带
+  图标/计数文本而定位超时；改为按文本过滤取最后一个按钮。
+- 审计 JSON 打印用 `.slice(0,2600)` 截断，Python 解析报 `JSONDecodeError`；
+  改为直接从 `fails` 字段提取，不影响审计结论。
+- 第一次定向 e2e 2 例失败：夹具把 `/apps/app-1/services` 也回成 apps 列表，
+  导致 services 为空、实例列表不渲染；补齐服务 fixture 后搜索断言才有效。
+  另一例把「0」的 Offline 计数 chip 当成竞态触发器（自然筛出 0 行），随后尝试
+  两次同参 Refresh 做竞态又撞上 `apiClient` 的 GET 在途去重（只发 1 个请求）——
+  这两步都是工具口径错误，最终删除该竞态断言，改为如实记录既有 `loadGenRef`
+  与 GET 去重属于正常实现。
+- 失败 toast 在刷新成功后仍出现在文本里，是 `ToastContext` 3s 自动消失的正常时序，
+  不是残留状态。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 10.1GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 窄屏堆叠后左实例列表限高 `45vh`，右详情占剩余高度；两栏独立滚动，
+  不新增移动端抽屉或切换按钮。
+- `InstanceTasksTab` 的 JSON 展示仍是 `bg-gray-900 text-blue-300` 深色代码面板，
+  未改其主题；创建任务弹窗只收敛了小字/边框/必填标记的颜色，未逐项审计表单交互。
+- 共享 `ToastContext` 仍无 `role=alert`/`aria-live`；本批只改 Instances 的中文文案。
+- 其它页面残留的 `text-ink-faint` 沿用既有口径；Tempo 兼容端点、后端参数、
+  存储键与 API 契约未动；没有新增功能。

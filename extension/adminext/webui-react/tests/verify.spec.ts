@@ -4415,3 +4415,180 @@ test('Services 页失败文案、加载态与就地重试', async ({ page }) => 
   await expect(page.locator('button').filter({ hasText: /service-name-that-is-extremely-long/ }).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 });
+
+/** Instances 页夹具：长 agent id / 主机名 / 标签，覆盖深浅色与窄屏。 */
+const INSTANCES_LONG = 'A'.repeat(120);
+const INSTANCES_APPS = { apps: [{ id: 'app-1', name: 'alpha' }, { id: 'app-2', name: 'beta' }], total: 2 };
+const INSTANCES_FIXTURE = [1, 2, 3].map(i => ({
+  agent_id: 'agent-' + i + '-' + INSTANCES_LONG, app_id: 'app-1', app_name: 'alpha',
+  service_name: 'service-' + INSTANCES_LONG, hostname: 'host-' + i + '-' + INSTANCES_LONG,
+  ip: '10.0.0.' + i, version: '1.2.3', pid: 1000 + i, start_time: Date.now() - 3600000,
+  labels: { env: 'prod', zone: 'zone-' + INSTANCES_LONG }, status: { state: 'online' },
+  registered_at: Date.now() - 7200000, last_heartbeat: Date.now(),
+}));
+async function mockInstances(page: Page) {
+  await page.route('**/api/v2/instances**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/instances') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ instances: INSTANCES_FIXTURE, total: INSTANCES_FIXTURE.length }) });
+    }
+    if (u.pathname === '/api/v2/instances/stats') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"total":3,"online":3,"offline":0,"by_app":{"app-1":3},"by_service":{}}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/api/v2/apps**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ app_id: 'app-1', services: [
+          { id: 's1', app_id: 'app-1', service_name: 'service-' + INSTANCES_LONG,
+            description: '', tags: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-14T00:00:00Z',
+            instance_count: 3, online_count: 3 },
+        ], total: 1 }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(INSTANCES_APPS) });
+  });
+  await page.route('**/api/v2/tasks**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"tasks":[],"has_more":false}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+}
+
+/** Instances 页 8–11px 小字在深浅色都达到 AA，状态徽标用语义色。 */
+test('Instances 页深浅色小字与状态色收敛', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await mockInstances(page);
+  await page.goto('/ui/instances');
+  await expect(page.getByRole('textbox', { name: 'Search instances' })).toBeVisible({ timeout: 15_000 });
+  const fails = () => page.evaluate(() => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element) => {
+      let n: Element | null = e;
+      while (n) {
+        const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+        n = n.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    return [...document.querySelectorAll('span,button,label,p,h3,h4,code,div')]
+      .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+      .map(e => {
+        const fg = parse(getComputedStyle(e).color);
+        if (!fg) return null;
+        const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a);
+        return { t: e.textContent?.trim().slice(0, 30), r: (x + 0.05) / (y + 0.05) };
+      }).filter(x => x && x.r < 4.5);
+  });
+  expect(await fails()).toEqual([]);
+  expect(await page.locator('div.flex-1.flex.flex-col.gap-2\\.5 [class*="text-ink-faint"]').count()).toBe(0);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(t => localStorage.setItem('userTheme', t), theme);
+    await page.goto('/ui/instances');
+    await expect(page.getByRole('textbox', { name: 'Search instances' })).toBeVisible({ timeout: 15_000 });
+    expect(await fails()).toEqual([]);
+  }
+});
+
+/** 窄屏两栏堆叠、搜索可访问名与复制按钮键盘可达。 */
+test('Instances 页窄屏堆叠与控件可访问名', async ({ page }) => {
+  await signIn(page);
+  await mockInstances(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/instances');
+    await expect(page.getByRole('textbox', { name: 'Search instances' })).toBeVisible({ timeout: 15_000 });
+    const geom = await page.evaluate(() => {
+      const host = [...document.querySelectorAll('div')].find(e => (e.className || '').toString().includes('flex-1 flex flex-col gap-2.5'));
+      const iw = innerWidth;
+      return { iw, sw: document.documentElement.scrollWidth,
+        cols: host ? [...host.children].map(e => Math.round(e.getBoundingClientRect().width)) : [],
+        wide: [...document.querySelectorAll('*')].filter(e => {
+          const r = e.getBoundingClientRect();
+          if (!(r.width > 0 && r.left >= 0 && r.right > iw + 2)) return false;
+          let n: Element | null = e;
+          while (n) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'hidden') return false; n = n.parentElement; }
+          return true;
+        }).length };
+    });
+    expect(geom.sw).toBeLessThanOrEqual(geom.iw);
+    expect(geom.wide).toBe(0);
+    expect(geom.cols.length).toBe(2);
+    expect(Math.min(...geom.cols)).toBeGreaterThanOrEqual(width < 1024 ? 300 : 250);
+  }
+  await expect(page.getByRole('button', { name: 'Copy agent ID' })).toHaveCount(1);
+  const search = page.getByRole('textbox', { name: 'Search instances' });
+  await search.fill('host-2');
+  await page.waitForTimeout(250);
+  await expect(page.locator('button').filter({ hasText: /host-2/ })).toHaveCount(1);
+});
+
+/** 失败文案/加载态/就地重试，以及既有 generation 防竞态不退化。 */
+test('Instances 页中文失败文案、加载态与竞态收敛', async ({ page }) => {
+  await signIn(page);
+  await mockInstances(page);
+  let fail = true;
+  await page.route('**/api/v2/instances**', async route => {
+    if (new URL(route.request().url()).pathname !== '/api/v2/instances') return route.continue();
+    if (fail) await new Promise(r => setTimeout(r, 700));
+    return fail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ instances: INSTANCES_FIXTURE, total: INSTANCES_FIXTURE.length }) });
+  });
+  await page.goto('/ui/instances');
+  await expect(page.locator('[aria-busy="true"]')).toBeVisible();
+  await expect(page.getByText('实例列表加载失败，请重试')).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator('body').innerText()).not.toMatch(/Failed to load instances|boom/);
+  fail = false;
+  await page.locator('button[title="Refresh"]').click();
+  await expect(page.locator('button').filter({ hasText: /host-1/ }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+});
+
+/** Tasks 页签的 9px 标签与状态色在深浅色/窄屏达 AA。 */
+test('Instance Tasks 页签小字与状态色可读', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await mockInstances(page);
+  await page.route('**/api/v2/tasks**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ tasks: [{ task_id: 'task-1-' + INSTANCES_LONG, agent_id: INSTANCES_FIXTURE[0]!.agent_id,
+      task_type: 'diagnose', status: 'completed', created_at_millis: Date.now() - 60000 }], has_more: false }) }));
+  for (const width of [390, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/instances');
+    await page.locator('button').filter({ hasText: /Tasks/ }).last().click();
+    await expect(page.getByText('1 tasks')).toBeVisible({ timeout: 15_000 });
+    const d = await page.evaluate(() => {
+      const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+      const lum = (c: number[]) => {
+        const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+      };
+      const bg = (e: Element) => {
+        let n: Element | null = e;
+        while (n) {
+          const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+          if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+          n = n.parentElement;
+        }
+        return [255, 255, 255];
+      };
+      const iw = innerWidth;
+      return { fails: [...document.querySelectorAll('span,button,label,p,h3,h4,code,div')]
+        .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+        .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0; const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+        .filter(r => r < 4.5), sw: document.documentElement.scrollWidth, iw };
+    });
+    expect(d.fails).toEqual([]);
+    expect(d.sw).toBeLessThanOrEqual(d.iw);
+  }
+});
