@@ -4,7 +4,7 @@
  * 参照 AppsPage 的交互模式：表格 + 创建/编辑模态框 + Key 管理模态框。
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Tabs } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { cn } from '@/lib/utils';
 import type { Tenant, TenantAPIKey, TenantObservabilityQueryConfig } from '@/types/api';
 
@@ -41,11 +42,55 @@ const emptyQueryValues = (): Record<QueryLimitKey, string> => ({
   traces: '', logs: '', log_context_lines: '',
 });
 
+/** 后端错误信封里的可读文案才展示；客户端/网络异常统一收敛为可操作文案。 */
+const readableError = (e: unknown, fallback: string): string => {
+  const err = e as { status?: number; message?: string };
+  return typeof err.status === 'number' && err.message && err.message !== 'Request failed'
+    ? err.message
+    : fallback;
+};
+
+/** 模态键盘边界：初始焦点、Tab 循环、Esc 关闭、关闭后归还焦点。 */
+function useDialogKeyboard(open: boolean, onClose: () => void) {
+  const restoreRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    restoreRef.current = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    const focusables = () => [...(dialog?.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    ) ?? [])].filter(e => !e.hasAttribute('disabled') && e.getBoundingClientRect().width > 0);
+    const raf = requestAnimationFrame(() => (focusables()[0] ?? dialog)?.focus());
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+      if (e.key !== 'Tab') return;
+      const list = focusables();
+      if (list.length === 0) { e.preventDefault(); dialog?.focus(); return; }
+      const first = list[0]!;
+      const last = list[list.length - 1]!;
+      const active = document.activeElement;
+      if (!dialog?.contains(active)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = previousOverflow;
+      restoreRef.current?.focus();
+    };
+  }, [open, onClose]);
+}
+
 export default function TenantsPage() {
   const { showToast } = useToast();
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   // 创建 / 编辑模态框
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -72,17 +117,24 @@ export default function TenantsPage() {
   const [keyLogRead, setKeyLogRead] = useState(false);
   const [newPlainKey, setNewPlainKey] = useState<string | null>(null);
 
+  const closeForm = useCallback(() => { setShowCreateModal(false); setEditTenant(null); }, []);
+  const closeKeys = useCallback(() => { setKeysTenant(null); setNewPlainKey(null); }, []);
+  const formOpen = showCreateModal || !!editTenant;
+  useDialogKeyboard(formOpen, closeForm);
+  useDialogKeyboard(!!keysTenant, closeKeys);
+
   const loadTenants = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       setTenants(await apiClient.getTenants());
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to load tenants', 'error');
+    } catch {
+      // 列表加载失败不把后端技术细节推给用户，也不落到「无租户」的误导空态。
+      setLoadError('租户列表加载失败，请重试');
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     loadTenants();
@@ -135,7 +187,7 @@ export default function TenantsPage() {
 
   const submitCreate = async () => {
     if (!formName.trim()) {
-      showToast('Tenant name is required', 'error');
+      showToast('租户名称不能为空', 'error');
       return;
     }
     try {
@@ -144,14 +196,13 @@ export default function TenantsPage() {
       setShowCreateModal(false);
       loadTenants();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to create tenant', 'error');
+      showToast(readableError(e, '租户创建失败，请重试'), 'error');
     }
   };
 
   const submitEdit = async () => {
     if (!editTenant || !formName.trim()) {
-      showToast('Tenant name is required', 'error');
+      showToast('租户名称不能为空', 'error');
       return;
     }
     let observabilityQuery: TenantObservabilityQueryConfig | undefined;
@@ -161,13 +212,13 @@ export default function TenantsPage() {
         if (formQueryDefaults[field.key]) continue;
         const raw = formQueryValues[field.key].trim();
         if (!raw) {
-          showToast(`${field.label} is required when not inheriting`, 'error');
+          showToast(`${field.label} 未继承时必须填写`, 'error');
           return;
         }
         if (field.kind === 'number') {
           const parsed = Number(raw);
           if (!Number.isInteger(parsed) || parsed <= 0) {
-            showToast(`${field.label} must be a positive integer`, 'error');
+            showToast(`${field.label} 必须为正整数`, 'error');
             return;
           }
           Object.assign(overrides, { [field.key]: parsed });
@@ -191,8 +242,7 @@ export default function TenantsPage() {
       setEditTenant(null);
       loadTenants();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to update tenant', 'error');
+      showToast(readableError(e, '租户更新失败，请重试'), 'error');
     }
   };
 
@@ -203,8 +253,7 @@ export default function TenantsPage() {
       showToast('Tenant deleted', 'success');
       loadTenants();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to delete tenant', 'error');
+      showToast(readableError(e, '租户删除失败，请重试'), 'error');
     }
   };
 
@@ -225,8 +274,7 @@ export default function TenantsPage() {
     try {
       setKeys(await apiClient.getTenantKeys(t.id));
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to load keys', 'error');
+      showToast(readableError(e, '密钥列表加载失败，请重试'), 'error');
     } finally {
       setKeysLoading(false);
     }
@@ -234,7 +282,7 @@ export default function TenantsPage() {
 
   const createKey = async () => {
     if (!keysTenant || !keyName.trim()) {
-      showToast('Key name is required', 'error');
+      showToast('密钥名称不能为空', 'error');
       return;
     }
     const scopes: string[] = [];
@@ -253,8 +301,7 @@ export default function TenantsPage() {
       setKeyName('');
       setKeys(await apiClient.getTenantKeys(keysTenant.id));
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to create key', 'error');
+      showToast(readableError(e, '密钥创建失败，请重试'), 'error');
     }
   };
 
@@ -265,8 +312,7 @@ export default function TenantsPage() {
       showToast('Key revoked', 'success');
       setKeys(await apiClient.getTenantKeys(keysTenant.id));
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to revoke key', 'error');
+      showToast(readableError(e, '密钥撤销失败，请重试'), 'error');
     }
   };
 
@@ -277,7 +323,7 @@ export default function TenantsPage() {
   // ========================================================================
 
   return (
-    <div className="p-6">
+    <div className="p-6" aria-busy={loading || undefined}>
       <PageHeader
         title="Tenants"
         icon="fas fa-users"
@@ -289,9 +335,18 @@ export default function TenantsPage() {
         }
       />
 
+      {loadError && (
+        <div className="mb-4 flex flex-wrap items-center gap-2" data-slot="tenants-load-error">
+          <div className="min-w-[12rem] flex-1">
+            <ErrorBanner>{loadError}</ErrorBanner>
+          </div>
+          <Button variant="outline" onClick={() => void loadTenants()}>重试</Button>
+        </div>
+      )}
+
       {loading ? (
-        <div className="text-ink-muted text-sm">Loading tenants…</div>
-      ) : tenants.length === 0 ? (
+        <div role="status" className="text-ink-muted text-sm">Loading tenants…</div>
+      ) : loadError ? null : tenants.length === 0 ? (
         <EmptyState title="No tenants" description="Create a tenant to start grouping apps for isolation." />
       ) : (
         <div className="bg-surface rounded-lg shadow overflow-x-auto">
@@ -306,12 +361,12 @@ export default function TenantsPage() {
                 <th className="px-4 py-3 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-line">
               {tenants.map(t => (
                 <tr key={t.id} className="hover:bg-canvas">
                   <td className="px-4 py-3">
                     <div className="font-medium text-ink">{t.name}</div>
-                    <div className="text-xs text-ink-faint">{t.description || '—'}</div>
+                    <div className="text-xs text-ink-muted">{t.description || '—'}</div>
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-ink-muted">{t.id}</td>
                   <td className="px-4 py-3">
@@ -335,13 +390,13 @@ export default function TenantsPage() {
                   </td>
                   <td className="px-4 py-3 text-ink-muted">{formatDate(t.created_at)}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
-                    <button onClick={() => openKeys(t)} className="text-blue-600 hover:underline mr-3">
+                    <button onClick={() => openKeys(t)} className="text-primary-700 hover:underline dark:text-primary-200 mr-3">
                       Keys
                     </button>
                     <button onClick={() => openEdit(t)} className="text-ink-soft hover:underline mr-3">
                       Edit
                     </button>
-                    <button onClick={() => deleteTenant(t)} className="text-red-600 hover:underline">
+                    <button onClick={() => deleteTenant(t)} className="text-danger-700 hover:underline dark:text-danger-300">
                       Delete
                     </button>
                   </td>
@@ -353,12 +408,13 @@ export default function TenantsPage() {
       )}
 
       {/* ── 创建 / 编辑模态框 ── */}
-      {(showCreateModal || editTenant) && (
+      {formOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
           <Card
             role="dialog"
             aria-modal="true"
             aria-label={editTenant ? 'Edit tenant' : 'New tenant'}
+            tabIndex={-1}
             className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden"
           >
             <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
@@ -383,7 +439,7 @@ export default function TenantsPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Close dialog"
-                  onClick={() => { setShowCreateModal(false); setEditTenant(null); }}
+                  onClick={closeForm}
                 >
                   <span aria-hidden="true" className="text-lg leading-none">×</span>
                 </Button>
@@ -522,7 +578,7 @@ export default function TenantsPage() {
               <div className="flex gap-2">
                 <Button
                   variant="outline"
-                  onClick={() => { setShowCreateModal(false); setEditTenant(null); }}
+                  onClick={closeForm}
                 >
                   Cancel
                 </Button>
@@ -537,34 +593,42 @@ export default function TenantsPage() {
 
       {/* ── Key 管理模态框 ── */}
       {keysTenant && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-surface rounded-lg shadow-xl w-[560px] p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`API keys — ${keysTenant.name}`}
+            tabIndex={-1}
+            className="max-h-[88vh] w-full max-w-[560px] overflow-y-auto rounded-lg bg-surface p-4 shadow-xl sm:p-6"
+          >
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">
-                API Keys — <span className="text-blue-600">{keysTenant.name}</span>
+                API Keys — <span className="text-primary-700 dark:text-primary-200">{keysTenant.name}</span>
               </h2>
-              <button onClick={() => setKeysTenant(null)} className="text-ink-muted hover:text-ink text-xl">
-                ×
+              <button onClick={closeKeys} aria-label="Close dialog" className="text-ink-muted hover:text-ink text-xl">
+                <span aria-hidden="true">×</span>
               </button>
             </div>
 
             {/* 新建 key */}
-            <div className="flex items-end gap-2 mb-4 pb-4 border-b">
+            <div className="flex flex-wrap items-end gap-2 mb-4 pb-4 border-b border-line">
               <div className="flex-1">
-                <label className="block text-xs text-ink-soft mb-1">Key name</label>
+                <label htmlFor="key-name" className="block text-xs text-ink-muted mb-1">Key name</label>
                 <input
+                  id="key-name"
                   value={keyName}
                   onChange={e => setKeyName(e.target.value)}
-                  className="w-full border rounded px-3 py-1.5 text-sm"
+                  className="w-full rounded border border-line bg-surface px-3 py-1.5 text-sm"
                   placeholder="e.g. Grafana Tempo"
                 />
               </div>
               <div>
-                <label className="block text-xs text-ink-soft mb-1">Type</label>
+                <label htmlFor="key-type" className="block text-xs text-ink-muted mb-1">Type</label>
                 <select
+                  id="key-type"
                   value={keyType}
                   onChange={e => setKeyType(e.target.value as 'tk' | 'ok')}
-                  className="border rounded px-2 py-1.5 text-sm"
+                  className="rounded border border-line bg-surface px-2 py-1.5 text-sm"
                 >
                   <option value="tk">tk (tenant)</option>
                   <option value="ok">ok (operator)</option>
@@ -575,7 +639,7 @@ export default function TenantsPage() {
 
             {/* Scopes —— tk_ keys need explicit read scopes for query tools */}
             <div className="mb-4 -mt-1">
-              <div className="text-xs text-ink-soft mb-1">
+              <div className="text-xs text-ink-muted mb-1">
                 Scopes (tk_ keys only; super / ok_ keys are unrestricted)
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -585,7 +649,7 @@ export default function TenantsPage() {
                   ['trace:read', keyTraceRead, setKeyTraceRead],
                   ['log:read', keyLogRead, setKeyLogRead],
                 ] as const).map(([label, checked, setter]) => (
-                  <label key={label} className="flex items-center gap-1.5 text-xs text-ink-soft">
+                  <label key={label} className="flex items-center gap-1.5 text-xs text-ink-muted">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -600,8 +664,8 @@ export default function TenantsPage() {
 
             {/* 一次性明文 key */}
             {newPlainKey && (
-              <div className="mb-4 p-3 bg-yellow-50 border border-yellow-300 rounded text-sm">
-                <div className="font-medium text-yellow-800 mb-1">Copy this key now — it won't be shown again:</div>
+              <div className="mb-4 p-3 bg-warning-50 border border-warning-200 rounded text-sm dark:bg-warning-900/30 dark:border-warning-800">
+                <div className="font-medium text-warning-700 mb-1 dark:text-warning-200">Copy this key now — it won't be shown again:</div>
                 <code className="block font-mono text-xs break-all bg-surface p-2 rounded">{newPlainKey}</code>
               </div>
             )}
@@ -610,7 +674,7 @@ export default function TenantsPage() {
             {keysLoading ? (
               <div className="text-sm text-ink-muted">Loading keys…</div>
             ) : keys.length === 0 ? (
-              <div className="text-sm text-ink-faint">No API keys yet.</div>
+              <div className="text-sm text-ink-muted">No API keys yet.</div>
             ) : (
               <table className="w-full text-sm">
                 <thead className="text-left text-ink-muted text-xs">
@@ -622,7 +686,7 @@ export default function TenantsPage() {
                     <th className="py-2 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-line">
                   {keys.map(k => (
                     <tr key={k.id}>
                       <td className="py-2">{k.name}</td>
@@ -637,7 +701,7 @@ export default function TenantsPage() {
                       </td>
                       <td className="py-2 text-right">
                         {k.status === 'active' && (
-                          <button onClick={() => revokeKey(k)} className="text-red-600 hover:underline text-xs">
+                          <button onClick={() => revokeKey(k)} className="text-danger-700 hover:underline dark:text-danger-300 text-xs">
                             Revoke
                           </button>
                         )}

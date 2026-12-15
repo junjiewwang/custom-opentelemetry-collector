@@ -6139,3 +6139,104 @@ builder cache 回收 10.11GB；`/data1` 28%（677G 可用），Ingress 200、pod
   沿用图表既有英文加载文案；`TimeSeriesChart` 本身未改。
 - 共享 `ErrorBanner` 只改关闭按钮颜色；其它调用方的横幅正文契约不变。
 - 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。
+
+## 第九十一批：Tenants 页失败态、模态键盘与小字对比度收敛
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"换到 **Tenants 管理页**。用
+`/tmp/b96-audit.mjs`、`/tmp/b96-modal.mjs`、`/tmp/b96-keys.mjs`、`/tmp/b96-keys2.mjs`
+在真实 Ingress 按 390/768/1600 三档视口、深浅两套主题做几何/对比度/可访问名/失败态/交互审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 列表加载失败被误报成「无租户」 | `/api/v2/tenants` 500（`boom-tenants`）→ 技术串直接进 toast、`alerts:[]`、`busy:0`、随后 `No tenants` 空态；**没有任何重试控件**（审计里的 `.click().catch()` 吞掉缺失定位符，`after.rows:0`） |
+| 创建/编辑模态没有焦点边界 | 390 与 1600 打开后 `activeInDialog:false`、`tabIndex:null`；首个 Tab 才进对话框，5 次 Tab 后焦点逃到 `BODY`/侧栏；`TenantsPage` 无 `Escape`/`keydown`/`tabIndex` 处理（共享 `Modal.tsx` 也只做 Esc + 锁滚动，本页用的是两个自绘模态） |
+| Keys 模态连对话框语义都没有 | `[role="dialog"]` 0 个；`w-[560px]` 在 390 被压到 `w:390, l:0`（贴边、无 `max-h`）；关闭 `×` 无 `aria-label`；`Key name`/`Type` 的 `<label>` 无 `htmlFor`，原生 input/select `labels:0` |
+| 深浅色小字不达 AA | 浅色 `text-xs text-ink-faint` 描述 2.56；暗色描述 3.07、`Keys` 蓝链 2.83、`Delete` 红链 3.03；`divide-gray-100`、`text-blue-600`、`text-red-600`、`bg-yellow-50` 等仍是硬编码色 |
+| 经得起检查的部分 | 三档视口 0 处越界（唯一的 `div.overflow-x-auto` 表格滚动容器 `sw:2010` 是设计内横向滚动）；基础页无未命名按钮；`+ New Tenant`/`Keys`/`Edit`/`Delete` 交互可用；后端错误信封的可读 `message` 应保留 |
+
+### 改动
+
+- `src/pages/TenantsPage.tsx`：新增 `loadError`，`loadTenants` 失败只写
+  「租户列表加载失败，请重试」，成功清空；复用共享 `ErrorBanner` 出 `role="alert"`
+  并配一个就地「重试」按钮，失败分支不再落到 `No tenants`；加载态补 `role="status"`、
+  根容器 `aria-busy`。
+- 同源收敛失败文案：抽出 `readableError(e, fallback)`，CRUD/密钥操作仍展示后端错误信封的
+  可读 `message`（如 `tenant is not empty`），客户端/网络异常与校验提示统一中文可操作文案
+  （`Failed to fetch`/`Failed to create tenant` 不再直接上屏）。
+- 新增 `useDialogKeyboard(open, onClose)`（镜像 `DetailDrawer` 既有焦点陷阱口径）：
+  `requestAnimationFrame` 把初始焦点放入对话框、`Tab`/`Shift+Tab` 在首尾循环、Esc 关闭、
+  关闭后归还焦点并恢复 `document.body.style.overflow`；两个自绘模态共用，
+  `onClose` 用 `useCallback` 保持稳定，避免每次渲染重跑 effect。
+- 模态语义与窄屏：创建/编辑 `Card` 加 `tabIndex={-1}`；Keys 模态加
+  `role="dialog" aria-modal="true" aria-label="API keys — <租户>"`，外层 `p-4`、
+  卡片 `max-h-[88vh] w-full max-w-[560px] overflow-y-auto`，`×` 加 `aria-label`，
+  `Key name`/`Type` 补 `htmlFor`/`id`；新建行改 `flex-wrap`，一次性明文提示改
+  `warning` 语义令牌并补暗色变体。
+- 对比度/令牌：`text-ink-faint`→`text-ink-muted`（描述与「No API keys yet.」）、
+  `Keys`→`text-primary-700 dark:text-primary-200`、`Delete`/`Revoke`→
+  `text-danger-700 dark:text-danger-300`、2 处 `divide-gray-100`→`divide-line`，
+  `text-ink-soft` 的 12px 说明文字统一 `text-ink-muted`。
+- `tests/verify.spec.ts`：新增 3 例（失败态友好横幅+重试恢复、深浅色逐视口对比度、
+  两个模态键盘边界与窄屏几何），共 143 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-C8nLR8-F.js` 与 `dist/index.html` 一致且 `cmp` 相同，含「租户列表加载失败，请重试」/「租户创建失败，请重试」各 1、旧技术串 0；扰动版 `index-DZ3b87La.js` 命中 0；恢复到 `index-C8nLR8-F.js` 后再次 `ENTRY_IDENTICAL` |
+| Playwright（Ingress） | **143/143 通过**（140 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b96-verify.mjs` | **21/21**：U1 失败态中文可操作/无误报空态/无技术串/有重试/重试恢复且横幅消失/无页面异常；U2 深浅色均 0 处 <4.5；U3 390/768/1600 无溢出；U4 初始焦点、10 次 Tab 不逃离、Esc 归还焦点与滚动；U5 Keys 语义/初始焦点/窄屏 `w:358,l:16`/标签可访问名/Tab/Esc；U6 后端错误信封仍可读；U7 网络异常中文文案 |
+| 回归护栏（17 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4（首轮 3/4 见自查）、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7 |
+| Go 测试（`GO_TEST_RC=0`，12+ 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 `TenantsPage.tsx` 后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-DZ3b87La.js` 上线：
+
+- 护栏 **6/21**，精确复现本批缺陷：U1 四处（无 `role="alert"`、`No tenants`+`boom-tenants`
+  同时出现、无重试、重试后仍 0 行）；U2 浅色 2.564、暗色 3.074/2.830/3.029；
+  U4 `inside:false`/`tabindex:null`、Tab 序列 `[false×3,true×5,false×2]`、Esc 后焦点落在
+  「全局（admin）」；U5 五处（无 `role="dialog"`、窄屏贴边、无 `htmlFor`/`aria-label`、
+  10 次 Tab 全逃、Esc 不关闭）；U7 出现 `Failed to fetch`。
+  U3 几何、U6 后端错误信封、各段「无页面异常」是按设计保留的回归检查，通过不算扰动失效。
+- 定向 e2e **3 failed / 4 passed**：新增三例各红一次（失败态横幅、`2.5640413904962034`
+  对比度、模态初始焦点 `expect.poll` 超时），`-g 'Tenants '` 命中的既有 4 例仍通过。
+- 恢复后：护栏 21/21、Playwright **143/143**、入口 chunk 回到 `index-C8nLR8-F.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 护栏第一版 U1 在 `reload()` 后立刻取样，React 的 fetch 尚未落定，`alerts:[]`
+  导致假失败并让「重试」定位符超时 30s 崩掉脚本；加 900ms 有界等待后正向 21/21。
+  为让负向扰动能跑到后续检查，又给重试点击与 `waitFor(detached)` 加了短超时/兜底，
+  U5 改成 `document.querySelector` 取值以免缺失对话框时脚本崩溃；改动后正向重跑仍 21/21。
+- Keys 模态审计第一版用 `.closest('.bg-surface.rounded-lg')` 找卡片拿到 `null`，
+  换成 `h2.parentElement.parentElement` 才量到 `w:390,l:0`；这个工具口径错误不改变结论。
+- `b83-verify.mjs` 首轮 `3/4`（K3 `d:[]`、`errors:[]` 为空采样），单跑 `4/4`；
+  是环境数据/时序 flake，未改产品代码，与之前批次记录的同名 flake 一致。
+- 首轮 `GO_TEST_RC=` 为空是 zsh 下 `PIPESTATUS` 取值口径问题，改为直接落日志取 `$?`
+  后明确 `GO_TEST_RC=0`，没有把空值当作通过。
+- Playwright 路由后注册优先的既有口径继续沿用：通用 `**/api/v2/tenants**` 先注册，
+  `/api/v2/tenants`、`/api/v2/tenants/tenant-1` 等具体路由后注册；e2e 与护栏都是同一顺序。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.813GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 「重试」不是新数据源或新 API：复用既有 `loadTenants`；焦点陷阱沿用
+  `DetailDrawer` 的既有模式，不改共享 `Modal.tsx`，不改任何后端与 API 契约。
+- 后端错误信封里的可读 `message` 对 CRUD/密钥仍照常展示；仅「列表加载失败」这类
+  会把技术串误当成整页状态的场景收敛为固定中文文案。
+- 成功提示（`Tenant created`/`Tenant updated`/`Tenant deleted`/`Key revoked`）、
+  `window.confirm` 文案与页面英文标签保持原样；`Loading tenants…` 只补 `role="status"`。
+- 表格的 `overflow-x-auto` 横向滚动是既有设计，未改列数、未加新列；Tempo 兼容端点未动；
+  没有新增功能。
