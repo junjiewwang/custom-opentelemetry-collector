@@ -42,13 +42,13 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
                 data-columns={n}
                 aria-pressed={columns === n}
                 onClick={() => setColumns(n)}
-                className={`rounded-md px-2 py-1 text-xs ${columns === n ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}
+                className={`rounded-md px-2 py-1 text-xs ${columns === n ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}
               >
                 {n} col
               </button>
             ))}
           </div>
-          <span className="text-xs text-ink-faint">{panels.length} panels</span>
+          <span className="text-xs text-ink-muted">{panels.length} panels</span>
         </div>
         <div className="flex items-center gap-2">
           <button type="button" data-slot="metric-refresh-panels" onClick={refresh} className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong">
@@ -65,7 +65,7 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
             {confirmReset ? '确认重置？' : 'Reset'}
           </button>
           <span data-slot="metric-save-view" title="面板配置随编辑自动保存，刷新后仍在，无需手动保存"
-            className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-faint">
+            className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-muted">
             <i className="fas fa-check mr-1.5 text-primary-500" />已自动保存
           </span>
         </div>

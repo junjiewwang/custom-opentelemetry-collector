@@ -5196,3 +5196,92 @@ Ingress 200、pod 就绪。
 - 对比度按"最近不透明祖先背景"计算并取 ≥4.5；未覆盖大字号 AA、
   AAA 或非文本对比度（图标、边框）。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第八十批：共享外壳/深色激活态对比度收敛，与真实序列名撑宽窄屏
+
+### 起因
+
+上批明确留白："侧栏 `text-gray-500` 3.67、Traces facet 显示更多深色 3.45 未动"。
+继续严苛就把这个边界扫完，并在 7 个页面 × 深浅两主题上逐一算 ≤12px 小字对比度
+（`/tmp/b82-audit.mjs`）：
+
+| 现象 | 证据 |
+|---|---|
+| 侧栏小字每页都只有 3.67 | `Control Plane Dashboard`、主题切换、`Logout` 等 `text-gray-500` on `bg-gray-900` |
+| 深色分段控件激活态只有 2.18 | `bg-surface text-primary-700` on `rgb(30,41,59)`，出现在 Metrics 视图 Tabs、列数/布局切换、Traces 结果视图、TraceDetail 共 6 处 |
+| 多处 `text-ink-faint` 小字 2.56 / 3.07 | `3 panels`、Browser 计数、TraceQL 校验提示、trace-row-meta、Log severity 已选/计数、Ops Config 说明、Dashboard Overview 等 |
+| 「显示更多」深色链接 3.45 | `text-primary-600` on 深色 canvas |
+
+严格复验时又发现一个**真实数据才暴露**的问题：390px 视口、真实后端序列
+（`labels` 展开成长名）时，结果卡片被撑到 474px、`right=490`，17 个元素越出视口；
+根因是 `chart-legend-stats` 里 `flex-shrink-0` 的 min/max/avg/last 数值组加上
+220px 名称不允许换行。此前用短名 mock 的护栏没覆盖到。
+
+### 改动
+
+- 侧栏与共享外壳：`src/layouts/Sidebar.tsx` 的 `text-gray-500` → `text-gray-400`；
+  `src/components/ui/tabs.tsx` 的 segmented 激活态补 `dark:text-primary-200`。
+- 深色激活态补 `dark:text-primary-200`：`MetricDashboard.tsx`、`MetricsBrowser.tsx`、
+  `TracesPage.tsx`、`TraceDetail.tsx`（共 5 处）；`TraceFacetGroup.tsx` 的
+  「显示更多」补 `dark:text-primary-300`。
+- 小字 `text-ink-faint` → `text-ink-muted`：`MetricsBrowser`、`MetricDashboard`、
+  `MetricPanelCard`、`LogSeverityFacet`、`ObservabilityOverview`、`TraceFacetGroup`、
+  `TraceQLInput`（校验提示同时给错误态补 `dark:text-danger-300`）、
+  `TracesPage`、`OpsConfigPage`。
+- `src/components/TimeSeriesChart.tsx`：图例统计行改 `flex-wrap`、名称补
+  `min-w-0`、数值组改 `flex flex-wrap`，长序列名在 390px 下换行而不撑宽卡片。
+- `tests/verify.spec.ts`：新增 2 例（共享外壳与深色激活态对比度、
+  390px 长序列名不撑宽结果卡片），共 116 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像 / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过（本批含多次构建，逐次检查） |
+| 懒 chunk 部署证据 | 修复版 `TimeSeriesChart-CykJYvbf.js` 含 `flex-wrap gap-x-2 gap-y-1 tabular-nums`；扰动版 `TimeSeriesChart-YMp0TNIs.js` 仍是 `flex-shrink-0 gap-2 tabular-nums` |
+| Playwright（Ingress） | **116/116 通过**（114 + 新增 2 例；`tests/baseline.ts` 既有视觉基线仍通过） |
+| 真实页面护栏 `/tmp/b82-verify.mjs` | **3/3**：侧栏与深色激活态达标且浅色激活态不变；6 处深色小字/链接/激活态全达标；浅色侧栏为 `rgb(156,163,175)`、各页无横向溢出 |
+| 回归护栏 | 第 79 批 3/3、第 78 批 3/3、第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+分两轮，均严格重建 + 重新部署并抓 chunk 确认扰动上线：
+
+1. 用 `git show HEAD:<path>` 把 12 个源文件精确退回上一批实现：护栏 **0/3**
+   （侧栏 3.67、深色激活态 2.18、6 处小字 3.07/3.45 全部复现），
+   对比度新增用例 **1 failed**（`activeTab.color` 应为 `rgb(191,219,254)`）。
+2. 单独把 `TimeSeriesChart.tsx` 退回实现：`TimeSeriesChart-YMp0TNIs.js`
+   含 `flex-shrink-0`，真实数据在 390px 复现 17 个越界元素；
+   长序列名新增用例 **1 failed**（`beyond` 应为 0）。
+
+恢复后重新验证：护栏 3/3、全部回归护栏、Playwright **116/116**、assets 一致、
+懒 chunk 回到 `TimeSeriesChart-CykJYvbf.js`。
+
+### 如实记录的工具自查
+
+- 第 1 轮负向验证里，长序列名用例的 mock 把长串放在 `metric` 字段、
+  `labels` 留空，但页面显示名来自 `formatMetricLabels(labels)`，实际是短名，
+  扰动下用例仍然通过（**不算有效负向验证**）。改成与真实后端一致的
+  `labels:{__name__,instance,job}` 后精确失败；`/tmp/b81-verify.mjs` 的
+  mock 同步修正，避免同类漏检。
+- 一次 `npx playwright test` 因 shell 目录漂移报 `No tests found`，锚定
+  `webui-react` 后重跑；多次 `npm run test:e2e` 亦因同样的漂移报
+  `ENOENT package.json`，均锚定后重跑通过。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 35%（614G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 有意**不改**语义色徽标：Logs 的 `warn` 白字 on 琥珀（2.15）、`info`/`error`
+  白字 on 蓝/红（3.68 / 3.76）、Traces 的 `customcol (n)` 白字 on 青（3.41）、
+  Storage 的「健康」绿字 on 浅绿（3.15）、Logs 深色 `text-blue-600` 服务名（2.83）。
+  这些是品牌/状态语义配色，需要整体设计取舍而不是把文本统一换成 ink 令牌。
+- 对比度仍按"最近不透明祖先背景"算 ≥4.5，未覆盖图标、边框与大字号 AAA。
+- 390px 长序列名只保证换行不撑宽卡片；未做图表内部图例/坐标轴的移动端重排，
+  ECharts 自身采样与 `legendPlacement="right"` 沿用既有配置。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

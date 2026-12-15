@@ -154,15 +154,15 @@ export default function TimeSeriesChart({
       {stats && stats.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted" data-slot="chart-legend-stats">
           {stats.slice(0, 8).map((s, i) => (
-            <div key={s.name} className="flex min-w-0 items-center gap-2" title={s.name}>
+            <div key={s.name} className="flex min-w-0 flex-wrap items-center gap-2" title={s.name}>
               <span
                 className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
                 style={{
                   backgroundColor: GRAFANA_STATS_COLORS[i % GRAFANA_STATS_COLORS.length],
                 }}
               />
-              <span className="truncate max-w-[220px] text-ink-soft">{s.name}</span>
-              <span className="flex flex-shrink-0 gap-2 tabular-nums text-ink-muted">
+              <span className="min-w-0 truncate max-w-[220px] text-ink-soft">{s.name}</span>
+              <span className="flex flex-wrap gap-x-2 gap-y-1 tabular-nums text-ink-muted">
                 <span>min:{yAxisFormatter(s.min)}</span>
                 <span>max:{yAxisFormatter(s.max)}</span>
                 <span>avg:{yAxisFormatter(s.avg)}</span>

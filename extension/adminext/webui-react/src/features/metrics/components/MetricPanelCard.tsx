@@ -47,10 +47,10 @@ export function MetricPanelCard({
 
   const renderView = () => {
     if (state?.loading && series.length === 0) {
-      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" role="status">加载中…</div>;
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" role="status">加载中…</div>;
     }
     if (series.length === 0) {
-      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint">No data</div>;
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted">No data</div>;
     }
     if (view === 'stat') {
       return (
@@ -134,7 +134,7 @@ export function MetricPanelCard({
             type="button"
             data-slot="metric-panel-remove"
             onClick={onRemove}
-            className="rounded px-2 py-1 text-xs text-ink-faint hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/40 dark:hover:text-danger-300"
+            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/40 dark:hover:text-danger-300"
             aria-label="删除面板"
             title="删除面板"
           >
@@ -241,7 +241,7 @@ export function MetricPanelCard({
             />
           </div>
         ) : panel.metric ? renderView() : (
-          <div className="flex h-[220px] items-center justify-center text-xs text-ink-faint" data-slot="metric-panel-needs-metric">
+          <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" data-slot="metric-panel-needs-metric">
             在上方编辑器里选择一个指标
           </div>
         )}

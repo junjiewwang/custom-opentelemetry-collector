@@ -113,10 +113,10 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
           >
             <span className="text-ink-muted">{pill.label}</span>
             <span className={`font-semibold ${pill.tone}`}>{pill.value.toLocaleString()}</span>
-            <i className="fas fa-arrow-right text-[10px] text-ink-faint" />
+            <i className="fas fa-arrow-right text-[10px] text-ink-muted" />
           </button>
         ))}
-        <span className="w-full text-[11px] text-ink-faint" data-slot="overview-scope-hint">
+        <span className="w-full text-[11px] text-ink-muted" data-slot="overview-scope-hint">
           趋势与高频接口基于最近 {data.traces.length} 条采样；胶囊为后端返回的当前时间窗总量（Traces 受聚合上限影响）。
         </span>
         {signals.errorCount > 0 && (
@@ -138,7 +138,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
           title="高频接口 Top 5"
           description={`${service} · ${rangeLabel} 的采样 Trace`}
           className="mb-0"
-          actions={<span className="text-xs text-ink-faint">{signals.traceCount} traces</span>}
+          actions={<span className="text-xs text-ink-muted">{signals.traceCount} traces</span>}
         >
           {top.length === 0 ? (
             <div className="py-8 text-center text-sm text-ink-muted">暂无 Trace 采样</div>
@@ -155,7 +155,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
                       className="min-w-0 truncate text-left text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                       title={`${item.name} · 点击查看 Traces`}
                     >
-                      <span className="mr-2 text-xs text-ink-faint">{idx + 1}</span>
+                      <span className="mr-2 text-xs text-ink-muted">{idx + 1}</span>
                       {item.name}
                     </button>
                     <span className="flex-shrink-0 font-medium text-ink-soft">{item.count}</span>
@@ -177,7 +177,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
           title="Trace 时间分布"
           description="按时间桶 · 数量与 P95 耗时"
           className="mb-0"
-          actions={<span className="text-xs text-ink-faint">{buckets.length} buckets</span>}
+          actions={<span className="text-xs text-ink-muted">{buckets.length} buckets</span>}
         >
           {buckets.length === 0 ? (
             <div className="py-8 text-center text-sm text-ink-muted">暂无可绘制的时间分布</div>

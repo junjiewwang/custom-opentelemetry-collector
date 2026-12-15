@@ -781,7 +781,7 @@ export default function TracesPage() {
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-medium text-ink-soft">TraceQL 语句</label>
           {pendingAdvanced && (
-            <span className="text-[11px] text-ink-faint" data-slot="trace-query-pending">
+            <span className="text-[11px] text-ink-muted" data-slot="trace-query-pending">
               高级条件尚未生效，点 Run 应用
             </span>
           )}
@@ -877,7 +877,7 @@ export default function TracesPage() {
           {/* Tags */}
           <div>
             <label className="block text-sm font-medium text-ink-soft mb-1">
-              Tags <span className="text-ink-faint font-normal">(JSON)</span>
+              Tags <span className="text-ink-muted font-normal">(JSON)</span>
             </label>
             <input
               type="text"
@@ -954,7 +954,7 @@ export default function TracesPage() {
                   aria-pressed={resultView === view}
                   onClick={() => { setResultView(view); patch({ view: view === 'traces' ? null : view }); }}
                   className={`rounded-md px-2 py-1 text-xs transition-colors ${
-                    resultView === view ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted hover:text-ink'
+                    resultView === view ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   {view === 'traces' ? 'Traces' : 'Spans'}
@@ -1118,7 +1118,7 @@ export default function TracesPage() {
           ) : (
             <EmptyState
               icon="fas fa-database"
-              iconColor="text-ink-faint"
+              iconColor="text-ink-muted"
               iconBg="bg-canvas"
               title="当前应用暂无 Trace 数据"
               description={
@@ -1174,7 +1174,7 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
             />
             <div className="min-w-0">
               <span className="font-semibold text-ink">{item.rootServiceName}</span>
-              <span className="text-ink-faint mx-2">::</span>
+              <span className="text-ink-muted mx-2">::</span>
               <span className="text-ink-soft truncate">{item.rootSpanName}</span>
             </div>
           </div>
@@ -1195,7 +1195,7 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
         <div className="flex items-center justify-between text-sm text-ink-muted">
           <div className="flex items-center gap-4" data-slot="trace-row-meta">
             {columns.includes('traceId') && (
-              <span className="font-mono text-xs text-ink-faint" title={item.traceId}>
+              <span className="font-mono text-xs text-ink-muted" title={item.traceId}>
                 {item.traceId.substring(0, 8)}...
               </span>
             )}
@@ -1218,7 +1218,7 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
               </span>
             ))}
             {item.services.length > 5 && (
-              <span className="text-xs text-ink-faint">
+              <span className="text-xs text-ink-muted">
                 +{item.services.length - 5} more
               </span>
             )}

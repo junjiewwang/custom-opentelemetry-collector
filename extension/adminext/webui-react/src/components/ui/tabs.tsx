@@ -37,7 +37,7 @@ const buttonClass: Record<TabsVariant, string> = {
 
 const activeClass: Record<TabsVariant, string> = {
   underline: 'border-primary-600 text-primary-700',
-  segmented: 'bg-surface text-primary-700 shadow-sm',
+  segmented: 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm',
   compact: 'border-blue-500 text-blue-700 bg-surface',
 };
 

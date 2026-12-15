@@ -28,12 +28,12 @@ export function LogSeverityFacet({ options, selected, onToggle, counts = {} }: L
     <div data-slot="log-severity-facet">
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-ink-soft">Severity</span>
-        <span className="truncate text-[10px] text-ink-faint" data-slot="log-severity-selected">
+        <span className="truncate text-[10px] text-ink-muted" data-slot="log-severity-selected">
           已选：{selected.length ? selected.join(', ') : '全部'}
         </span>
       </div>
       <div className="relative mb-1">
-        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-faint" />
+        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-muted" />
         <input
           type="text"
           value={query}
@@ -41,11 +41,11 @@ export function LogSeverityFacet({ options, selected, onToggle, counts = {} }: L
           aria-label="搜索Severity候选值"
           data-slot="log-severity-search"
           placeholder="搜索Severity"
-          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-primary-500"
+          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-muted focus:border-primary-500"
         />
       </div>
       <div className="space-y-0.5 rounded-md border border-line bg-canvas p-1">
-        {filtered.length === 0 && <div className="px-1.5 py-1 text-[11px] text-ink-faint">没有匹配的候选值</div>}
+        {filtered.length === 0 && <div className="px-1.5 py-1 text-[11px] text-ink-muted">没有匹配的候选值</div>}
         {filtered.map(option => {
           const isSelected = selected.includes(option);
           return (
@@ -71,7 +71,7 @@ export function LogSeverityFacet({ options, selected, onToggle, counts = {} }: L
                       style={{ width: `${Math.max(4, ((counts[option] ?? 0) / maxCount) * 100)}%`, backgroundColor: SEVERITY_COLORS[option] || '#6b7280' }}
                     />
                   </span>
-                  <span className="w-8 text-right text-[10px] tabular-nums text-ink-faint">{counts[option]?.toLocaleString()}</span>
+                  <span className="w-8 text-right text-[10px] tabular-nums text-ink-muted">{counts[option]?.toLocaleString()}</span>
                 </span>
               )}
             </button>

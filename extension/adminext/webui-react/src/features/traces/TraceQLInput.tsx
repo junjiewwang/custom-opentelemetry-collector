@@ -236,7 +236,7 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
       <div
         data-slot="traceql-validation"
         data-valid={validation.ok}
-        className={`mt-1 text-xs ${validation.ok ? 'text-ink-faint' : 'text-danger-600'}`}
+        className={`mt-1 text-xs ${validation.ok ? 'text-ink-muted' : 'text-danger-600 dark:text-danger-300'}`}
       >
         {validation.message || (value ? '语法有效' : '输入 { 开始编写语句，或用左侧筛选条件')}
       </div>

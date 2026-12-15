@@ -174,9 +174,9 @@ export default function OpsConfigPage() {
         <div className="flex flex-wrap items-center gap-2 rounded-ui border border-line bg-surface px-4 py-3 text-xs text-ink-muted shadow-ui">
           <span className="font-medium text-ink-soft">Resolution order</span>
           <Badge tone="amber">local -D</Badge>
-          <span aria-hidden="true" className="text-ink-faint">→</span>
+          <span aria-hidden="true" className="text-ink-muted">→</span>
           <Badge tone="blue">ops config</Badge>
-          <span aria-hidden="true" className="text-ink-faint">→</span>
+          <span aria-hidden="true" className="text-ink-muted">→</span>
           <Badge tone="neutral">derived endpoint</Badge>
           <span className="ml-1">Local overrides are shown on the Instances page.</span>
         </div>
@@ -228,7 +228,7 @@ export default function OpsConfigPage() {
                           <Badge tone={status.tone}>{status.label}</Badge>
                         </div>
                         <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">{entry.description}</p>
-                        <div className="mt-2 text-[11px] text-ink-faint">type · {entry.value_type}</div>
+                        <div className="mt-2 text-[11px] text-ink-muted">type · {entry.value_type}</div>
                       </div>
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-start lg:col-span-7">
                         <Input

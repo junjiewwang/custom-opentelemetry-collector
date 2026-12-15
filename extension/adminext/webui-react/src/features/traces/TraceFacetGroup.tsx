@@ -58,7 +58,7 @@ export function TraceFacetGroup({
         </span>
       </div>
       <div className="relative mb-1">
-        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-faint" />
+        <i className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-muted" />
         <input
           type="text"
           value={query}
@@ -66,15 +66,15 @@ export function TraceFacetGroup({
           aria-label={`搜索${label}候选值`}
           data-slot="trace-facet-search"
           placeholder={`搜索${label}`}
-          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-faint focus:border-primary-500"
+          className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-muted focus:border-primary-500"
         />
       </div>
       <div ref={listRef} className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1">
         {(loading || options.length === 0) && (
-          <div className="px-1.5 py-1 text-[11px] text-ink-faint">{loading ? '加载候选值…' : emptyText}</div>
+          <div className="px-1.5 py-1 text-[11px] text-ink-muted">{loading ? '加载候选值…' : emptyText}</div>
         )}
         {!loading && options.length > 0 && filtered.length === 0 && (
-          <div className="px-1.5 py-1 text-[11px] text-ink-faint">没有匹配的候选值</div>
+          <div className="px-1.5 py-1 text-[11px] text-ink-muted">没有匹配的候选值</div>
         )}
         {visible.map(option => {
           const isSelected = option === selected;
@@ -97,13 +97,13 @@ export function TraceFacetGroup({
         })}
         {filtered.length > visible.length && (
           <button type="button" data-slot="trace-facet-more" onClick={() => setExpanded(true)}
-            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-primary-600 hover:bg-surface">
+            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-primary-600 dark:text-primary-300 hover:bg-surface">
             显示更多（还有 {filtered.length - visible.length} 个）
           </button>
         )}
         {expanded && maxVisible !== undefined && !query.trim() && filtered.length > maxVisible && (
           <button type="button" data-slot="trace-facet-less" onClick={() => setExpanded(false)}
-            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-ink-faint hover:bg-surface">
+            className="w-full rounded px-1.5 py-1 text-left text-[11px] text-ink-muted hover:bg-surface">
             收起
           </button>
         )}

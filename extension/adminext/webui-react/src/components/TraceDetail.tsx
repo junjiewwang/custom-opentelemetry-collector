@@ -345,7 +345,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                     title={option === 'side' ? '右侧抽屉' : '底部分栏'}
                     onClick={() => onLayoutChange(option)}
                     className={`px-2 py-1.5 rounded-md text-xs transition-colors ${
-                      layout === option ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted hover:text-ink'
+                      layout === option ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     <i className={option === 'side' ? 'fas fa-columns' : 'fas fa-window-maximize fa-rotate-180'} />
@@ -391,7 +391,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                 onClick={() => setActiveTab(tab.key)}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition-all ${
                   activeTab === tab.key
-                    ? 'bg-surface text-primary-700 shadow-sm ring-1 ring-primary-100'
+                    ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm ring-1 ring-primary-100'
                     : 'text-ink-muted hover:text-ink-soft'
                 }`}
               >

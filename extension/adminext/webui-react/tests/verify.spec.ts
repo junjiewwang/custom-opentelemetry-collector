@@ -3619,3 +3619,72 @@ test('Query 页小字对比度与深色激活态达标', async ({ page }) => {
     expect(color).toBe(mode === 'dark' ? 'rgb(191, 219, 254)' : 'rgb(29, 78, 216)');
   }
 });
+
+test('390px 长序列名不撑宽结果卡片', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  const now = Date.now();
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count',
+        labels: { __name__: 'go_cpu_count', instance: '127.0.0.1:8428', job: 'vm-self' },
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) }));
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  await expect(page.locator('[data-slot="chart-legend-stats"]')).toBeVisible();
+  const geometry = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const card = document.querySelector('[data-slot="panel-card"]');
+    return { cardWidth: card?.getBoundingClientRect().width ?? 0, vw,
+      beyond: [...document.querySelectorAll('body *')].filter(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left >= 0 && r.right > vw + 1;
+      }).length };
+  });
+  expect(geometry.beyond).toBe(0);
+  expect(geometry.cardWidth).toBeLessThanOrEqual(geometry.vw - 16);
+  await expect(page.locator('[data-slot="chart-legend-stats"] > div')).toHaveCount(1);
+});
+
+test('共享外壳与深色激活态的小字对比度达标', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const contrastOf = (selector: string) => page.locator(selector).first().evaluate(e => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0', '0', '0']).slice(0, 3).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    let bg = 'rgb(255,255,255)';
+    let n: Element | null = e;
+    while (n) {
+      const c = getComputedStyle(n).backgroundColor;
+      if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) { bg = c; break; }
+      n = n.parentElement;
+    }
+    const L1 = lum(bg), L2 = lum(getComputedStyle(e).color);
+    return { ratio: (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05), color: getComputedStyle(e).color };
+  });
+
+  const sidebar = () => page.locator('aside p').filter({ hasText: 'Control Plane Dashboard' });
+  await page.goto('/ui/metrics');
+  await expect(sidebar()).toBeVisible();
+  expect((await contrastOf('aside p')).ratio).toBeGreaterThanOrEqual(4.5);
+  const activeTab = await contrastOf('[role="tablist"][aria-label="Metrics views"] [aria-selected="true"]');
+  expect(activeTab.color).toBe('rgb(191, 219, 254)');
+  expect(activeTab.ratio).toBeGreaterThanOrEqual(4.5);
+  const columns = await contrastOf('[data-slot="metric-layout"] [aria-pressed="true"]');
+  expect(columns.color).toBe('rgb(191, 219, 254)');
+  expect(columns.ratio).toBeGreaterThanOrEqual(4.5);
+
+  await page.goto('/ui/metrics?tab=query');
+  const more = await contrastOf('[data-slot="trace-facet-more"]');
+  expect(more.color).toBe('rgb(147, 197, 253)');
+  expect(more.ratio).toBeGreaterThanOrEqual(4.5);
+  await page.goto('/ui/traces?service=customcol');
+  expect((await contrastOf('[data-slot="traceql-validation"]')).ratio).toBeGreaterThanOrEqual(4.5);
+  await page.goto('/ui/logs');
+  expect((await contrastOf('[data-slot="log-severity-selected"]')).ratio).toBeGreaterThanOrEqual(4.5);
+  await page.goto('/ui/ops-config');
+  expect((await contrastOf('div.text-\\[11px\\].text-ink-muted')).ratio).toBeGreaterThanOrEqual(4.5);
+});

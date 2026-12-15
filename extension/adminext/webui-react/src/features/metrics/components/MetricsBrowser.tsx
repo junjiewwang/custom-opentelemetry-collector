@@ -37,7 +37,7 @@ export function MetricsBrowser({
     <div data-slot="metrics-browser">
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3" data-slot="metrics-browser-toolbar">
         <div className="relative min-w-[220px] flex-1">
-          <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-ink-faint" />
+          <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-ink-muted" />
           <input
             type="text"
             value={query}
@@ -47,7 +47,7 @@ export function MetricsBrowser({
             data-slot="metrics-browser-search"
             className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-8 pr-14 text-sm text-ink outline-none focus:border-primary-500"
           />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-faint" data-slot="metrics-browser-count">
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-muted" data-slot="metrics-browser-count">
             {browser.filtered.length}
           </span>
         </div>
@@ -70,7 +70,7 @@ export function MetricsBrowser({
               data-layout={v}
               aria-pressed={layout === v}
               onClick={() => onLayoutChange(v)}
-              className={`rounded-md px-2 py-1 text-xs ${layout === v ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}
+              className={`rounded-md px-2 py-1 text-xs ${layout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}
             >
               {v === 'grid' ? 'Grid' : 'Rows'}
             </button>
@@ -111,7 +111,7 @@ export function MetricsBrowser({
                     </button>
                   </div>
                 ) : (
-                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-faint">
+                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-muted">
                     {item?.loading ? '加载中…' : 'No data'}
                   </div>
                 )}
