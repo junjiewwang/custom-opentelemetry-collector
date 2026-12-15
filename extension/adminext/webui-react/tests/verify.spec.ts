@@ -3833,3 +3833,175 @@ test('共享外壳与深色激活态的小字对比度达标', async ({ page }) 
   await page.goto('/ui/ops-config');
   expect((await contrastOf('div.text-\\[11px\\].text-ink-muted')).ratio).toBeGreaterThanOrEqual(4.5);
 });
+
+/** Logs 慢请求回来时不能把旧条件/旧结果写回 URL，用户看到的必须是最后一次提交。 */
+test('Logs 慢查询竞态由最后一次提交胜出', async ({ page }) => {
+  await signIn(page);
+  const calls: string[] = [];
+  await page.route('**/api/v2/observability/logs**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    const q = u.searchParams.get('query') || '';
+    calls.push(q);
+    if (q === 'slow') await new Promise(r => setTimeout(r, 1400));
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: [{
+        id: 'log-' + q, timeUnixNano: String(Date.now() * 1_000_000),
+        severityNumber: 9, severityText: 'INFO', body: 'body for ' + q,
+        serviceName: 'svc-a',
+      }], total: 1 }) });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/logs?query=slow');
+  await expect.poll(() => calls.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const input = page.locator('[data-slot="log-query-input"]');
+  await input.fill('fast');
+  await input.press('Enter');
+  await expect.poll(() => calls.length, { timeout: 10_000 }).toBeGreaterThan(1);
+  await page.waitForTimeout(1800); // 等 slow 的响应回来
+  await expect(page.locator('[data-slot="log-result-row"]')).toContainText('body for fast');
+  await expect(page.locator('[data-slot="log-result-row"]')).toHaveCount(1);
+  await expect(page.locator('[data-filter-key="query"]')).toContainText('fast');
+  await expect(page).toHaveURL(/query=fast/);
+  await expect(page.locator('[data-slot="log-query-pending"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="panel-card"][aria-busy="true"]')).toHaveCount(0);
+});
+
+/** Logs 首屏不再是空白；展开的超长值在窄屏换行而非被卡壳裁掉。 */
+test('Logs 首屏加载态、Trace ID 标签与展开详情窄屏不溢出', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const LONG = 'A'.repeat(180);
+  const body = JSON.stringify({ logs: [{
+    id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+    severityNumber: 9, severityText: 'INFO', body: 'hello log',
+    serviceName: 'service-name-that-is-extremely-long-' + LONG,
+    traceId: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    attributes: [{ key: 'http.route', value: { stringValue: '/api/v2/observability/' + LONG } }],
+    resource: [{ key: 'service.name', value: { stringValue: 'svc-' + LONG } }],
+  }], total: 1 });
+  let hold = true;
+  await page.route('**/api/v2/observability/logs**', async route => {
+    if (new URL(route.request().url()).pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":1}' });
+    }
+    if (hold) await new Promise(r => setTimeout(r, 900));
+    return route.fulfill({ status: 200, contentType: 'application/json', body });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  await page.goto('/ui/logs');
+  const loading = page.locator('[data-slot="log-search-loading"]');
+  await expect(loading).toBeVisible();
+  await expect(loading).toHaveAttribute('role', 'status');
+  await expect(loading).toContainText('正在搜索…');
+  await expect(page.locator('[data-slot="log-result-row"]')).toHaveCount(1);
+  await expect(loading).toHaveCount(0);
+  await expect(page.getByLabel('Trace ID')).toBeVisible();
+
+  await page.locator('[data-slot="log-result-row"] > button').first().click();
+  const geom = await page.evaluate(() => {
+    const iw = innerWidth;
+    const wide = [...document.querySelectorAll('dd, pre, span.inline-flex, [data-slot="panel-card"]')]
+      .filter(e => e.getBoundingClientRect().right > iw + 2)
+      .map(e => e.tagName + ':' + (e.getAttribute('data-slot') || e.className.toString().slice(0, 50)));
+    return { iw, sw: document.documentElement.scrollWidth, wide,
+      dd: [...document.querySelectorAll('dd')].some(e => (e.textContent || '').includes('service-name-that-is-extremely-long')),
+      chip: [...document.querySelectorAll('span.inline-flex')].some(e => (e.textContent || '').includes('http.route')) };
+  });
+  expect(geom.sw, '窄屏不应横向滚动').toBeLessThanOrEqual(geom.iw);
+  expect(geom.wide, '展开详情不应把内容顶出视口').toEqual([]);
+  expect(geom.dd).toBe(true);
+  expect(geom.chip).toBe(true);
+});
+
+/** Logs 深色下的小字、清空链接与错误横幅沿用语义令牌。 */
+test('Logs 深色小字/错误态对比度收敛', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.route('**/api/v2/observability/logs**', route => {
+    if (new URL(route.request().url()).pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.goto('/ui/logs?query=boom&service=svc-a');
+  const banner = page.locator('[data-slot="log-query-error"] [role="alert"]');
+  await expect(banner).toBeVisible();
+  expect(await banner.evaluate(e => getComputedStyle(e).borderColor)).toBe('rgb(153, 27, 27)');
+  expect(await banner.evaluate(e => getComputedStyle(e).color)).toBe('rgb(252, 165, 165)');
+
+  // 深色下 11px 待生效提示与 12px 清空链接都达到 WCAG AA
+  const contrastOf = (sel: string) => page.locator(sel).evaluate(e => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0']).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    let bg = 'rgb(255,255,255)';
+    let n: Element | null = e;
+    while (n) {
+      const c = getComputedStyle(n).backgroundColor;
+      if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) { bg = c; break; }
+      n = n.parentElement;
+    }
+    const L1 = lum(bg), L2 = lum(getComputedStyle(e).color);
+    return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+  });
+  // 生效条件为空（查询失败）时清空链接不渲染，改查成功的深色场景
+  await page.unroute('**/api/v2/observability/logs**');
+  await page.route('**/api/v2/observability/logs**', route => {
+    if (new URL(route.request().url()).pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' });
+  });
+  await page.goto('/ui/logs?query=alpha&service=svc-a');
+  await expect(page.locator('[data-slot="filter-tags-clear"]')).toBeVisible();
+  expect(await contrastOf('[data-slot="filter-tags-clear"]')).toBeGreaterThanOrEqual(4.5);
+  await page.locator('[data-slot="log-query-input"]').fill('alpha-draft');
+  await expect(page.locator('[data-slot="log-query-pending"]')).toBeVisible();
+  expect(await contrastOf('[data-slot="log-query-pending"]')).toBeGreaterThanOrEqual(4.5);
+});
+
+/** Logs 客户端解析/网络异常不给英文技术细节，重试可恢复。 */
+test('Logs 失败文案统一中文可操作且重试恢复', async ({ page }) => {
+  await signIn(page);
+  const body = JSON.stringify({ logs: [{
+    id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+    severityNumber: 9, severityText: 'INFO', body: 'hello log', serviceName: 'svc-a',
+  }], total: 1 });
+  let mode = 'badjson';
+  await page.route('**/api/v2/observability/logs**', route => {
+    if (new URL(route.request().url()).pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+    }
+    if (mode === 'badjson') return route.fulfill({ status: 200, contentType: 'application/json', body: '{not json' });
+    if (mode === 'abort') return route.abort('failed');
+    if (mode === '500empty') return route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body });
+  });
+  await page.route('**/api/v2/observability/traces/services**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+
+  for (const scenario of ['badjson', 'abort', '500empty']) {
+    mode = scenario;
+    await page.goto('/ui/logs');
+    const alert = page.locator('[data-slot="log-query-error"] [role="alert"]');
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('日志查询失败，请重试');
+    expect(await alert.textContent()).not.toMatch(/JSON|Failed to fetch|Request failed|ERR_FAILED/);
+    await expect(page.locator('[data-slot="log-search-loading"]')).toHaveCount(0);
+  }
+  mode = 'ok';
+  await page.locator('[data-slot="log-query-run"]').click();
+  await expect(page.locator('[data-slot="log-result-row"]')).toContainText('hello log');
+  await expect(page.locator('[data-slot="log-query-error"]')).toHaveCount(0);
+});

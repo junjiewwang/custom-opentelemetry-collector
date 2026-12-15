@@ -48,7 +48,7 @@ export function FilterTags({ tags, onRemove, onClear, className, label = '筛选
             data-slot="filter-tag-remove"
             aria-label={`移除筛选 ${tag.label}`}
             onClick={() => onRemove(tag.key)}
-            className="ml-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-ink-faint transition-colors hover:bg-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            className="ml-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             <i className="fas fa-times text-[10px]" />
           </button>
@@ -59,7 +59,7 @@ export function FilterTags({ tags, onRemove, onClear, className, label = '筛选
           type="button"
           data-slot="filter-tags-clear"
           onClick={onClear}
-          className="ml-1 min-h-[24px] px-1 text-xs text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          className="ml-1 min-h-[24px] px-1 text-xs text-primary-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-200"
         >
           清空筛选
         </button>

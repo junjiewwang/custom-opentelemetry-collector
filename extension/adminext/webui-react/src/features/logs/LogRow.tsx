@@ -33,13 +33,13 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
         >
           {log.severityText}
         </span>
-        <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-36">
+        <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-24 sm:w-36">
           {timestamp}
         </span>
-        <span className="flex-shrink-0 text-xs text-primary-700 dark:text-primary-300 font-medium mt-0.5 w-32 truncate">
+        <span className="flex-shrink-0 text-xs text-primary-700 dark:text-primary-300 font-medium mt-0.5 w-20 sm:w-32 truncate">
           {log.serviceName}
         </span>
-        <span className="flex-1 text-sm text-ink truncate font-mono">
+        <span className="min-w-0 flex-1 text-sm text-ink truncate font-mono">
           {log.body}
         </span>
         <span className="flex-shrink-0 text-ink-muted mt-0.5">
@@ -48,9 +48,9 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
       </button>
 
       {expanded && (
-        <div className="px-4 py-3 bg-canvas border-t border-gray-100">
+        <div className="px-4 py-3 bg-canvas border-t border-line">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <h4 className="font-medium text-ink-soft">元数据</h4>
               <dl className="space-y-1">
                 <LogDetailField label="Log ID" value={log.id} mono />
@@ -63,7 +63,7 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
               </dl>
             </div>
 
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <h4 className="font-medium text-ink-soft">日志内容</h4>
               <pre className="text-xs bg-surface border border-line rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-all">
                 {log.body}
@@ -71,14 +71,14 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
               {log.attributes && log.attributes.length > 0 && (
                 <div className="mt-3 space-y-1">
                   <h4 className="font-medium text-ink-soft text-sm">Attributes</h4>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex min-w-0 flex-wrap gap-1">
                     {log.attributes.map(attr => (
                       <span
                         key={attr.key}
-                        className="inline-flex items-center px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded"
+                        className="inline-flex max-w-full min-w-0 items-center px-2 py-0.5 text-xs bg-primary-50 text-primary-700 rounded dark:bg-primary-900/30 dark:text-primary-200"
                       >
-                        <span className="font-medium">{attr.key}:</span>
-                        <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
+                        <span className="flex-shrink-0 font-medium">{attr.key}:</span>
+                        <span className="ml-1 min-w-0 break-all">{String(anyValueToDisplay(attr.value))}</span>
                       </span>
                     ))}
                   </div>
@@ -87,14 +87,14 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
               {log.resource && log.resource.length > 0 && (
                 <div className="mt-3 space-y-1">
                   <h4 className="font-medium text-ink-soft text-sm">Resource</h4>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex min-w-0 flex-wrap gap-1">
                     {log.resource.map(attr => (
                       <span
                         key={attr.key}
-                        className="inline-flex items-center px-2 py-0.5 text-xs bg-green-50 text-green-700 rounded"
+                        className="inline-flex max-w-full min-w-0 items-center px-2 py-0.5 text-xs bg-success-50 text-success-700 rounded dark:bg-success-900/30 dark:text-success-200"
                       >
-                        <span className="font-medium">{attr.key}:</span>
-                        <span className="ml-1">{String(anyValueToDisplay(attr.value))}</span>
+                        <span className="flex-shrink-0 font-medium">{attr.key}:</span>
+                        <span className="ml-1 min-w-0 break-all">{String(anyValueToDisplay(attr.value))}</span>
                       </span>
                     ))}
                   </div>
@@ -109,9 +109,9 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
 }
 
 function LogDetailField({ label, value, mono, link }: { label: string; value: string; mono?: boolean; link?: string }) {
-  const valueClass = `text-ink ${mono ? 'font-mono text-xs' : ''}`;
+  const valueClass = `min-w-0 break-all text-ink ${mono ? 'font-mono text-xs' : ''}`;
   return (
-    <div className="flex">
+    <div className="flex min-w-0">
       <dt className="w-24 flex-shrink-0 text-ink-muted">{label}:</dt>
       <dd className={valueClass}>
         {link ? (

@@ -17,6 +17,7 @@ import AppFilterSelect from '@/components/AppFilterSelect';
 import DrilldownContext from '@/components/DrilldownContext';
 import { FilterTags, type FilterTagItem } from '@/components/ui/filter-tags';
 import { PanelCard } from '@/components/ui/panel-card';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { FilterGroup } from '@/components/ui/filter-group';
 import { TraceFacetGroup } from '@/features/traces/TraceFacetGroup';
 import { LogSeverityFacet } from '@/features/logs/LogSeverityFacet';
@@ -69,6 +70,8 @@ export default function LogsPage() {
   const [servicesUnavailable, setServicesUnavailable] = useState(false);
   const [pendingTagSearch, setPendingTagSearch] = useState(false);
   const searchTriggeredRef = useRef(false);
+  // 只有最后一次提交的查询可以写回结果/URL，慢请求回来时不能覆盖较新的条件。
+  const searchSeqRef = useRef(0);
 
   // ========================================================================
   // 候选 Service 列表（按共享 App 与时间窗）
@@ -101,6 +104,7 @@ export default function LogsPage() {
   // ========================================================================
 
   const doSearch = useCallback(async (page: number = 0) => {
+    const seq = ++searchSeqRef.current;
     setLoading(true);
     setError('');
 
@@ -129,6 +133,7 @@ export default function LogsPage() {
           groupBy: 'severity',
         }),
       ]);
+      if (seq !== searchSeqRef.current) return; // 已有更新的查询提交
       setResult(searchResult);
       setStats(statsResult);
       setApplied({
@@ -147,11 +152,18 @@ export default function LogsPage() {
         [DRILLDOWN.range]: timeRange,
       });
     } catch (err: unknown) {
-      const e = err as { status?: number; message?: string };
-      if (e.status === 503) setServicesUnavailable(true);
-      else setError(e.message || 'Failed to search logs');
+      if (seq === searchSeqRef.current) {
+        const e = err as { status?: number; message?: string };
+        if (e.status === 503) setServicesUnavailable(true);
+        else {
+          // 只有后端错误信封的可读 message 才能外显；客户端解析/网络异常与
+          // 客户端生成的 Request failed 兜底都不把技术细节推给用户。
+          const readable = typeof e.status === 'number' && e.message && e.message !== 'Request failed';
+          setError(readable && e.message ? e.message : '日志查询失败，请重试');
+        }
+      }
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
   }, [queryInput, selectedService, selectedSeverities, traceIdInput, timeRange,
     timeParams.start, timeParams.end, patch, appId]);
@@ -298,7 +310,7 @@ export default function LogsPage() {
         <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <label className="text-xs font-medium text-ink-soft" htmlFor="log-query-input">日志查询</label>
           {pendingInput && (
-            <span className="text-[11px] text-ink-faint" data-slot="log-query-pending">
+            <span className="text-[11px] text-ink-muted" data-slot="log-query-pending">
               输入尚未生效，按 Enter 或点「搜索」应用
             </span>
           )}
@@ -329,9 +341,7 @@ export default function LogsPage() {
           </button>
         </div>
         {error && (
-          <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm" role="alert">
-            {error}
-          </div>
+          <div className="mt-3" data-slot="log-query-error"><ErrorBanner>{error}</ErrorBanner></div>
         )}
       </div>
 
@@ -359,14 +369,15 @@ export default function LogsPage() {
                   counts={severityCounts}
                 />
                 <div>
-                  <label className="block text-xs font-medium text-ink-soft mb-1">Trace ID</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1" htmlFor="log-traceid-input">Trace ID</label>
                   <input
+                    id="log-traceid-input"
                     type="text"
                     value={traceIdInput}
                     onChange={e => setTraceIdInput(e.target.value)}
                     placeholder="按 Trace ID 关联..."
                     data-slot="log-traceid-input"
-                    className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                    className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-canvas text-ink placeholder:text-ink-muted focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   />
                 </div>
               </div>
@@ -374,8 +385,14 @@ export default function LogsPage() {
           </div>
         </div>
 
-        {/* 右侧结果区 */}
-        <div className="min-w-0 flex-1">
+        {/* 右侧结果区：窄屏是 flex-col + items-start，需显式 w-full 才不会被内容撑宽 */}
+        <div className="min-w-0 w-full flex-1">
+          {loading && !result && (
+            <div className="bg-surface rounded-lg shadow-sm border border-line" data-slot="log-search-loading" role="status" aria-live="polite">
+              <EmptyState icon="fas fa-spinner fa-spin" title="正在搜索…" size="lg" />
+            </div>
+          )}
+
           {result && result.logs.length > 0 && (
             <LogDensityChart logs={result.logs} start={timeParams.start} end={timeParams.end} />
           )}
@@ -390,7 +407,7 @@ export default function LogsPage() {
 
           {result && result.logs.length > 0 ? (
             <PanelCard title="日志结果" description={`共 ${result.total.toLocaleString()} 条`} flush busy={loading}>
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-line">
                 {result.logs.map(log => (
                   <LogRow
                     key={log.id}

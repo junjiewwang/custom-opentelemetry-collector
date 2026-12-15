@@ -5602,3 +5602,95 @@ Ingress 200、pod 就绪。
   同类文案，避免每次全量套件多等 32s。
 - 只注入 `metrics/query_range`；其它端点、Tempo 兼容端点、后端查询参数、
   存储键与 API 契约均未动；本批没有新增功能。
+
+## 第八十五批：Logs 单页逐视口精细打磨（竞态、加载态、长值、对比度、失败文案）
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"从 Metrics Query 换到 **Logs 页**。用
+`/tmp/b90-audit.mjs`、`/tmp/b90-geom.mjs`、`/tmp/b90-fail.mjs` 在真实 Ingress 上
+注入受控日志数据，按 390/768/1280/1600 四个视口、深浅两套主题、展开/收起两种状态
+逐项审计几何、对比度、可访问名称、加载/失败态与快速交互：
+
+| 现象 | 证据 |
+|---|---|
+| 慢请求回来会把**旧条件写回 URL 和结果** | 首屏 `query=slow` 挂起 1.8s，随后提交 `fast`；旧响应到达后 URL 仍是 `?query=slow`、chip「全文搜索:slow」、行内容 `body for slow`，输入框却是 `fast` 且提示"输入尚未生效" |
+| 首屏搜索期间右栏**完全空白** | 挂起 2.2s 时 `aria-busy:0`、`role=status:[]`、右栏文本空、`bodyLen:395`（只剩外壳） |
+| 展开详情被卡壳裁掉 | 长 service/属性/资源值使 `dd` 宽 1794px、chip 宽 1748px，右边界最远 2846px（1600px 视口）；390px 时整列被 `items-start` 撑到 477px 并被 `main.overflow-hidden` 裁掉约 86px |
+| 小字对比度不达 AA | 待生效提示 `text-ink-faint`：亮色 2.56、暗色 3.07（11px）；暗色「清空筛选」`text-primary-600` 2.83（12px）；暗色属性/资源 chip 仍是浅色底 |
+| Trace ID 输入框**没有可访问名称** | `<label>` 无 `htmlFor`、input 无 `id`/`aria-label`，`labels:[]`；深色下输入框用浏览器默认 `rgb(59,59,59)` 而非语义底 |
+| 三类失败给英文/技术细节 | 非法 JSON → `Expected property name or '}' in JSON at position 1 ...`；断网 → `Failed to fetch`；500 空信封 → `Request failed`；且错误横幅 `bg-red-50/border-red-200/text-red-700` 在深色下是一块近白色 |
+| 经得起检查的部分 | 竞态之外的时间范围/筛选单删/自动刷新、行按钮键盘展开、分页、`role=status` 文案（有结果时）、Service/Severity facet 的可访问名称均正常 |
+
+### 改动
+
+- `src/pages/LogsPage.tsx`：`doSearch` 用 `searchSeqRef` 做"最后一次提交胜出"，
+  只有最新 seq 能写回 `result`/`stats`/`applied`/URL 与 `loading`/`error`；
+  `loading && !result` 时给右栏一个 `role=status` 的「正在搜索…」加载态；
+  catch 里只外显后端错误信封的可读 `message`，客户端解析/网络异常与
+  `Request failed` 兜底统一「日志查询失败，请重试」；错误横幅改用共享 `ErrorBanner`；
+  待生效提示 `ink-faint`→`ink-muted`；Trace ID 的 `label/htmlFor/id` 关联并补语义底色；
+  右结果列补 `w-full`（窄屏 `flex-col items-start` 下不被内容撑宽）；分割线用 `divide-line`。
+- `src/features/logs/LogRow.tsx`：详情两列与 `dd`/chip 加 `min-w-0` + `break-all`，
+  long service/Trace ID/属性/资源值换行而不撑破卡壳；时间戳 `w-24 sm:w-36`、
+  service `w-20 sm:w-32`、正文 `min-w-0`；chip 与详情分割线改用主题感知的
+  `primary`/`success`/`line` 令牌。
+- `src/components/ui/filter-tags.tsx`：删除图标 `ink-faint`→`ink-muted`，
+  「清空筛选」`text-primary-700 dark:text-primary-200`（共享外壳，与第 79/80 批口径一致）。
+- `tests/verify.spec.ts`：新增 4 例（竞态、首屏加载态 + 标签 + 窄屏长值、
+  深色小字/错误态、三类失败文案与重试），共 124 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 正向 `LogsPage-BmekvGcz.js` 含 `log-search-loading` 与「日志查询失败，请重试」各 1 命中；扰动版 `LogsPage-CTL6oPoB.js` 均为 0、含 `Failed to search logs` 1 命中 |
+| Playwright（Ingress） | **124/124 通过**（120 + 新增 4 例） |
+| 真实页面护栏 `/tmp/b90-verify.mjs` | **6/6**：G1 竞态；G2 首屏加载态；G3 390/768/1600 展开长值不撑宽不裁剪；G4 深浅色 11px/12px 小字 ≥4.5 且深色 chip 为 `primary-200`/`success-200`；G5 Trace ID 标签与深色错误横幅 `danger-800`/`danger-300`；G6 三类失败统一中文、无英文技术细节、重试恢复 |
+| 回归护栏（15 个） | 第 72 批 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 4 个新用例），
+严格重建 + 重新部署，抓懒 chunk 确认扰动上线：
+
+- 护栏 **0/6**，每项都在预期断言处精确失败：G1 复现 `?query=slow` + `body for slow`；
+  G2 `slot:false`；G3 390px 下 `panel-card`/`dd`/`pre`/chip 被顶出视口；
+  G4 待生效提示 2.56/3.07、暗色清空 2.83、chip 仍是浅色文字；
+  G5 `labels:[]`、无 `ErrorBanner`；G6 复现三条英文/技术错误。
+- 定向 e2e **4 failed**：4 个新增用例各红一次。
+- 恢复后：护栏 6/6、15 个回归护栏、Playwright **124/124**、assets 一致、
+  懒 chunk 回到 `LogsPage-BmekvGcz.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版把深色存储键写成 `otel_admin_theme`，实际是 `userTheme`（`useTheme.ts`），
+  导致"深色"结果与亮色完全一样；改正后重跑才拿到 2.83/3.07 的真实暗色对比度。
+  这是工具口径错误，不算负向验证结果。
+- 第一版窄屏几何只检查 `scrollWidth`，因 `main.overflow-hidden` 恒为 390 而漏判；
+  改为逐个检查元素右边界并追祖先链，才定位到 `flex-col items-start` 让右列按
+  `max-content` 撑到 477px。
+- 第一次正向 e2e 有 2 例失败：窄屏守卫暴露了尚未加 `w-full` 的真实布局缺陷
+  （补 `w-full` 与响应式列宽后重跑 123/123），深色用例则在查询失败、无 `applied`
+  时等待不会出现的待生效提示（改为先成功查询再输入草稿）。都按真实失败处理，
+  没有改断言迁就实现。
+- 新增用例里用 `page.unroute` 切换失败/成功路由；shell 侧 npm/e2e 与 Go/docs 分别
+  锚定 `webui-react` 与仓库根目录。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 12.39GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 竞态只保证"最后一次提交的响应可以写回"，**不做**请求取消、去抖或乐观更新；
+  旧请求仍会跑完，只是结果被丢弃。
+- 长值一律换行展示，不截断、不加复制按钮、不改后端字段；`pre` 仍限高 48 且可滚动。
+- 失败文案统一为中文可操作提示；后端错误信封的 `message` 与 503「存储不可用」
+  分支、超时 30s 契约不变；`apiClient` 本批未改。
+- 只审计 `/ui/logs` 与其 `logs`/`logs/stats` 注入；其它端点、Tempo 兼容端点、
+  后端查询参数、存储键与 API 契约均未动；本批没有新增功能。
