@@ -6539,3 +6539,92 @@ builder cache 回收 12.41GB；`/data1` 28%（676G 可用），Ingress 200、pod
 - 共享 `ui/tabs` compact 变体、`SearchableSelect`、`ConfirmDialog`、`EmptyState` 的既有
   类未改；`InstrumentationRuleEditor` 与 `TraceTimelineChart` 等懒 chunk 未动。
 - 装饰性状态圆点/进度条保留原语义色；Tempo 兼容端点未动；没有新增功能。
+
+## 第九十五批：Trace Compare 页窄屏输入、深色 diff 与失败态收敛
+
+### 起因
+
+继续严苛，换到最后一个未单独打磨的 **Trace Compare 页**（含其专属 `TraceDiffView`）。
+用 `/tmp/b100-audit.mjs` 注入受控双 Trace 夹具（含 120 字符级 ID/操作名），
+按 390/768/1600、深浅色、空态/加载态/diff 视图逐项审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 两个 Trace ID 输入框被挤成 51px | 输入面板固定 `flex items-end gap-3` → `inputs:[{w:51,l:41},{w:51,l:148}]`；32+ 字符的 Trace ID 无法录入，文档级 `scrollWidth` 仍等于 390 |
+| 深色 diff 视图几乎不可读 | 着色行 `bg-blue-50`/`bg-purple-50/50`/`bg-red-50`/`bg-green-50` 配深色 `text-ink-soft` → 1.36/1.42/1.44；浅色另有 19 处（`text-ink-faint` 2.34、`text-blue-500` 3.38、`text-purple-500` 3.69、`text-red-500` 3.76 等） |
+| 失败直接抛后端技术串 | 500 `boom-compare` → 灰红提示框 `bg-red-50 text-red-600` 无 `role="alert"`，页面只剩裸串；校验/404/网络异常分别是 `Please enter both Trace IDs`、`Trace "x" not found`、`Failed to fetch traces` |
+| 可访问性缺口 | 两个 `<label>` 无 `htmlFor`，输入框 `id:"",labels:0`；Swap 与 diff 关闭按钮只有图标无 `aria-label`；无 `aria-busy`/`role="status"` |
+| 经得起检查的部分 | 三档视口无越界；Swap 交换输入并把 `traceA`/`traceB` 写回 URL；空态对比度 0 处失败；页头返回链接与 Compare 按钮禁用逻辑正常 |
+
+### 改动
+
+- `src/pages/TraceComparePage.tsx`：输入面板改 `flex flex-col gap-3 sm:flex-row sm:items-end`，
+  两个输入 `w-full sm:flex-1`、Swap 居中、Compare `w-full sm:w-auto`；补齐
+  `htmlFor`/`id`、`aria-label="Swap A and B"`/`Back to Traces` 与焦点环，
+  根容器 `aria-busy`、加载块 `role="status"` + `data-slot`。
+- 失败态：复用共享 `ErrorBanner` 出 `role="alert"` 并配就地「重试」（复用 `doCompare`），
+  统一中文可操作文案「链路对比加载失败，请重试」；校验改「请输入两个 Trace ID」/
+  「请输入两个不同的 Trace ID」，客户端 404 检查改「未找到指定链路，请检查 Trace ID」；
+  不再把 `boom-compare`/`trace not found` 等后端串上屏。
+- `src/components/TraceDiffView.tsx`（只由该页使用）：`text-ink-faint`→`text-ink-muted`、
+  `border-gray-*`→`border-line`，`blue/green/red/yellow`→`primary/success/danger/warning`，
+  B 侧保留紫色但补 `dark:text-purple-200/300`；所有浅色 tinted 头/列/行/胶囊补
+  `dark:bg-*-900/20~40 dark:text-*-200/300`；着色行上的 `::` 与 `—` 用 `text-ink-soft`
+  避免 tinted 底上 4.35/3.54；装饰性 A/B 色点与进度条保持原语义色。
+  头部 `grid-cols-1 sm:grid-cols-3`、瀑布 `grid-cols-1 lg:grid-cols-2` 且分隔线随方向切换、
+  匹配表容器 `overflow-auto`、长操作名 `max-w-[16rem] truncate`；关闭按钮加可访问名。
+- `tests/verify.spec.ts`：新增 3 例（窄屏输入面板与可访问名、深浅色 diff 对比度、
+  失败中文错误与重试恢复 + Swap/URL 契约），共 155 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（**懒 chunk**） | 正向 `TraceComparePage-DgAxqgQ7.js` 与 `dist` 逐字节一致，含「链路对比加载失败，请重试」/`trace-compare-error`/`Close comparison`/`dark:bg-purple-900/30` 各 1；扰动版 `TraceComparePage-DqfGQoUM.js` 四者均 0；恢复后再次 `LAZY_IDENTICAL`。`index.html` 的入口 asset 也一致，但本批改动全在懒 chunk，单独看入口不够 |
+| Playwright（Ingress） | **155/155 通过**（152 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b100-verify.mjs` | **30/30**：U1 三档视口 + 超长 ID 无溢出/输入框 >200/无页面异常；U2 深浅色 × 390/1600 diff 与深色空态达 AA；U3 标签关联/图标可访问名/延迟加载 `role=status`+`aria-busy`；U4 中文错误态/无技术串/重试恢复 diff；U5 相同 ID 中文提示；U6 Swap + URL；U7 diff DOM 0 处 faint/gray/硬编码色且深色 tinted 行底色为暗色；U8 404 不暴露 `trace not found` |
+| 回归护栏（21 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓懒 chunk 确认 `TraceComparePage-DqfGQoUM.js` 上线：
+
+- 护栏 **13/30**：U1 复现 `w:51` 两处；U2 复现浅色 19 处（2.344/3.38/3.957 等）、
+  深色 34 处（1.357/1.418/1.435 等）；U3 复现 `labels:0` / `titleOnly:2` / 无加载语义；
+  U4 四处（无 `role="alert"`、含 `boom-compare`，无重试、恢复不出 diff）；U5 英文校验；
+  U7 `faint:15,gray:10,hard:32` 且无暗色 tinted 行；U8 `trace not found`。
+  U6 Swap/URL、U1 768/1600 与空态对比度等按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed**：新增三例各红一次（输入框宽度、diff 对比度、中文错误横幅）。
+- 恢复后：护栏 30/30、Playwright **155/155**、懒 chunk 回到 `TraceComparePage-DgAxqgQ7.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- e2e 第一版在「失败→重试」用例里用 `route.continue()` 放开 500 扰动，Playwright 后注册优先
+  会把请求直接发给网络、绕过先注册的夹具；改成用同一份受控夹具 `fulfill` 后 3/3。
+- 护栏第一版用 `getByRole('button',{name:'Compare',exact:true})`（图标参与可访问名）超时，
+  改用 `locator('button').filter({hasText:'Compare'}).last()`；扰动版又因
+  `#trace-compare-a` 不存在而崩掉，改成 `input` 序号定位，正向 30/30、负向 13/30 用同一版护栏。
+- 首轮正向对比度还剩浅色 4.35 / 深色 3.54 的 `::` 与 `—`，是 `text-ink-muted` 落在
+  tinted diff 行上；只把这些行内元素提升为 `text-ink-soft`，没有把全页 muted 一刀切替换。
+- 本批改动落在 `TraceComparePage` 懒 chunk，`index.html` 入口 asset 一致不足以证明部署扰动；
+  按既有口径额外做了懒 chunk 名称/内容/逐字节比对，并把扰动版的 0 命中写进证据。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.11GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 「重试」复用 `doCompare`；URL `traceA`/`traceB` 写回、Swap 语义、自动深链加载、
+  `TraceDiffView` 的匹配/统计/瀑布算法与数据口径全部未改。
+- 页面级对比失败统一固定中文文案；没有把后端错误信封的 `message` 上屏，也没有新增 API、
+  轮询或数据源；`apiClient.getTrace` 与 Tempo 兼容端点未动。
+- A/B 装饰色点/进度条与紫色 B 侧强调保留；共享外壳、`ui/tabs`、`EmptyState` 未改；
+  没有新增功能。

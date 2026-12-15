@@ -18,6 +18,8 @@ import type { OTelTrace } from '@/types/trace';
 import TraceDiffView from '@/components/TraceDiffView';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { Button } from '@/components/ui/button';
 
 export default function TraceComparePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -41,19 +43,19 @@ export default function TraceComparePage() {
   const fetchTrace = useCallback(async (traceID: string): Promise<OTelTrace> => {
     const trace = await apiClient.getTrace(traceID);
     if (!trace || !trace.spans || trace.spans.length === 0) {
-      throw new Error(`Trace "${traceID}" not found`);
+      throw new Error('未找到指定链路，请检查 Trace ID');
     }
     return trace;
   }, []);
 
   const doCompare = useCallback(async (idA: string, idB: string) => {
     if (!idA.trim() || !idB.trim()) {
-      setError('Please enter both Trace IDs');
+      setError('请输入两个 Trace ID');
       return;
     }
 
     if (idA.trim() === idB.trim()) {
-      setError('Please enter two different Trace IDs');
+      setError('请输入两个不同的 Trace ID');
       return;
     }
 
@@ -72,9 +74,9 @@ export default function TraceComparePage() {
 
       // 同步 URL
       setSearchParams({ traceA: idA.trim(), traceB: idB.trim() }, { replace: true });
-    } catch (err: unknown) {
-      const apiErr = err as { message?: string };
-      setError(apiErr.message ?? 'Failed to fetch traces');
+    } catch {
+      // 页面级对比失败不把后端技术串推给用户，统一为可操作的中文文案。
+      setError('链路对比加载失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -125,7 +127,7 @@ export default function TraceComparePage() {
   // ========================================================================
 
   return (
-    <div className="fade-in">
+    <div className="fade-in" aria-busy={loading || undefined}>
       {/* Page Header */}
       <PageHeader
         title="Compare Traces"
@@ -134,8 +136,9 @@ export default function TraceComparePage() {
         leading={
           <Link
             to="/traces"
-            className="text-ink-faint hover:text-ink transition"
+            className="text-ink-muted hover:text-ink transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
             title="Back to Traces"
+            aria-label="Back to Traces"
           >
             <i className="fas fa-arrow-left" />
           </Link>
@@ -144,16 +147,17 @@ export default function TraceComparePage() {
 
       {/* Input Panel */}
       <div className="bg-surface rounded-xl shadow-sm border border-line p-6 mb-6">
-        <div className="flex items-end gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           {/* Trace A Input */}
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-ink-soft mb-1">
+          <div className="w-full sm:flex-1">
+            <label htmlFor="trace-compare-a" className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 bg-blue-400 rounded-sm" />
+                <span className="w-2.5 h-2.5 bg-primary-400 rounded-sm" />
                 Trace A
               </span>
             </label>
             <input
+              id="trace-compare-a"
               type="text"
               value={inputA}
               onChange={(e) => setInputA(e.target.value)}
@@ -166,21 +170,23 @@ export default function TraceComparePage() {
           {/* Swap Button */}
           <button
             onClick={handleSwap}
-            className="p-2 text-ink-faint hover:text-ink hover:bg-canvas rounded-lg transition mb-0.5"
+            className="self-center p-2 text-ink-muted hover:text-ink hover:bg-canvas rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 sm:mb-0.5"
             title="Swap A ↔ B"
+            aria-label="Swap A and B"
           >
             <i className="fas fa-exchange-alt" />
           </button>
 
           {/* Trace B Input */}
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-ink-soft mb-1">
+          <div className="w-full sm:flex-1">
+            <label htmlFor="trace-compare-b" className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 bg-purple-400 rounded-sm" />
                 Trace B
               </span>
             </label>
             <input
+              id="trace-compare-b"
               type="text"
               value={inputB}
               onChange={(e) => setInputB(e.target.value)}
@@ -194,7 +200,7 @@ export default function TraceComparePage() {
           <button
             onClick={handleCompare}
             disabled={loading || !inputA.trim() || !inputB.trim()}
-            className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50 flex-shrink-0"
+            className="w-full justify-center px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition flex items-center gap-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 sm:w-auto sm:flex-shrink-0"
           >
             {loading ? (
               <i className="fas fa-spinner fa-spin" />
@@ -207,16 +213,16 @@ export default function TraceComparePage() {
 
         {/* Error */}
         {error && (
-          <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm">
-            <i className="fas fa-exclamation-circle mr-2" />
-            {error}
+          <div className="mt-4 flex flex-wrap items-center gap-2" data-slot="trace-compare-error">
+            <div className="min-w-[12rem] flex-1"><ErrorBanner>{error}</ErrorBanner></div>
+            <Button variant="outline" onClick={handleCompare} disabled={loading || !inputA.trim() || !inputB.trim()}>重试</Button>
           </div>
         )}
       </div>
 
       {/* Loading State */}
       {loading && (
-        <div className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
+        <div role="status" data-slot="trace-compare-loading" className="bg-surface rounded-xl shadow-sm border border-line p-12 text-center">
           <i className="fas fa-spinner fa-spin text-3xl text-primary-400 mb-4" />
           <p className="text-ink-muted">Loading traces for comparison...</p>
         </div>

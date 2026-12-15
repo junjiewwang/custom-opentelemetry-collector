@@ -5206,3 +5206,119 @@ test('Instrumentation 规则失败中文错误与重试且不暴露 NaN', async 
   expect(await page.locator('body').innerText()).not.toMatch(/NaN|undefined/);
   await expect(page.getByText('1/1 active applied')).toBeVisible();
 });
+
+const COMPARE_SPAN = (id: string, traceId: string, name: string, dur: number, service: string) => ({
+  traceId, spanId: id, name, kind: 'SPAN_KIND_SERVER',
+  startTimeUnixNano: '1764550000000000000', endTimeUnixNano: String(1764550000000000000 + dur),
+  status: { code: 'STATUS_CODE_OK', message: '' }, serviceName: service, durationNano: String(dur),
+  attributes: [], resource: [],
+});
+const COMPARE_TRACE = (id: string, dur: number, count: number) => ({
+  traceId: id, durationNano: String(dur), spanCount: count, serviceCount: 2,
+  rootServiceName: 'svc-a', rootSpanName: 'GET /api/users',
+  spans: [COMPARE_SPAN('s1', id, 'GET /api/users', dur, 'svc-a'),
+    COMPARE_SPAN('s2', id, 'child operation', Math.floor(dur / 2), 'svc-b')],
+});
+const COMPARE_TRACES: Record<string, ReturnType<typeof COMPARE_TRACE>> = {
+  'trace-a': COMPARE_TRACE('trace-a', 1200000000, 2),
+  'trace-b': COMPARE_TRACE('trace-b', 2400000000, 3),
+};
+
+/** 受控双 Trace 夹具；可按传入开关注入 500。 */
+async function mockTraceCompare(page: Page) {
+  await page.route('**/api/v2/observability/traces/**', route => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '');
+    const trace = COMPARE_TRACES[id];
+    return trace ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(trace) })
+      : route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"trace not found"}' });
+  });
+}
+
+/** 窄屏输入不再被挤成 51px，标签与图标按钮都有可访问名。 */
+test('Trace Compare 窄屏输入面板与可访问名', async ({ page }) => {
+  await signIn(page);
+  await mockTraceCompare(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.goto('/ui/traces/compare');
+    await expect(page.getByRole('textbox', { name: 'Trace A' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Trace B' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Swap A and B' })).toBeVisible();
+    const g = await page.evaluate(() => ({
+      sw: document.documentElement.scrollWidth,
+      inputs: [...document.querySelectorAll('input')].map(e => Math.round(e.getBoundingClientRect().width)),
+      untitled: [...document.querySelectorAll('button')]
+        .filter(e => !e.textContent?.trim() && !e.getAttribute('aria-label')).length,
+    }));
+    expect(g.sw).toBeLessThanOrEqual(width);
+    expect(Math.min(...g.inputs), `width=${width}`).toBeGreaterThan(200);
+    expect(g.untitled).toBe(0);
+  }
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto('/ui/traces/compare?traceA=trace-a&traceB=trace-b');
+  await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+});
+
+const COMPARE_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element) => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  return [...document.querySelectorAll('span,button,label,p,h1,h2,h3,h4,code,div,td,th,input,a')]
+    .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+      const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/** 深浅色下 diff 头、瀑布、匹配表与统计区都达 AA。 */
+test('Trace Compare 深浅色 diff 视图对比度收敛', async ({ page }) => {
+  await signIn(page);
+  await mockTraceCompare(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces/compare?traceA=trace-a&traceB=trace-b');
+      await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+      expect(await page.evaluate(COMPARE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 对比失败给中文可操作错误与重试，Swap/URL 契约不变。 */
+test('Trace Compare 失败中文错误与重试恢复', async ({ page }) => {
+  await signIn(page);
+  let fail = true;
+  await mockTraceCompare(page);
+  await page.route('**/api/v2/observability/traces/**', route => {
+    if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-compare"}' });
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '');
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(COMPARE_TRACES[id]) });
+  });
+  await page.goto('/ui/traces/compare?traceA=trace-a&traceB=trace-b');
+  const banner = page.locator('[data-slot="trace-compare-error"] [role="alert"]');
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toContainText('链路对比加载失败，请重试');
+  expect(await page.locator('body').innerText()).not.toContain('boom-compare');
+  expect(await page.locator('[data-slot="trace-compare-loading"]').count()).toBe(0);
+  fail = false;
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toHaveCount(0);
+  await page.getByRole('button', { name: 'Swap A and B' }).click();
+  await expect(page).toHaveURL(/traceA=trace-b/);
+  await expect(page).toHaveURL(/traceB=trace-a/);
+  expect(await page.getByRole('textbox', { name: 'Trace A' }).inputValue()).toBe('trace-b');
+});
