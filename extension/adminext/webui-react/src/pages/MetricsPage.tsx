@@ -12,7 +12,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
-import { useMetricQuery } from '@/features/metrics/hooks/useMetricQuery';
+import { useMetricQuery, type CommittedQuery } from '@/features/metrics/hooks/useMetricQuery';
 import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailability';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
@@ -81,9 +81,19 @@ export default function MetricsPage() {
   const initialMetric = 'metric' in parsedQuery ? parsedQuery.metric : urlQuery;
   const initialLabels = 'metric' in parsedQuery ? parsedQuery.labels : '';
   const initialAggregation = 'metric' in parsedQuery ? parsedQuery.aggregation : 'avg';
-  // Step 不在表达式语法里，单独落在 URL；非法值按 auto 处理。
+  // Step / Service / GroupBy / Fill 不在表达式语法里，单独落在 URL；非法值按默认处理。
   const urlStep = searchParams.get('step') ?? '';
   const initialStep = (['15s', '1m', '5m'] as const).includes(urlStep as '15s' | '1m' | '5m') ? urlStep : '';
+  const initialScope = (() => {
+    const fill = searchParams.get('fill') ?? '';
+    const by = searchParams.get('by') ?? '';
+    return {
+      service: (searchParams.get('svc') ?? '').trim().slice(0, 128),
+      groupBy: by.split(',').map(s => s.trim())
+        .filter(s => /^[a-zA-Z_:][a-zA-Z0-9_:.-]*$/.test(s)).slice(0, 8).join(','),
+      fill: (['none', '0', 'previous', 'linear'] as const).includes(fill as 'none' | '0' | 'previous' | 'linear') ? fill : 'null',
+    };
+  })();
   const [queryExpr, setQueryExpr] = useState(queryMode === 'code' ? urlQuery : '');
   const [queryLegend, setQueryLegendState] = useState<'verbose' | 'hidden'>(searchParams.get('legend') === 'hidden' ? 'hidden' : 'verbose');
   const [queryFormat, setQueryFormatState] = useState<'timeseries' | 'table'>(searchParams.get('format') === 'table' ? 'table' : 'timeseries');
@@ -114,13 +124,20 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const commitQuery = useCallback((metric: string, raw?: string, labels?: string, aggregation?: string, step?: string) => {
-    const q = queryMode === 'code' && raw ? raw : buildExpr(metric, labels ?? '', aggregation ?? 'avg');
-    patch({ q: q || null, step: step || null });
+  const commitQuery = useCallback((query: CommittedQuery) => {
+    const q = queryMode === 'code' && query.raw
+      ? query.raw : buildExpr(query.metric, query.labels ?? '', query.aggregation ?? 'avg');
+    patch({
+      q: q || null,
+      step: query.step || null,
+      svc: query.service || null,
+      by: query.groupBy || null,
+      fill: query.fill && query.fill !== 'null' ? query.fill : null,
+    });
   }, [patch, queryMode]);
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
     activeTab === 'query' && available === true, initialMetric, commitQuery,
-    initialLabels, initialAggregation, initialStep);
+    initialLabels, initialAggregation, initialStep, initialScope);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
@@ -137,7 +154,7 @@ export default function MetricsPage() {
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
   const changeApp = useCallback((id: string) => {
     if (id === appId) return;
-    selectApp(id, { app_id: id, service: null, q: null });
+    selectApp(id, { app_id: id, service: null, q: null, step: null, svc: null, by: null, fill: null });
     metricQuery.reset();
     setService('');
     defaultQueryRef.current = false;

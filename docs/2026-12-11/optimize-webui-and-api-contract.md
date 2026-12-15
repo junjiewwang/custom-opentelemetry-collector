@@ -4984,3 +4984,79 @@ Ingress 200、pod 就绪。
 - `patch` 沿用 `replace: true`，不新增 history 记录；`step` 白名单外的任何值
   （含注入形态）都按 auto 处理，不进请求。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十七批：补齐上批留白——高级条件与 URL 口径的一致性
+
+### 起因
+
+上批明确留白：「服务过滤、按标签分组、填充策略仍是本地 state，刷新仍回默认」。
+继续严苛就把这个留白补上，而不是换个功能堆：审计 `/tmp/b78-audit.mjs` 已证实
+这三个控件与 Step 一样，提交前进入请求、刷新后消失，同一个 URL 会得到不同数据。
+
+同时发现一个会被 URL 持久化放大的一致性问题：**切换 Applications 时只清了
+`q` 与 `service`**，若高级条件写进 URL，切 App 后会残留在新 App 的 URL 上
+（负向验证里 `svc=x&by=job&fill=previous&step=1m` 确实残留）。
+
+### 改动
+
+- `src/features/metrics/hooks/useMetricQuery.ts`：`onCommit` 改为接收
+  `CommittedQuery` 对象（metric/raw/labels/aggregation/step/service/groupBy/fill），
+  `committed()` 用 `useCallback` 稳定构造并让 overrides 优先；新增
+  `InitialQueryScope` 与 `initialScope` 参数，从 URL 恢复三个高级条件；
+  `reset()` 同步清空 `serviceFilter` / `step` / `groupBy` / `fill`，让切 App 后
+  控件与 URL 一起回到默认。
+- `src/pages/MetricsPage.tsx`：提交时写 `svc` / `by` / `fill`（默认值用 null 清参），
+  读取时校验：`svc` 去空白且限长 128，`by` 按标签名正则逐项过滤且最多 8 个，
+  `fill` 只接受 `none`/`0`/`previous`/`linear`，非法值回 `null`；
+  `changeApp` 额外清 `step`/`svc`/`by`/`fill`。刻意不复用既有页面级 `service`
+  参数，避免影响 Dashboard 变量与下钻语义。
+- `tests/verify.spec.ts`：新增 1 例（提交→URL→请求→刷新→非法值），共 111 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | `MetricsPage-BCRGLDzP.js` 含 fill 白名单；扰动后 `MetricsPage-CpnXEZfy.js` 命中 0 次 |
+| Playwright（Ingress） | **111/111 通过**（110 + 新增 1 例；第 76 批 Builder 往返用例同时通过） |
+| 真实页面护栏 `/tmp/b79-verify.mjs` | **3/3**：完整往返（`svc=customcol&by=job&fill=previous&step=5m`，四个请求参数一致，刷新后控件、标签 chip 与请求一致）；非法 `fill`/`step` 按默认、`by=<img>,job` 只保留合法 `job`；切 App 后四个键清除且回到默认查询 |
+| 回归护栏 | 第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把两个源文件精确退回上一批实现（保留新用例），严格重建
++ 重新部署，抓懒 chunk 确认扰动上线（fill 白名单 0 命中）：
+
+- 护栏 **0/3**：G1 提交后 URL 只有 `step=5m`，刷新后 `service` 空、`fill=null`、
+  GROUP BY 无 chip，请求丢掉三个参数；G2 深链 `svc/by/fill` 不生效；
+  G3 切 App 后 `svc=x&by=job&fill=previous&step=1m` 全部残留。
+- 新增用例 **1 failed**：在 `svc` 应为 `customcol` 处精确失败。
+
+恢复后重新验证：护栏 3/3、回归 3/3 + 4/4 + 3/3 + 4/4 + 4/4 + 4/4 + 6/6、
+Playwright **111/111**、assets 一致、懒 chunk 回到 `MetricsPage-BCRGLDzP.js`。
+
+### 如实记录的工具自查
+
+- 护栏与新用例第一版都用"span 文本完全等于 `job`"找 GROUP BY 标签 chip，
+  但 chip 文本是 `job×`（含删除按钮），导致误报；改用 `span.inline-flex` +
+  `startsWith('job')` 后通过。属于断言口径错误，不是产品缺陷。
+- 护栏 G3 起初断言切 App 后 `q` 也要清空，实际页面会按既有逻辑选中默认指标
+  并写 `q=go_goroutines`；改成断言"不再是旧指标且四个作用域键清除"，
+  尊重既有默认查询契约。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 32%（643G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 到本批为止，Builder 的所有可见查询条件（含高级条件与 Step）都随 URL 还原；
+  **只在这些条件显式提交时写回**，改控件本身仍不发请求、不写 URL。
+- `svc` 是 Builder 的服务过滤，与页面级 `service`（Dashboard 变量 / 下钻）刻意分开；
+  两者不联动，避免改变既有 Dashboard 行为。
+- `by` 的正则与 8 项上限、`svc` 的 128 字符上限是为了防止非法/超长 URL 注入，
+  不做服务端标签名存在性校验（沿用 `labelNames` 仅用于候选下拉）。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

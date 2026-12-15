@@ -3471,3 +3471,48 @@ test('Builder 的标签/聚合/Step 随 URL 还原，非法 step 按 auto 处理
   await expect(page.locator('[data-slot="metric-query-step"]')).toHaveValue('');
   await expect(page.locator('[aria-label="聚合函数"]')).toHaveValue('avg');
 });
+
+test('Builder 高级条件 svc/by/fill 随 URL 还原，非法值按默认处理', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: URLSearchParams[] = [];
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job","instance"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).searchParams);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  await page.locator('[aria-label="服务过滤"]').fill('customcol');
+  await page.locator('[aria-label="按标签分组"]').fill('job');
+  await page.locator('[aria-label="按标签分组"]').press('Enter');
+  await page.locator('[aria-label="填充策略"]').selectOption('previous');
+  await page.locator('input[aria-label="指标名称"]').press('Enter');
+  const url = new URL(page.url()).searchParams;
+  expect(url.get('svc')).toBe('customcol');
+  expect(url.get('by')).toBe('job');
+  expect(url.get('fill')).toBe('previous');
+  const api = queries.at(-1);
+  expect(api?.get('service')).toBe('customcol');
+  expect(api?.get('groupBy')).toBe('job');
+  expect(api?.get('fill')).toBe('previous');
+
+  const before = queries.length;
+  await page.reload();
+  await expect(page.locator('[aria-label="服务过滤"]')).toHaveValue('customcol');
+  await expect(page.locator('[aria-label="填充策略"]')).toHaveValue('previous');
+  await expect(page.locator('span.inline-flex').filter({ hasText: 'job' }).first()).toBeVisible();
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const restored = queries.at(-1);
+  expect(restored?.get('service')).toBe('customcol');
+  expect(restored?.get('groupBy')).toBe('job');
+  expect(restored?.get('fill')).toBe('previous');
+
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count&svc=x&by=<img>&fill=bogus');
+  await expect(page.locator('[aria-label="服务过滤"]')).toHaveValue('x');
+  await expect(page.locator('[aria-label="填充策略"]')).toHaveValue('null');
+  expect(await page.locator('[aria-label="按标签分组"]').inputValue()).toBe('');
+});

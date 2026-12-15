@@ -26,6 +26,25 @@ export interface QueryOverrides {
   silent?: boolean;
 }
 
+/** 一次显式提交的完整查询口径，供页面写回 URL 做深链/刷新还原。 */
+export interface CommittedQuery {
+  metric: string;
+  raw?: string;
+  labels?: string;
+  aggregation?: string;
+  step?: string;
+  service?: string;
+  groupBy?: string;
+  fill?: string;
+}
+
+/** 深链/刷新时从 URL 还原的 Builder 高级条件。 */
+export interface InitialQueryScope {
+  service?: string;
+  groupBy?: string;
+  fill?: string;
+}
+
 export interface UseMetricQueryReturn {
   metricInput: string;
   setMetricInput: (v: string) => void;
@@ -65,20 +84,22 @@ export function useMetricQuery(
   enabled = true,
   /** 深链/刷新时从 URL 恢复的当前指标 */
   initialMetric = '',
-  /** 提交查询时把当前查询写回 URL（Code 模式可带原始表达式） */
-  onCommit?: (metric: string, raw?: string, labels?: string, aggregation?: string, step?: string) => void,
+  /** 提交查询时把当前口径写回 URL（Code 模式可带原始表达式） */
+  onCommit?: (query: CommittedQuery) => void,
   initialLabels = '',
   initialAggregation = 'avg',
   /** 深链/刷新时从 URL 恢复的 Step 选项 */
   initialStep = '',
+  /** 深链/刷新时从 URL 恢复的 Service / GroupBy / Fill */
+  initialScope: InitialQueryScope = {},
 ): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState(initialMetric);
-  const [serviceFilter, setServiceFilter] = useState('');
+  const [serviceFilter, setServiceFilter] = useState(initialScope.service ?? '');
   const [labels, setLabels] = useState(initialLabels);
   const [step, setStep] = useState(initialStep);
   const [aggregation, setAggregation] = useState(initialAggregation);
-  const [groupBy, setGroupBy] = useState('');
-  const [fill, setFill] = useState('null');
+  const [groupBy, setGroupBy] = useState(initialScope.groupBy ?? '');
+  const [fill, setFill] = useState(initialScope.fill ?? 'null');
   const [chartSeries, setChartSeries] = useState<ChartSeries[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -153,23 +174,35 @@ export function useMetricQuery(
     if (metric) void runRef.current(metric);
   }, [enabled, appId, filterKey, refreshKey]);
 
+  /** 当前口径供提交时写回 URL；overrides 优先，避免 setState 时序竞态。 */
+  const committed = useCallback((metric: string, overrides?: QueryOverrides): CommittedQuery => ({
+    metric,
+    raw: overrides?.raw,
+    labels: overrides?.labels ?? labels,
+    aggregation: overrides?.aggregation ?? aggregation,
+    step: overrides?.step ?? step,
+    service: overrides?.service ?? serviceFilter,
+    groupBy,
+    fill,
+  }), [labels, aggregation, step, serviceFilter, groupBy, fill]);
+
   const executeQuery = useCallback((overrides?: QueryOverrides) => {
-    if (!overrides?.silent) onCommit?.(
-      overrides?.metric ?? metricInput.trim(), overrides?.raw,
-      overrides?.labels ?? labels, overrides?.aggregation ?? aggregation, overrides?.step ?? step,
-    );
+    if (!overrides?.silent) onCommit?.(committed(overrides?.metric ?? metricInput.trim(), overrides));
     return run(metricInput.trim(), overrides);
-  }, [run, metricInput, onCommit, labels, aggregation, step]);
+  }, [run, metricInput, onCommit, committed]);
   const selectMetric = useCallback((name: string) => {
     setMetricInput(name);
-    onCommit?.(name, undefined, labels, aggregation, step);
+    onCommit?.(committed(name));
     return run(name);
-  }, [run, onCommit, labels, aggregation, step]);
+  }, [run, onCommit, committed]);
   const reset = useCallback(() => {
     seqRef.current += 1;
     setMetricInput('');
     setServiceFilter('');
     setLabels('');
+    setStep('');
+    setGroupBy('');
+    setFill('null');
     setChartSeries([]);
     setError('');
     setRequestId('');
