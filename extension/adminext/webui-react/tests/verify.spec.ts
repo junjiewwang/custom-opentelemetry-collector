@@ -3516,3 +3516,37 @@ test('Builder 高级条件 svc/by/fill 随 URL 还原，非法值按默认处理
   await expect(page.locator('[aria-label="填充策略"]')).toHaveValue('null');
   expect(await page.locator('[aria-label="按标签分组"]').inputValue()).toBe('');
 });
+
+test('Format=Table 隐藏不适用的 Legend/Viz 控件，切回图表后保留选择', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const now = Date.now();
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) }));
+  const format = page.locator('[data-slot="metric-query-format"]');
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count&format=table');
+  await expect(page.locator('[data-slot="metric-query-table"] tbody tr')).toHaveCount(1);
+  await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-viz-switch"]')).toContainText('1 series');
+  await expect(page.locator('[data-slot="metric-query-step"]')).toBeVisible();
+
+  await format.selectOption('timeseries');
+  await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveValue('verbose');
+  await expect(page.locator('[data-slot="metric-viz-switch"] button')).toHaveCount(6);
+  await page.locator('[data-slot="metric-query-legend"]').selectOption('hidden');
+  await page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]').click();
+  await expect(page).toHaveURL(/legend=hidden/);
+  await expect(page).toHaveURL(/viz=bar/);
+
+  await format.selectOption('table');
+  await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz]')).toHaveCount(0);
+  await expect(page).toHaveURL(/legend=hidden/);
+  await expect(page).toHaveURL(/viz=bar/);
+  await format.selectOption('timeseries');
+  await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveValue('hidden');
+  await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]')).toHaveAttribute('aria-pressed', 'true');
+});

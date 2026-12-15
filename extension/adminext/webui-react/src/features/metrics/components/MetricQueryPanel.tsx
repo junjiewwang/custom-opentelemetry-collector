@@ -335,12 +335,15 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
       {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐） */}
       <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" data-slot="metric-query-options">
         <span className="font-medium text-ink-faint">Options</span>
-        <label className="flex items-center gap-1.5">Legend:
-          <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
-            data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1">
-            <option value="verbose">Verbose</option><option value="hidden">Hidden</option>
-          </select>
-        </label>
+        {/* Legend 只作用于图表统计，Table 模式下不展示这个无效选项 */}
+        {explore.format !== 'table' && (
+          <label className="flex items-center gap-1.5">Legend:
+            <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
+              data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1">
+              <option value="verbose">Verbose</option><option value="hidden">Hidden</option>
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-1.5">Step:
           <select value={step} onChange={e => setStep(e.target.value)}
             data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1">

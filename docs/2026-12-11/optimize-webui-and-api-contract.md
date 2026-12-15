@@ -5060,3 +5060,72 @@ Ingress 200、pod 就绪。
 - `by` 的正则与 8 项上限、`svc` 的 128 字符上限是为了防止非法/超长 URL 注入，
   不做服务端标签名存在性校验（沿用 `labelNames` 仅用于候选下拉）。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十八批：Table 模式下不再展示无效的 Legend / Viz 控件
+
+### 起因
+
+继续严苛，回到「控件是否真的生效」这个角度，但这次审的是**组合状态**：
+某个控件在一种 Format 下有效，在另一种 Format 下是不是就变成了只会改 URL 的摆设。
+
+浏览器审计（`/tmp/b80-audit.mjs`）的实测结论：
+
+| 现象 | 证据 |
+|---|---|
+| `Format=Table` 下 Viz / Legend 仍可操作但完全无效果 | 点 `viz=bar`、切 `legend=hidden` 后 URL 分别多了 `viz=bar` / `legend=hidden`，表格截图 hash 三次都是 `91a056a9a434`、`innerText` 完全相同 |
+| 图表模式下这些控件本身是正常的 | 6 种 Viz 的 canvas 截图 hash **互不相同**，`legend=hidden` 确实让 `[data-slot="chart-legend-stats"]` 统计行归零 |
+| 自动刷新与新作用域参数没有引入请求风暴 | 5s 自动刷新 12s 内新增 2 次请求，且每次 `step=1m` 保持（`/tmp/b80-refresh.mjs`） |
+
+即：Table 模式下用户能看到并点击"看起来会生效"的按钮，URL 也跟着变，分享出去
+却带着两个不影响呈现的参数；这是条件→结果不一致，不是缺功能。
+
+### 改动
+
+- `src/features/metrics/components/MetricQueryPanel.tsx`：`Legend` 选项仅在
+  `explore.format !== 'table'` 时渲染；`Step` / `Format` 仍始终可用。
+- `src/pages/MetricsPage.tsx`：结果卡片的 Viz 快捷切换按钮组仅在
+  `queryFormat !== 'table'` 时渲染；外层的 `N series` / 更新中 spinner 保留，
+  所以 Table 模式的反馈不丢。
+- 有意**不清除** URL 上已有的 `legend` / `viz`：它们是切回图表时的记忆状态，
+  隐藏控件后用户无法在 Table 模式下误改，切回图表即恢复原先选择。
+- `tests/verify.spec.ts`：新增 1 例（隐藏→切回→选择→再切回仍保留），共 112 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 修复版 `MetricsPage-CmVZjXQL.js`（54572B）与扰动版 `MetricsPage-BCRGLDzP.js`（54538B）区分明确，均实际抓取 |
+| Playwright（Ingress） | **112/112 通过**（111 + 新增 1 例；既有的 Legend/Step/Format/Viz 组合用例通过） |
+| 真实页面护栏 `/tmp/b80-verify.mjs` | **3/3**：Table 隐藏 Legend/Viz 但保留 Step/Format/序列数，切回图表恢复且 `legend=hidden`+`viz=bar` 记忆仍在；图表模式 6 种 Viz 渲染各异、Legend 控制图例统计；5s 自动刷新不风暴且 `step=1m` 保持 |
+| 回归护栏 | 第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（一次 e2e 因 shell 目录漂移报 `ENOENT package.json`，锚定 `webui-react` 后重跑通过） |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把两个源文件精确退回上一批实现（保留新用例），严格重建
++ 重新部署，抓懒 chunk 确认扰动上线（回到 `MetricsPage-BCRGLDzP.js`）：
+
+- 护栏 **2/3**：H1 精确失败（Table 下 `legend:'verbose'`、`vizButtons:6`，
+  切换后 URL 出现 `viz=bar&legend=hidden` 而表格不变）；H2/H3 是回归检查，
+  按预期仍通过，不算扰动失效。
+- 新增用例 **1 failed**：在 `[data-slot="metric-query-legend"]` 应为 0 处精确失败。
+
+恢复后重新验证：护栏 3/3、回归 3/3 + 3/3 + 4/4 + 3/3 + 4/4 + 4/4 + 4/4 + 6/6、
+Playwright **112/112**、assets 一致、懒 chunk 回到 `MetricsPage-CmVZjXQL.js`。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 32%（637G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 只隐藏不适用的控件，**没有**在 Table 模式新增排序、明细或列配置；
+  `legend` / `viz` 参数在 Table 模式仍可能存在（作为切回图表的记忆），
+  不为了 URL 干净而偷偷改写分享链接。
+- Viz 是否真的改变渲染用 canvas 截图 hash 验证，未逐像素比对色彩/主题；
+  Legend 只验证统计行归零，未覆盖 ECharts 内置图例的所有开关。
+- 自动刷新只测 5s 档 12 秒窗口；其它档位与长时间运行沿用前批边界。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
