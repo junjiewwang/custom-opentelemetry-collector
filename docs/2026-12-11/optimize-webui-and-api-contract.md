@@ -5879,3 +5879,91 @@ builder cache 回收 16.98GB；`/data1` 28%（677G 可用），Ingress 200、pod
   未逐页审计键盘与对比度。
 - 其它页面残留的 `text-ink-faint` 沿用既有口径；本批只收敛详情表面与鸟瞰图。
 - 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。
+
+## 第八十八批：Services 单页精细打磨（窄屏两栏、9px 小字、失败文案）
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"换到 **Services 配置页**。用
+`/tmp/b93-audit.mjs` 在真实 Ingress 注入 3 个含 120 字符不可断服务名/标签的服务，
+按 390/768/1600 三档视口、深浅两套主题审计几何、WCAG 对比度、可访问名称、
+加载/失败态与搜索交互：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 下详情栏只剩 92px | 左栏固定 `w-64`（256px），右栏 `l:282 r:374 w:92` 但 `scrollWidth:222`，内容被 `overflow-hidden` 裁掉；768px 右栏 470px、1600px 右栏 1038px 才正常 |
+| 9–11px 小字大面积不达 AA | `text-ink-faint` 标签/app 名 2.45（暗色 3.75）、`text-gray-200` 分隔符 1.14、`text-green-500` 实例数 2.09、`bg-green-50 text-green-600` 徽标 3.15、`opacity-60` tab 计数 2.56、选中名 `text-blue-700` 在深色仍是 `rgb(29,78,216)`；`ServiceInfoTab` 的 11 个 `text-[9px] text-ink-faint uppercase` 字段标签同样 2.45/3.75 |
+| 搜索框没有可访问名称 | `input[placeholder="Search name, app, desc..."]` 无 `aria-label`/`id`/关联 label |
+| 失败 toast 是英文技术细节 | 500 后 `Failed to load services: boom`，无 `role=alert`，加载期间 `aria-busy:0`；共享 `SearchableSelect` 的「All Apps」占位符在深色 3.07 |
+
+### 改动
+
+- `src/pages/ServicesPage.tsx`：主体 `flex flex-col gap-2.5 lg:flex-row`，
+  左栏 `w-full max-h-[45vh] lg:w-64 lg:max-h-none`，窄屏两栏堆叠且列表限高；
+  22 处 `text-ink-faint`→`text-ink-muted`，分隔符/次要行用 `text-ink-soft`，
+  绿/蓝/灰/琥珀/紫类改成 `success`/`primary`/`warning`/`line` 语义令牌并补深色变体，
+  去掉 `opacity-60` 与 `border-gray-*`，`text-blue-700` 选中名→
+  `text-primary-700 dark:text-primary-200`；搜索框补 `aria-label="Search services"`；
+  根容器 `aria-busy`；services/apps/delete 三处失败 toast 改中文可操作文案
+  （「服务列表/应用列表加载失败，请重试」「删除服务失败，请重试」），不再拼后端 message；
+  移除不再使用的 `ApiError` 类型导入。
+- `src/components/ServiceInfoTab.tsx`（Services 的 Info 页签）：9 处
+  `text-ink-faint`→`text-ink-muted`、7 处 `border-gray-100`→`border-line`，
+  链接与成功文案改 `primary`/`success` 语义色。
+- `src/components/SearchableSelect.tsx`：占位符 `text-ink-faint`→`text-ink-muted`
+  （共享外壳，深色达 AA）。
+- `tests/verify.spec.ts`：新增 3 例（深浅色小字与语义色、窄屏两栏与搜索可访问名、
+  失败文案/加载态/就地重试），并把第 87 批抽屉几何断言改成等入场动画稳定的
+  `expect.poll`，共 133 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 部署扰动证据 | Services 页在入口 chunk：正向 `index-BLX6fWvR.js` 含「服务列表加载失败，请重试」1 命中；扰动版 `index-CyTG_-Jy.js` 为 0 且含 `Failed to load services` 3 命中 |
+| Playwright（Ingress） | **133/133 通过**（130 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b93-verify.mjs` | **7/7**：S1 深浅色 9–11px 小字 0 处 <4.5 且选中名 `primary-700`/`primary-200`；S2 390/768/1600 无裁切、窄屏两栏各 ≥300px；S3 搜索框可访问名且 Tab 可达；S4 中文失败文案 + `aria-busy` + 重试恢复；S5 窄屏搜索/选中/清空；S6 骨架屏与空态；S7 共享选择器占位符深色达 AA |
+| 回归护栏（19 个） | 第 61 批 9/9、72 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认扰动上线：
+
+- 护栏 S1–S4 在预期断言处精确失败：S1 复现 1.14/2.09/2.45/2.56 长串低对比度；
+  S2 找不到堆叠容器（`cols:[]`）；S3 `aria:null`、`reached:false`；
+  S4 `during.busy:0` 与 `Failed to load services`；S5 因找不到带可访问名的搜索框
+  超时而提前终止，后面两项不算通过。
+- 定向 e2e **3 failed**：3 个新增用例各红一次。
+- 恢复后：护栏 7/7、19 个回归护栏、Playwright **133/133**、assets 一致、
+  入口 chunk 回到 `index-BLX6fWvR.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版几何探针用 `div.flex-1.flex.gap-2\\.5 > div` 选择器，浏览器报
+  `is not a valid selector`；改为按 className 文本找宿主再取 children。
+- 第一次正向 e2e 有 1 例失败：共享 `SearchableSelect` 的「All Apps」占位符在
+  深色 3.074（真缺陷，补语义色），同时用例把「无 `text-ink-faint`」断言扫到共享外壳
+  的图标类，改为只扫主体两栏。
+- 恢复后第一次全量 e2e 出现第 87 批抽屉用例的一次性 flake：`toBeVisible` 在入场
+  动画中间态量到关闭按钮右边界 629；单测重跑 1/1，随即把断言改为
+  `expect.poll` 等动画稳定，再跑全量 133/133。按 flake 记录，未改产品代码。
+- 失败 toast 的「刷新成功后旧 toast 仍在文本里」经复核是 `ToastContext` 3s 自动
+  消失的正常时序，不是残留状态，本批未改共享 toast 组件。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 12.4GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 窄屏堆叠后左列表限高 `45vh`，右详情占剩余高度；不做移动端抽屉/切换按钮，
+  两栏都可独立滚动。
+- 共享 `ToastContext` 仍无 `role=alert`/`aria-live`，本批只改 Services 页的文案，
+  未动共享 toast 语义；其它页面使用 `SearchableSelect` 的占位符同步受益。
+- `InstancesPage`/`InstanceTasksTab` 仍有 `text-ink-faint` 9px 标签，本批未逐页收敛。
+- 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。

@@ -4230,8 +4230,11 @@ test('Trace 详情窄屏布局与 span 行键盘展开', async ({ page }) => {
   await openDetailTrace(page);
   const close = page.getByRole('button', { name: 'Close trace detail' });
   await expect(close).toBeVisible({ timeout: 15_000 });
-  const closeBox = await close.boundingBox();
-  expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(390);
+  // 抽屉有入场动画，等布局稳定再量几何，避免把动画中间态当成溢出
+  await expect.poll(async () => {
+    const box = await close.boundingBox();
+    return box ? box.x + box.width : Number.POSITIVE_INFINITY;
+  }, { timeout: 10_000 }).toBeLessThanOrEqual(390);
   const h3 = page.locator('[role="dialog"] h3');
   expect(await h3.locator('[title]').count()).toBeGreaterThanOrEqual(2);
   expect((await h3.locator('[title]').first().getAttribute('title'))).toContain('service-name-that-is-extremely-long');
@@ -4288,4 +4291,127 @@ test('Trace 详情底部分栏窄屏自适应且桌面高度不变', async ({ pa
   const wide = await pane.evaluate(e => Math.round(e.getBoundingClientRect().height));
   expect(wide).toBe(360);
   await expect(page.locator('[data-slot="trace-minimap"]')).toHaveCount(1);
+});
+
+/** Services 页夹具：不可断长服务名 + 标签，覆盖深浅色与窄屏。 */
+const SERVICES_LONG = 'A'.repeat(120);
+const SERVICES_APPS = { apps: [{ id: 'app-1', name: 'alpha' }, { id: 'app-2', name: 'beta' }], total: 2 };
+const SERVICES_FIXTURE = [1, 2, 3].map(i => ({
+  id: 's' + i, app_id: 'app-1', app_name: 'alpha',
+  service_name: 'service-name-that-is-extremely-long-' + i + '-' + SERVICES_LONG,
+  description: 'description ' + SERVICES_LONG,
+  tags: { env: 'prod', team: 'observability-' + SERVICES_LONG },
+  created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-14T00:00:00Z',
+  instance_count: i % 2 ? 2 : 0, online_count: i % 2 ? 1 : 0, has_config: i % 2 === 0,
+}));
+async function mockServices(page: Page) {
+  await page.route('**/api/v2/apps**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ app_id: 'app-1', services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SERVICES_APPS) });
+  });
+  await page.route('**/api/v2/services**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+}
+
+/** Services 页 9–11px 小字在深浅色都达到 AA，选中名用语义色。 */
+test('Services 页深浅色小字对比度与语义色收敛', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await mockServices(page);
+  await page.goto('/ui/services');
+  await expect(page.getByRole('textbox', { name: 'Search services' })).toBeVisible({ timeout: 15_000 });
+
+  const fails = () => page.evaluate(() => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element) => {
+      let n: Element | null = e;
+      while (n) {
+        const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+        n = n.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    return [...document.querySelectorAll('span,button,label,p,h3,h4,div')]
+      .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+      .map(e => {
+        const fg = parse(getComputedStyle(e).color);
+        if (!fg) return null;
+        const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a);
+        return { t: e.textContent?.trim().slice(0, 30), r: (x + 0.05) / (y + 0.05) };
+      }).filter(x => x && x.r < 4.5);
+  });
+  expect(await fails()).toEqual([]);
+  expect(await page.locator('div.flex-1.flex.flex-col.gap-2\\.5 [class*="text-ink-faint"]').count()).toBe(0);
+  const selected = page.locator('span').filter({ hasText: 'service-name-that-is-extremely-long' }).first();
+  expect(await selected.evaluate(e => getComputedStyle(e).color)).toBe('rgb(191, 219, 254)');
+
+  await page.evaluate(() => localStorage.setItem('userTheme', 'light'));
+  await page.goto('/ui/services');
+  await expect(page.getByRole('textbox', { name: 'Search services' })).toBeVisible({ timeout: 15_000 });
+  expect(await fails()).toEqual([]);
+});
+
+/** 窄屏两栏堆叠、无横向裁切，搜索框可访问名与筛选生效。 */
+test('Services 页窄屏两栏堆叠与搜索可访问名', async ({ page }) => {
+  await signIn(page);
+  await mockServices(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/services');
+    await expect(page.getByRole('textbox', { name: 'Search services' })).toBeVisible({ timeout: 15_000 });
+    const geom = await page.evaluate(() => {
+      const host = [...document.querySelectorAll('div')].find(e => (e.className || '').toString().includes('flex-1 flex flex-col gap-2.5'));
+      const iw = innerWidth;
+      return { iw, sw: document.documentElement.scrollWidth,
+        cols: host ? [...host.children].map(e => Math.round(e.getBoundingClientRect().width)) : [],
+        wide: [...document.querySelectorAll('*')].filter(e => {
+          const r = e.getBoundingClientRect();
+          if (!(r.width > 0 && r.left >= 0 && r.right > iw + 2)) return false;
+          let n: Element | null = e;
+          while (n) { if (getComputedStyle(n).overflowX === 'auto' || getComputedStyle(n).overflowX === 'hidden') return false; n = n.parentElement; }
+          return true;
+        }).length };
+    });
+    expect(geom.sw, `${width}px 不应横向滚动`).toBeLessThanOrEqual(geom.iw);
+    expect(geom.wide, `${width}px 不应裁掉内容`).toBe(0);
+    expect(geom.cols.length).toBe(2);
+    expect(Math.min(...geom.cols), `${width}px 详情栏不应被挤成窄条`).toBeGreaterThanOrEqual(width < 1024 ? 300 : 250);
+  }
+  const search = page.getByRole('textbox', { name: 'Search services' });
+  await search.fill('extremely-long-2');
+  await page.waitForTimeout(250);
+  await expect(page.locator('button').filter({ hasText: /service-name-that-is-extremely-long/ })).toHaveCount(1);
+});
+
+/** 失败 toast 给中文可操作文案，加载中有 aria-busy，重试恢复。 */
+test('Services 页失败文案、加载态与就地重试', async ({ page }) => {
+  await signIn(page);
+  await mockServices(page);
+  let fail = true;
+  await page.route('**/api/v2/apps/app-1/services**', async route => {
+    if (fail) await new Promise(r => setTimeout(r, 700));
+    return fail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ app_id: 'app-1', services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) });
+  });
+  await page.goto('/ui/services');
+  await expect(page.locator('[aria-busy="true"]')).toBeVisible();
+  await expect(page.getByText('服务列表加载失败，请重试')).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator('body').innerText()).not.toMatch(/Failed to load services|boom/);
+  fail = false;
+  await page.locator('button[title="Refresh"]').click();
+  await expect(page.locator('button').filter({ hasText: /service-name-that-is-extremely-long/ }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 });

@@ -389,7 +389,7 @@ export default function SearchableSelect({
         >
           <span className={`truncate ${sidebar
             ? (selectedLabel ? 'text-gray-200' : 'text-gray-400')
-            : (selectedLabel ? 'text-ink' : 'text-ink-faint')}`}>
+            : (selectedLabel ? 'text-ink' : 'text-ink-muted')}`}>
             {selectedLabel || placeholder}
           </span>
           <div className="flex items-center gap-1">

@@ -22,7 +22,7 @@ import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAp
 import ServiceInfoTab from '@/components/ServiceInfoTab';
 import ServiceInstancesTab from '@/components/ServiceInstancesTab';
 import ServiceConfigTab from '@/components/ServiceConfigTab';
-import type { ServiceDetail, App, ApiError } from '@/types/api';
+import type { ServiceDetail, App } from '@/types/api';
 import { Skeleton } from '@/components/ui/skeleton';
 
 // ── 常量 & 类型 ──────────────────────────────────────
@@ -32,7 +32,7 @@ type InstanceFilter = 'all' | 'has_instances' | 'no_instances';
 
 const FILTER_ITEMS: { label: string; filter: InstanceFilter; icon: string; activeColor: string }[] = [
   { label: 'All',          filter: 'all',            icon: 'fas fa-layer-group', activeColor: 'text-blue-600 bg-blue-50 ring-blue-200' },
-  { label: 'Has Inst.',    filter: 'has_instances',   icon: 'fas fa-check-circle', activeColor: 'text-green-600 bg-green-50 ring-green-200' },
+  { label: 'Has Inst.',    filter: 'has_instances',   icon: 'fas fa-check-circle', activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40' },
   { label: 'No Inst.',     filter: 'no_instances',    icon: 'fas fa-ghost',       activeColor: 'text-orange-600 bg-orange-50 ring-orange-200' },
 ];
 
@@ -85,7 +85,7 @@ export default function ServicesPage() {
         return data.length > 0 ? data[0]! : null;
       });
     } catch (e) {
-      showToast(`Failed to load services: ${(e as ApiError).message}`, 'error');
+      showToast('服务列表加载失败，请重试', 'error');
     } finally {
       setLoading(false);
     }
@@ -99,7 +99,7 @@ export default function ServicesPage() {
       const appsList = await apiClient.getApps();
       setApps(appsList);
     } catch (e) {
-      showToast(`Failed to load apps: ${(e as ApiError).message}`, 'error');
+      showToast('应用列表加载失败，请重试', 'error');
     } finally {
       setAppsLoading(false);
     }
@@ -191,7 +191,7 @@ export default function ServicesPage() {
       // 刷新列表
       loadServices(selectedAppId);
     } catch (e) {
-      showToast(`Failed to delete: ${(e as ApiError).message}`, 'error');
+      showToast('删除服务失败，请重试', 'error');
     }
   }, [confirm, showToast, loadServices, selectedAppId]);
 
@@ -225,7 +225,7 @@ export default function ServicesPage() {
   // ── 渲染 ──────────────────────────────────────────
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full" aria-busy={loading || appsLoading || undefined}>
       {/* ═══ 顶部栏：PageHeader 统一操作区（单行） ═══ */}
       <PageHeader
         compact
@@ -247,7 +247,7 @@ export default function ServicesPage() {
                 className="w-48"
               />
             </div>
-            <span className="text-[11px] text-ink-faint tabular-nums whitespace-nowrap">
+            <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap">
               <span className="font-bold text-ink-soft">{filteredServices.length}</span> services
             </span>
             <button
@@ -255,7 +255,7 @@ export default function ServicesPage() {
                 loadApps();
                 loadServices(selectedAppId);
               }}
-              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition"
               title="Refresh"
             >
               <i className={`fas fa-sync-alt text-xs ${loading ? 'fa-spin' : ''}`} />
@@ -265,25 +265,26 @@ export default function ServicesPage() {
       />
 
       {/* ═══ 主体：左右两栏 ═══ */}
-      <div className="flex-1 flex gap-2.5 min-h-0">
-        {/* ── 左侧：服务列表 ── */}
-        <div className="w-64 flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
+      <div className="flex-1 flex flex-col gap-2.5 lg:flex-row min-h-0">
+        {/* ── 左侧：服务列表；窄屏堆叠并限高，让详情仍可读 ── */}
+        <div className="w-full max-h-[45vh] flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden lg:w-64 lg:max-h-none">
           {/* 搜索框 */}
-          <div className="flex-shrink-0 p-2.5 border-b border-gray-100">
+          <div className="flex-shrink-0 p-2.5 border-b border-line">
             <div className="relative">
-              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint text-[10px]" />
+              <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted text-[10px]" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search name, app, desc..."
-                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-faint transition"
+                aria-label="Search services"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
               />
             </div>
           </div>
 
           {/* 实例状态筛选 */}
-          <div className={`flex-shrink-0 px-2.5 py-1.5 border-b border-gray-100 flex items-center gap-1 transition-opacity duration-300 ${
+          <div className={`flex-shrink-0 px-2.5 py-1.5 border-b border-line flex items-center gap-1 transition-opacity duration-300 ${
             services.length === 0 ? 'opacity-30 pointer-events-none' : 'opacity-100'
           }`}>
             {FILTER_ITEMS.map(item => {
@@ -294,7 +295,7 @@ export default function ServicesPage() {
                   key={item.filter}
                   onClick={() => setInstanceFilter(item.filter)}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
-                    isActive ? `${item.activeColor} ring-1` : 'text-ink-faint hover:text-ink hover:bg-canvas'
+                    isActive ? `${item.activeColor} ring-1` : 'text-ink-muted hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${item.label}: ${count}`}
                 >
@@ -310,7 +311,7 @@ export default function ServicesPage() {
             {emptyReason === 'loading' ? (
               <div className="p-2 space-y-1">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-50" style={{ animationDelay: `${i * 80}ms` }}>
+                  <div key={i} className="flex items-center gap-2 px-2.5 py-1.5 border-b border-line" style={{ animationDelay: `${i * 80}ms` }}>
                     <Skeleton className="w-6 h-6 rounded-md flex-shrink-0" />
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <Skeleton className="h-3 rounded w-3/4" />
@@ -321,32 +322,32 @@ export default function ServicesPage() {
               </div>
             ) : emptyReason === 'no_apps' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-cube text-blue-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-primary-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-cube text-primary-400 dark:text-primary-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">No Apps Registered</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">Deploy your services first.<br/>Services will appear automatically.</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">Deploy your services first.<br/>Services will appear automatically.</p>
               </div>
             ) : emptyReason === 'no_services' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-sitemap text-amber-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-warning-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-sitemap text-warning-500 dark:text-warning-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">No Services Found</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">Services will appear here<br/>once instances start reporting.</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">Services will appear here<br/>once instances start reporting.</p>
               </div>
             ) : emptyReason === 'search_empty' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-purple-50 flex items-center justify-center mx-auto mb-3">
-                  <i className="fas fa-search text-purple-300 text-xl" />
+                <div className="w-14 h-14 rounded-2xl bg-purple-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
+                  <i className="fas fa-search text-primary-400 dark:text-primary-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">No Matching Services</p>
-                <p className="text-[10px] text-ink-faint leading-relaxed">Try adjusting your search or filter.</p>
+                <p className="text-[10px] text-ink-muted leading-relaxed">Try adjusting your search or filter.</p>
                 <div className="mt-2 flex items-center justify-center gap-2">
                   {search && (
                     <button
                       onClick={() => setSearch('')}
-                      className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+                      className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
                     >
                       <i className="fas fa-times mr-1 text-[8px]" />Clear Search
                     </button>
@@ -354,7 +355,7 @@ export default function ServicesPage() {
                   {instanceFilter !== 'all' && (
                     <button
                       onClick={() => setInstanceFilter('all')}
-                      className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+                      className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
                     >
                       <i className="fas fa-filter mr-1 text-[8px]" />Reset Filter
                     </button>
@@ -370,30 +371,30 @@ export default function ServicesPage() {
                     <button
                       key={`${svc.app_id}:${svc.service_name}`}
                       onClick={() => { setSelectedService(svc); setActiveTab('info'); }}
-                      className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-gray-50 ${
+                      className={`w-full text-left px-2.5 py-1.5 transition-all border-b border-line ${
                         isSelected
-                          ? 'bg-blue-50/80 border-l-[3px] border-l-blue-500'
+                          ? 'bg-primary-50/80 border-l-[3px] border-l-primary-500 dark:bg-primary-900/30 dark:border-l-primary-300'
                           : 'hover:bg-canvas/80 border-l-[3px] border-l-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2">
                         {/* 图标 */}
                         <div className={`w-6 h-6 rounded-md flex items-center justify-center text-[9px] flex-shrink-0 ${
-                          hasInstances ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
+                          hasInstances ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200' : 'bg-canvas text-ink-muted'
                         }`}>
                           <i className="fas fa-sitemap" />
                         </div>
                         {/* 信息 */}
                         <div className="overflow-hidden flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-blue-700' : 'text-ink-soft'}`}>
+                            <span className={`text-[11px] font-semibold truncate ${isSelected ? 'text-primary-700 dark:text-primary-200' : 'text-ink-soft'}`}>
                               {svc.service_name === '_unknown_' ? 'Unknown Service' : svc.service_name}
                             </span>
                           </div>
                           <div className="flex items-center gap-1 mt-0.5">
-                            <span className="text-[9px] text-ink-faint truncate">{svc.app_name || svc.app_id}</span>
-                            <span className="text-[8px] text-gray-200">·</span>
-                            <span className={`text-[9px] ${hasInstances ? 'text-green-500' : 'text-ink-faint'}`}>
+                            <span className="text-[9px] text-ink-soft truncate">{svc.app_name || svc.app_id}</span>
+                            <span className="text-[8px] text-ink-soft">·</span>
+                            <span className={`text-[9px] ${hasInstances ? 'text-success-700 dark:text-success-200' : 'text-ink-muted'}`}>
                               {svc.online_count}/{svc.instance_count} inst
                             </span>
                           </div>
@@ -412,14 +413,14 @@ export default function ServicesPage() {
           {selectedService ? (
             <>
               {/* 紧凑头部 */}
-              <div className="flex-shrink-0 border-b border-gray-100">
+              <div className="flex-shrink-0 border-b border-line">
                 {/* 第一行：服务摘要 + 操作按钮 */}
                 <div className="px-4 pt-3 pb-0 flex items-center justify-between">
                   <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
                     {/* 状态点 */}
                     <div className="relative flex-shrink-0">
                       <div className={`w-2 h-2 rounded-full ${
-                        selectedService.instance_count > 0 ? 'bg-green-500' : 'bg-gray-300'
+                        selectedService.instance_count > 0 ? 'bg-success-500' : 'bg-line-strong'
                       }`} />
                     </div>
                     {/* 服务名 */}
@@ -429,13 +430,13 @@ export default function ServicesPage() {
                     {/* 实例数标签 */}
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold flex-shrink-0 ${
                       selectedService.instance_count > 0
-                        ? 'bg-green-50 text-green-600'
-                        : 'bg-canvas text-ink-faint'
+                        ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200'
+                        : 'bg-canvas text-ink-muted'
                     }`}>
                       {selectedService.online_count}/{selectedService.instance_count} instances
                     </span>
                     {/* App name */}
-                    <span className="text-[10px] text-ink-faint flex-shrink-0 truncate">
+                    <span className="text-[10px] text-ink-soft flex-shrink-0 truncate">
                       {selectedService.app_name || selectedService.app_id}
                     </span>
                   </div>
@@ -457,7 +458,7 @@ export default function ServicesPage() {
                     <button
                       onClick={() => handleDeleteService(selectedService)}
                       disabled={selectedService.instance_count > 0}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
                       title={selectedService.instance_count > 0
                         ? 'Cannot delete: has active instances'
                         : 'Delete service record'
@@ -480,17 +481,17 @@ export default function ServicesPage() {
                       onClick={() => setActiveTab(tab.id)}
                       className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
                         activeTab === tab.id
-                          ? 'border-blue-500 text-blue-600'
-                          : 'border-transparent text-ink-faint hover:text-ink'
+                          ? 'border-primary-600 text-primary-700 dark:border-primary-300 dark:text-primary-200'
+                          : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
                       <i className={`${tab.icon} mr-1 text-[9px]`} />
                       {tab.label}
                       {tab.id === 'instances' && (
-                        <span className="ml-1 text-[9px] tabular-nums opacity-60">{selectedService.instance_count}</span>
+                        <span className="ml-1 text-[9px] tabular-nums">{selectedService.instance_count}</span>
                       )}
                       {tab.id === 'config' && selectedService.has_config && (
-                        <span className="ml-1 w-1.5 h-1.5 rounded-full bg-green-400 inline-block" title="Has configuration" />
+                        <span className="ml-1 w-1.5 h-1.5 rounded-full bg-success-500 dark:bg-success-400 inline-block" title="Has configuration" />
                       )}
                     </button>
                   ))}
@@ -531,8 +532,8 @@ export default function ServicesPage() {
                     <i className="fas fa-rocket text-blue-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">Welcome to Services</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">No applications registered yet. Deploy your services to get started.</p>
-                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-faint">
+                  <p className="text-[11px] text-ink-muted leading-relaxed">No applications registered yet. Deploy your services to get started.</p>
+                  <div className="mt-4 flex items-center justify-center gap-4 text-[10px] text-ink-muted">
                     <div className="flex items-center gap-1.5">
                       <span className="w-5 h-5 rounded-md bg-canvas flex items-center justify-center"><i className="fas fa-cube text-[8px]" /></span>
                       <span>Deploy</span>
@@ -555,7 +556,7 @@ export default function ServicesPage() {
                     <i className="fas fa-sitemap text-amber-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">No Services Found</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">Services will appear automatically once instances start reporting.</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">Services will appear automatically once instances start reporting.</p>
                 </div>
               ) : emptyReason === 'search_empty' ? (
                 <div className="text-center max-w-xs">
@@ -563,15 +564,15 @@ export default function ServicesPage() {
                     <i className="fas fa-search text-purple-400 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">No Matching Services</p>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">Try adjusting your search or filter criteria.</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">Try adjusting your search or filter criteria.</p>
                 </div>
               ) : (
                 <div className="text-center">
                   <div className="w-12 h-12 rounded-2xl bg-canvas flex items-center justify-center mx-auto mb-3">
-                    <i className="fas fa-mouse-pointer text-ink-faint text-lg" />
+                    <i className="fas fa-mouse-pointer text-ink-muted text-lg" />
                   </div>
-                  <p className="text-sm text-ink-faint font-medium">Select a Service</p>
-                  <p className="text-[10px] text-ink-faint mt-1">View details, manage metadata, check instances</p>
+                  <p className="text-sm text-ink-muted font-medium">Select a Service</p>
+                  <p className="text-[10px] text-ink-muted mt-1">View details, manage metadata, check instances</p>
                 </div>
               )}
             </div>

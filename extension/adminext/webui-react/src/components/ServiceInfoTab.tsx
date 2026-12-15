@@ -50,7 +50,7 @@ function formatRelativeTime(ts: string | undefined): string {
 
 function SectionTitle({ icon, title }: { icon: string; title: string }) {
   return (
-    <h4 className="text-[10px] font-bold text-ink-faint uppercase tracking-widest mb-2 flex items-center gap-1.5">
+    <h4 className="text-[10px] font-bold text-ink-muted uppercase tracking-widest mb-2 flex items-center gap-1.5">
       <i className={`${icon} text-[8px]`} /> {title}
     </h4>
   );
@@ -58,8 +58,8 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
 
 function InfoCard({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-      <p className="text-[9px] font-bold text-ink-faint uppercase">{label}</p>
+    <div className="bg-canvas p-2.5 rounded-lg border border-line">
+      <p className="text-[9px] font-bold text-ink-muted uppercase">{label}</p>
       <p className={`text-ink-soft break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>
         {value || '-'}
       </p>
@@ -170,7 +170,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
           {!editingDesc && (
             <button
               onClick={startEditDesc}
-              className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+              className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
             >
               <i className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
             </button>
@@ -204,9 +204,9 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
             </div>
           </div>
         ) : (
-          <div className="bg-canvas border border-gray-100 rounded-lg p-3">
+          <div className="bg-canvas border border-line rounded-lg p-3">
             <p className="text-[11px] text-ink-soft whitespace-pre-wrap">
-              {service.description || <span className="text-ink-faint italic">No description</span>}
+              {service.description || <span className="text-ink-muted italic">No description</span>}
             </p>
           </div>
         )}
@@ -219,7 +219,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
           {!editingTags && (
             <button
               onClick={startEditTags}
-              className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+              className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
             >
               <i className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
             </button>
@@ -235,7 +235,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
               placeholder="key=value (one per line)"
               autoFocus
             />
-            <p className="text-[9px] text-ink-faint">One tag per line, format: <code className="bg-canvas px-1 rounded">key=value</code></p>
+            <p className="text-[9px] text-ink-muted">One tag per line, format: <code className="bg-canvas px-1 rounded">key=value</code></p>
             <div className="flex items-center gap-2">
               <button
                 onClick={saveTags}
@@ -256,14 +256,14 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
         ) : Object.keys(tags).length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
             {Object.entries(tags).map(([key, val]) => (
-              <div key={key} className="p-2 bg-canvas rounded-lg border border-gray-100 overflow-hidden">
-                <div className="text-[9px] text-ink-faint font-mono truncate">{key}</div>
+              <div key={key} className="p-2 bg-canvas rounded-lg border border-line overflow-hidden">
+                <div className="text-[9px] text-ink-muted font-mono truncate">{key}</div>
                 <div className="text-[11px] font-medium text-ink-soft mt-0.5 truncate">{val}</div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-ink-faint bg-canvas border border-gray-100 rounded-lg p-3 text-center">
+          <div className="text-[11px] text-ink-muted bg-canvas border border-line rounded-lg p-3 text-center">
             <i className="fas fa-inbox text-gray-200 text-sm block mb-1" />
             No tags
           </div>
@@ -274,20 +274,20 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       <section>
         <SectionTitle icon="fas fa-clock" title="Lifecycle" />
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Created At</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Created At</p>
             <p className="text-[11px] text-ink-soft">{formatTimestamp(service.created_at)}</p>
           </div>
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Updated At</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Updated At</p>
             <p className="text-[11px] text-ink-soft">{formatTimestamp(service.updated_at)}</p>
           </div>
-          <div className="bg-canvas p-2.5 rounded-lg border border-gray-100 col-span-2">
-            <p className="text-[9px] font-bold text-ink-faint uppercase mb-0.5">Last Seen</p>
+          <div className="bg-canvas p-2.5 rounded-lg border border-line col-span-2">
+            <p className="text-[9px] font-bold text-ink-muted uppercase mb-0.5">Last Seen</p>
             <p className="text-[11px] text-ink-soft">
               {formatTimestamp(service.last_seen_at)}
               {service.last_seen_at && (
-                <span className="text-[10px] text-green-600 ml-2 font-medium">
+                <span className="text-[10px] text-success-700 dark:text-success-200 ml-2 font-medium">
                   {formatRelativeTime(service.last_seen_at)}
                 </span>
               )}
