@@ -96,7 +96,7 @@ export interface LogStatsParams {
 // Frontend Display Constants
 // ============================================================================
 
-/** Severity level color mapping */
+/** Severity level color mapping（用于筛选栏圆点、分布条等装饰） */
 export const SEVERITY_COLORS: Record<string, string> = {
   FATAL: '#dc2626',
   ERROR: '#ef4444',
@@ -104,6 +104,19 @@ export const SEVERITY_COLORS: Record<string, string> = {
   INFO: '#3b82f6',
   DEBUG: '#6b7280',
   TRACE: '#9ca3af',
+};
+
+/**
+ * 10px 白字徽标的背景色：保持色相但加深到与白字 ≥4.5 对比度。
+ * 装饰用途继续用 SEVERITY_COLORS，避免把筛选栏圆点一起压暗。
+ */
+export const SEVERITY_BADGE_COLORS: Record<string, string> = {
+  FATAL: '#991b1b',
+  ERROR: '#b91c1c',
+  WARN: '#92400e',
+  INFO: '#1d4ed8',
+  DEBUG: '#4b5563',
+  TRACE: '#4b5563',
 };
 
 /** Severity level sort weight (higher = more severe) */

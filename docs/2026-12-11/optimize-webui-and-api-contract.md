@@ -5285,3 +5285,87 @@ Ingress 200、pod 就绪。
 - 390px 长序列名只保证换行不撑宽卡片；未做图表内部图例/坐标轴的移动端重排，
   ECharts 自身采样与 `legendPlacement="right"` 沿用既有配置。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第八十一批：语义色徽标/链接的可读性收敛
+
+### 起因
+
+上批明确留白："语义色徽标需要整体设计取舍而不是把文本统一换成 ink 令牌"。
+继续严苛就把这些逐处算清楚，做最小的设计取舍：
+
+| 现象 | 证据 |
+|---|---|
+| Logs 10px 白字严重度徽标不达标 | `WARN` 白字 on `#f59e0b` = **2.15**、`INFO` on `#3b82f6` = 3.68、`ERROR` on `#ef4444` = 3.76、`TRACE` on `#9ca3af` = 2.54 |
+| Traces 服务徽标白字不达标 | 服务名哈希出的 20 色调色板含很浅的颜色；实测 `customcol (2)` 白字 on `rgb(30,150,190)` = **3.41**，浅色底（如 `#F8DCA1`）下更差 |
+| Logs 深色服务名/详情链接蓝字几乎看不清 | `text-blue-600` on 深色 surface = 2.83 |
+| Storage 健康徽标绿字不达标 | `text-success-600` on `bg-success-50` = 3.15 |
+
+用代码预先验证过候选色：加深后的 6 个徽标底色与白字对比度 6.47～8.31；
+20 色服务调色板在"深墨 `#0f172a` / 纯白"二选一里，最差也有 4.82。
+
+### 改动
+
+- `src/types/log.ts` 新增 `SEVERITY_BADGE_COLORS`（保持色相、加深底色），
+  `SEVERITY_COLORS` 原样保留给筛选栏圆点/分布条等装饰。
+- `src/features/logs/LogRow.tsx`：徽标改用新底色；服务名与详情链接由
+  `text-blue-600` 改 `text-primary-700 dark:text-primary-300`；展开箭头小符号
+  改 `text-ink-muted`。
+- `src/utils/trace.ts` 新增 `getServiceTextColor()`：按背景相对亮度在深墨/纯白里
+  选对比度更高的一项；`src/pages/TracesPage.tsx` 服务徽标去掉固定 `text-white`
+  改用该配色。其它 `getServiceColor` 用途（圆点、节点色）不变。
+- `src/components/ui/badge.tsx`：green tone 浅色文字由 `text-success-600` 改
+  `text-success-700`（4.79），深色变体保持 `dark:text-success-300`。
+- `tests/verify.spec.ts`：新增 1 例（两主题徽标/服务名/服务徽标/健康徽标），
+  并把 Tenants 语义令牌用例的绿色期望值同步到 `rgb(21,128,61)`；共 117 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像 / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态 chunk 部署证据 | 修复版 `LogsPage-DMC99jLH.js` 含 `#991b1b`，入口含 `0f172a` 与 `text-success-700`；扰动版 `LogsPage-WiyuWG6f.js` 命中 0 次 |
+| Playwright（Ingress） | **117/117 通过**（116 + 新增 1 例；Tenants 语义令牌用例按新期望通过） |
+| 真实页面护栏 `/tmp/b83-verify.mjs` | **4/4**：WARN/INFO/ERROR/TRACE 四个徽标在两主题均 ≥4.5，服务名浅色 `rgb(29,78,216)` / 深色 `rgb(147,197,253)` 达标；筛选栏装饰圆点仍是 `#f59e0b` 等原色；Traces 服务徽标自动配色后 ≥4.5；健康徽标 `rgb(21,128,61)` 达 4.79 |
+| 回归护栏 | 第 80 批 3/3、第 79 批 3/3、第 78 批 3/3、第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把 5 个源文件精确退回上一批实现（保留新用例与
+更新后的 Tenants 期望值），严格重建 + 重新部署，抓懒 chunk 确认扰动上线
+（`#991b1b` 0 命中）：
+
+- 护栏 **1/4**：K1/K2 复现 2.15/3.68/3.76/2.54 且服务名元素不再带新类；
+  K3 复现服务徽标白字 3.41；K4 复现健康徽标 3.15。
+  K1b（装饰圆点原色）按预期仍通过，不算扰动失效。
+- 新增用例 **1 failed**：在服务名深色应为 `rgb(147,197,253)` 处精确失败。
+
+恢复后重新验证：护栏 4/4、全部回归护栏、Playwright **117/117**、assets 一致、
+懒 chunk 回到 `LogsPage-DMC99jLH.js`。
+
+### 如实记录的工具自查
+
+- 新用例第一版用 `span` 文本 `customcol` 找服务名，命中了别处 `text-ink-soft`
+  的 span，误报 `rgb(51,65,85)`；改成 `span[class*="text-primary-700"]` 后精确。
+- 新用例只在 `log-severity-facet` 可见后就读徽标，深色迭代里数据尚未到达，
+  徽标数为 0；加 `expect.poll` 等待 4 个徽标后稳定。
+- 循环里 `addInitScript` 设了 dark 后会持续到后续导航，`/ui/storage` 因此是深色；
+  健康徽标断言改为接受深浅两种语义色，而不是硬编码浅色值。
+- 一次全量 e2e 出现与改动无关的 `已认证会话遇到 401 会登出` 用例偶发失败
+  （localStorage 清理时序），单独重跑该用例 1/1 通过、随后全量 117/117；
+  如实记为 flake，未改产品代码。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 36%（608G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 装饰用途（筛选栏圆点、分布条、Trace 节点色）保持原调色板；只有承载小字的
+  徽标/链接改配色，不为了统一而压暗整站视觉。
+- 服务徽标文字仍是"深墨/纯白"二选一，最差 4.82；未做逐色微调或 AAA 7:1。
+- 详情链接 `text-primary-700 dark:text-primary-300` 只改颜色，未动路由与
+  `BrowserRouter basename` 逻辑。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

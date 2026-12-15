@@ -10,7 +10,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { apiClient } from '@/api/client';
-import { traceToListItem, formatDuration, formatTimestamp, getServiceColor } from '@/utils/trace';
+import { traceToListItem, formatDuration, formatTimestamp, getServiceColor, getServiceTextColor } from '@/utils/trace';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
@@ -1210,8 +1210,8 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
             {item.services.slice(0, 5).map(svc => (
               <span
                 key={svc.name}
-                className="px-2 py-0.5 rounded-full text-xs text-white"
-                style={{ backgroundColor: getServiceColor(svc.name) }}
+                className="px-2 py-0.5 rounded-full text-xs"
+                style={{ backgroundColor: getServiceColor(svc.name), color: getServiceTextColor(svc.name) }}
                 title={`${svc.name}: ${svc.count} spans`}
               >
                 {svc.name} ({svc.count})

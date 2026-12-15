@@ -261,6 +261,12 @@ const SERVICE_COLORS = [
   '#162A65', '#DA70BF', '#125C77', '#4DC19C', '#776E57',
 ];
 
+const luminance = (hex: string): number => {
+  const channels = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+};
+
 /**
  * Generate a stable color for a service name.
  */
@@ -270,4 +276,12 @@ export function getServiceColor(serviceName: string): string {
     hash = ((hash << 5) - hash + serviceName.charCodeAt(i)) | 0;
   }
   return SERVICE_COLORS[Math.abs(hash) % SERVICE_COLORS.length]!;
+}
+
+/** 与服务色配对的文字色：在深墨/纯白里选对比度更高的一项，保证小字 ≥4.5。 */
+export function getServiceTextColor(serviceName: string): string {
+  const bg = luminance(getServiceColor(serviceName));
+  const dark = luminance('#0f172a');
+  const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  return contrast(bg, dark) >= contrast(bg, 1) ? '#0f172a' : '#ffffff';
 }

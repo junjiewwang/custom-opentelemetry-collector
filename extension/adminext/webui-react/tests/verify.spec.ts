@@ -352,7 +352,7 @@ for (const theme of ['light', 'dark'] as const) {
       return { bg: s.backgroundColor, color: s.color };
     })).toEqual(theme === 'dark'
       ? { bg: 'rgba(20, 83, 45, 0.4)', color: 'rgb(134, 239, 172)' }
-      : { bg: 'rgb(240, 253, 244)', color: 'rgb(22, 163, 74)' });
+      : { bg: 'rgb(240, 253, 244)', color: 'rgb(21, 128, 61)' });
 
     await btn.click();
     expect(await page.locator('[role="dialog"]').evaluate(el => {
@@ -3643,6 +3643,65 @@ test('390px 长序列名不撑宽结果卡片', async ({ page }) => {
   expect(geometry.beyond).toBe(0);
   expect(geometry.cardWidth).toBeLessThanOrEqual(geometry.vw - 16);
   await expect(page.locator('[data-slot="chart-legend-stats"] > div')).toHaveCount(1);
+});
+
+test('语义色徽标与链接在深浅色下都可读', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/observability/logs**', route => {
+    if (new URL(route.request().url()).pathname.includes('/logs/stats')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"totalCount":4,"severityCounts":{"WARN":1,"INFO":1,"ERROR":1,"TRACE":1}}' });
+    }
+    const now = Date.now() * 1_000_000;
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: ['WARN', 'INFO', 'ERROR', 'TRACE'].map((s, i) => ({
+        id: `log-${i}`, timeUnixNano: String(now - i * 1000), traceId: `trace-${i}`,
+        severityNumber: 9 + i, severityText: s, body: `sample ${s}`, serviceName: 'customcol', attributes: [],
+      })), total: 4 }) });
+  });
+  const contrast = () => page.evaluate(() => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0', '0', '0']).slice(0, 3).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const ratio = (a: string, c: string) => (Math.max(lum(a), lum(c)) + 0.05) / (Math.min(lum(a), lum(c)) + 0.05);
+    const badges = [...document.querySelectorAll('span')]
+      .filter(e => /text-\[10px\]/.test(e.className || '') && /font-bold/.test(e.className || ''))
+      .map(e => ratio(getComputedStyle(e).backgroundColor, getComputedStyle(e).color));
+    return { badges };
+  });
+  for (const mode of ['light', 'dark']) {
+    if (mode === 'dark') await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+    await page.goto('/ui/logs');
+    await expect(page.locator('[data-slot="log-severity-facet"]')).toBeVisible();
+    await expect.poll(async () => (await contrast()).badges.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+    const { badges } = await contrast();
+    expect(badges.length).toBeGreaterThanOrEqual(4);
+    for (const r of badges) expect(r, `${mode} 严重度徽标`).toBeGreaterThanOrEqual(4.5);
+    const service = page.locator('span[class*="text-primary-700"]').filter({ hasText: /^customcol$/ }).first();
+    const color = await service.evaluate(e => getComputedStyle(e).color);
+    expect(color).toBe(mode === 'dark' ? 'rgb(147, 197, 253)' : 'rgb(29, 78, 216)');
+  }
+  await page.goto('/ui/traces?service=customcol');
+  const tag = page.locator('span[title*="spans"]').first();
+  await expect(tag).toBeVisible();
+  const tagRatio = await tag.evaluate(e => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0', '0', '0']).slice(0, 3).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const a = lum(getComputedStyle(e).backgroundColor), b = lum(getComputedStyle(e).color);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+  expect(tagRatio).toBeGreaterThanOrEqual(4.5);
+  await page.goto('/ui/storage');
+  await expect(page.locator('span').filter({ hasText: /^健康$/ }).first()).toBeVisible();
+  const badgeColor = await page.locator('span').filter({ hasText: /^健康$/ }).first()
+    .evaluate(e => getComputedStyle(e).color);
+  expect(['rgb(21, 128, 61)', 'rgb(134, 239, 172)']).toContain(badgeColor);
 });
 
 test('共享外壳与深色激活态的小字对比度达标', async ({ page }) => {

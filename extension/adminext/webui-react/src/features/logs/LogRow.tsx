@@ -6,7 +6,7 @@
 
 import { Link } from 'react-router-dom';
 import { toTraceDetail, currentReferer } from '@/lib/drilldown';
-import { SEVERITY_COLORS } from '@/types/log';
+import { SEVERITY_BADGE_COLORS } from '@/types/log';
 import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
 import type { LogRecord } from '@/types/log';
 
@@ -29,20 +29,20 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
       >
         <span
           className="flex-shrink-0 px-1.5 py-0.5 text-[10px] font-bold rounded text-white mt-0.5"
-          style={{ backgroundColor: SEVERITY_COLORS[log.severityText?.toUpperCase()] || '#6b7280' }}
+          style={{ backgroundColor: SEVERITY_BADGE_COLORS[log.severityText?.toUpperCase()] || '#4b5563' }}
         >
           {log.severityText}
         </span>
         <span className="flex-shrink-0 text-xs text-ink-muted font-mono mt-0.5 w-36">
           {timestamp}
         </span>
-        <span className="flex-shrink-0 text-xs text-blue-600 font-medium mt-0.5 w-32 truncate">
+        <span className="flex-shrink-0 text-xs text-primary-700 dark:text-primary-300 font-medium mt-0.5 w-32 truncate">
           {log.serviceName}
         </span>
         <span className="flex-1 text-sm text-ink truncate font-mono">
           {log.body}
         </span>
-        <span className="flex-shrink-0 text-ink-faint mt-0.5">
+        <span className="flex-shrink-0 text-ink-muted mt-0.5">
           {expanded ? '▾' : '▸'}
         </span>
       </button>
@@ -116,7 +116,7 @@ function LogDetailField({ label, value, mono, link }: { label: string; value: st
       <dd className={valueClass}>
         {link ? (
           // 用 router Link 而非 <a href>：BrowserRouter basename="/ui" 需要由路由补前缀。
-          <Link to={link} className="text-blue-600 hover:underline">{value}</Link>
+          <Link to={link} className="text-primary-700 dark:text-primary-300 hover:underline">{value}</Link>
         ) : (
           value
         )}
