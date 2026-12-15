@@ -4499,3 +4499,54 @@ Logs 的 Enter 提交与行 Space 展开、Traces 的 Enter 提交语句都正�
 - 控件圆角/字号的多层次设计未改；中英混排文案、`refreshKey` 清缓存、`seq` 语义
   沿用前批边界。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十批：Code 表达式的标签与聚合随 URL 还原
+
+### 起因
+
+追上批明确留下的「q 只存指标名，不存 Code 完整表达式」边界，并复核 `q`（replace）
+与 tab 切换（push）的历史交互。
+
+**经得起检查的如实记录**：从 Dashboard 切到 Query 是 push（`history.length` 2→3），
+改指标是 replace（长度不变），后退回到 Dashboard 且 URL 无 q，前进回到 `q=go_cpu_count`
+且输入框/结果一致；控件层次与多键 URL 沿用前批结论。
+
+挑出的一处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| Code 表达式的标签/非默认聚合不随 URL 还原，分享出去是另一条曲线 | 写 `max(go_cpu_count{job="vm-self", instance="127.0.0.1:8428"})` 并 Run：URL 只有 `q=go_cpu_count`，请求带 `labels=job:vm-self,instance:127.0.0.1:8428` + `aggregation=max`；刷新后 expr 变成 `go_cpu_count`、请求里两个参数都消失 |
+
+### 改动
+
+- `q` 成为单一事实源：Builder 提交写指标名，Code 提交写**原始等价表达式**。
+  `QueryOverrides` 增加 `raw`（仅用于写 URL）与 `silent`（从 URL 恢复后的自动重查
+  不再回写，避免把完整表达式简化成指标名）；`runCode` 传 `raw: explore.expr`。
+- `useMetricQuery` 增加 `initialLabels` / `initialAggregation` 初值；
+  `MetricsPage` 用 `parseExpr(urlQuery)` 解出 metric / labels / aggregation，
+  Code 模式的表达式初值直接取 `urlQuery`；`commitQuery(metric, raw)` 按 `queryMode`
+  决定写入内容。
+- 默认查询 effect 在 URL 带指标时调用 `executeQuery({ silent: true })` 自动重查。
+- 新增 e2e 护栏：Code 表达式的标签与聚合随 URL 还原。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **100/100 通过**（99 + 新增 Code 表达式护栏） |
+| 真实页面护栏 | **6/6**：Code 提交把完整表达式写进 `q`（含特殊字符编码）、请求带 `labels` 与 `aggregation=max` 且 `raw`/`silent` 不泄漏到 API；刷新后 URL/表达式/查询口径完全一致；深链直接按表达式口径查询；Builder 的简单 `q` 仍可刷新还原；切 tab push / 改 q replace 的后退前进状态一致 |
+| 回归护栏 | 上批 8/8、referer 8/8、XSS/主题 4/4、偏好/主题 9/9 等全部无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时让 `commitQuery` 忽略 `raw`，严格重建 + 重新部署后：护栏 **T1/T3 精确失败**（`q=go_cpu_count`、刷新后 expr 与请求丢标签/聚合），新增 e2e 在 `toHaveURL(/q=max%28go_cpu_count/)` 处精确失败；恢复后 6/6 + 100/100 |
+
+### 本批边界（如实记录）
+
+- `q` 只接受 `parseExpr` 能表达的 `[agg(]metric{key="value",...}[)]` 等价形态；
+  复杂 MetricsQL/PromQL 仍不能进 URL（第 47 批边界）。
+- `raw` / `silent` 只是 `QueryOverrides` 的内部标记，不进入 `metricQueryRange` 参数
+  （真实页面护栏已逐请求核对），也不写 localStorage。
+- `initial*` 初值只在挂载时生效；运行中 q 的 replace 不产生历史项，
+  后退/前进仍以 tab 等导航级键为准。
+- 控件多层次圆角、中英混排文案、`refreshKey` 清缓存、`seq` 语义沿用前批边界。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

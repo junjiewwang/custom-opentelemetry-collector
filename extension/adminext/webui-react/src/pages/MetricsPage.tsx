@@ -30,7 +30,7 @@ import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
-import { parseExpr, buildExpr } from '@/features/metrics/utils/expr';
+import { parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
 import { Tabs } from '@/components/ui/tabs';
@@ -75,8 +75,13 @@ export default function MetricsPage() {
   // Grafana Explore 式查询选项（URL 即状态）
   const [queryMode, setQueryModeState] = useState<'builder' | 'code'>(searchParams.get('queryMode') === 'code' ? 'code' : 'builder');
   const urlQuery = searchParams.get('q') ?? '';
-  const initialMetric = (() => { const parsed = parseExpr(urlQuery); return 'metric' in parsed ? parsed.metric : urlQuery; })();
-  const [queryExpr, setQueryExpr] = useState(queryMode === 'code' ? buildExpr(initialMetric, '', 'avg') : '');
+  // q 是单一事实源：Builder 时是指标名，Code 时是原始等价表达式；
+  // 解析出的 labels / aggregation 一起作为初值，避免刷新或分享后查询口径变化。
+  const parsedQuery = parseExpr(urlQuery);
+  const initialMetric = 'metric' in parsedQuery ? parsedQuery.metric : urlQuery;
+  const initialLabels = 'metric' in parsedQuery ? parsedQuery.labels : '';
+  const initialAggregation = 'metric' in parsedQuery ? parsedQuery.aggregation : 'avg';
+  const [queryExpr, setQueryExpr] = useState(queryMode === 'code' ? urlQuery : '');
   const [queryLegend, setQueryLegendState] = useState<'verbose' | 'hidden'>(searchParams.get('legend') === 'hidden' ? 'hidden' : 'verbose');
   const [queryFormat, setQueryFormatState] = useState<'timeseries' | 'table'>(searchParams.get('format') === 'table' ? 'table' : 'timeseries');
   const [queryViz, setQueryVizState] = useState<ChartViz>(() => {
@@ -106,9 +111,11 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const commitQuery = useCallback((metric: string) => { patch({ q: metric || null }); }, [patch]);
+  const commitQuery = useCallback((metric: string, raw?: string) => {
+    patch({ q: (queryMode === 'code' && raw ? raw : metric) || null });
+  }, [patch, queryMode]);
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
-    activeTab === 'query' && available === true, initialMetric, commitQuery);
+    activeTab === 'query' && available === true, initialMetric, commitQuery, initialLabels, initialAggregation);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
@@ -139,7 +146,7 @@ export default function MetricsPage() {
     if (available !== true || appsLoading || defaultQueryRef.current) return;
     if (activeTab !== 'query' || metricNames.length === 0) return;
     defaultQueryRef.current = true;
-    if (metricQuery.metricInput.trim()) { void metricQuery.executeQuery(); return; }
+    if (metricQuery.metricInput.trim()) { void metricQuery.executeQuery({ silent: true }); return; }
     void metricQuery.selectMetric(metricNames.find(name => name === 'go_goroutines') ?? metricNames[0]!);
   }, [available, appsLoading, activeTab, metricNames, metricQuery]);
 

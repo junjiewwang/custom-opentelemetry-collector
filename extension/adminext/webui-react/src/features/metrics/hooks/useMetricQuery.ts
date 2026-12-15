@@ -20,6 +20,10 @@ export interface QueryOverrides {
   aggregation?: string;
   step?: string;
   service?: string;
+  /** Code 模式的原始表达式，仅用于写回 URL，不进 API 参数 */
+  raw?: string;
+  /** 从 URL 恢复后自动重查：条件已在 URL 上，不要再写回覆盖它 */
+  silent?: boolean;
 }
 
 export interface UseMetricQueryReturn {
@@ -59,14 +63,16 @@ export function useMetricQuery(
   enabled = true,
   /** 深链/刷新时从 URL 恢复的当前指标 */
   initialMetric = '',
-  /** 提交查询时把当前指标写回 URL */
-  onCommit?: (metric: string) => void,
+  /** 提交查询时把当前查询写回 URL（Code 模式可带原始表达式） */
+  onCommit?: (metric: string, raw?: string) => void,
+  initialLabels = '',
+  initialAggregation = 'avg',
 ): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState(initialMetric);
   const [serviceFilter, setServiceFilter] = useState('');
-  const [labels, setLabels] = useState('');
+  const [labels, setLabels] = useState(initialLabels);
   const [step, setStep] = useState('');
-  const [aggregation, setAggregation] = useState('avg');
+  const [aggregation, setAggregation] = useState(initialAggregation);
   const [groupBy, setGroupBy] = useState('');
   const [fill, setFill] = useState('null');
   const [chartSeries, setChartSeries] = useState<ChartSeries[]>([]);
@@ -141,7 +147,7 @@ export function useMetricQuery(
   }, [enabled, appId, filterKey, refreshKey]);
 
   const executeQuery = useCallback((overrides?: QueryOverrides) => {
-    onCommit?.(overrides?.metric ?? metricInput.trim());
+    if (!overrides?.silent) onCommit?.(overrides?.metric ?? metricInput.trim(), overrides?.raw);
     return run(metricInput.trim(), overrides);
   }, [run, metricInput, onCommit]);
   const selectMetric = useCallback((name: string) => {

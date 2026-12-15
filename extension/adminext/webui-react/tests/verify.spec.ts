@@ -3183,3 +3183,37 @@ test('Metrics Query 的当前指标写回 URL 且刷新还原', async ({ page })
   await page.reload();
   await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('go_goroutines');
 });
+
+test('Code 表达式的标签与聚合随 URL 还原', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_cpu_count"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  const queries: URLSearchParams[] = [];
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).searchParams);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  const expr = 'max(go_cpu_count{job="vm-self"})';
+  await page.goto('/ui/metrics?tab=query&queryMode=code&q=' + encodeURIComponent(expr));
+  await expect(page.locator('[data-slot="metric-query-expr"]')).toHaveValue(expr);
+  await expect.poll(() => queries.some(q => q.get('aggregation') === 'max' && q.get('labels') === 'job:vm-self'),
+    { timeout: 10_000 }).toBe(true);
+  await page.locator('[data-slot="metric-query-code-run"]').click();
+  await expect(page).toHaveURL(/q=max%28go_cpu_count/);
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+  const before = queries.filter(q => q.get('aggregation') === 'max').length;
+  await page.reload();
+  await expect(page.locator('[data-slot="metric-query-expr"]')).toHaveValue(expr);
+  await expect.poll(() => queries.filter(q => q.get('aggregation') === 'max' && q.get('labels') === 'job:vm-self').length,
+    { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(new URL(page.url()).search).get('q')).toBe(expr);
+});

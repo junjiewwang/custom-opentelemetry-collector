@@ -123,7 +123,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
     setMetricInput(parsed.metric);
     setLabels(parsed.labels);
     setAggregation(parsed.aggregation);
-    void executeQuery({ metric: parsed.metric, labels: parsed.labels, aggregation: parsed.aggregation });
+    void executeQuery({ metric: parsed.metric, labels: parsed.labels, aggregation: parsed.aggregation, raw: explore.expr });
   }, [explore.expr, setMetricInput, setLabels, setAggregation, executeQuery]);
 
   const switchMode = (v: 'builder' | 'code') => {
