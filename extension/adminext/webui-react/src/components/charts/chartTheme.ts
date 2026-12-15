@@ -73,10 +73,17 @@ export function computeSeriesStats(series: ChartSeries[]): SeriesStats[] {
   return series.map(s => {
     const values = s.data.map(d => d.value);
     if (values.length === 0) return { name: s.name, min: 0, max: 0, avg: 0, last: 0 };
+    // 循环求极值：Math.min(...values) 会把几十万个采样点展开成参数，直接栈溢出白屏。
+    let min = Infinity;
+    let max = -Infinity;
+    for (const v of values) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
     return {
       name: s.name,
-      min: Math.min(...values),
-      max: Math.max(...values),
+      min,
+      max,
       avg: values.reduce((a, b) => a + b, 0) / values.length,
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       last: values[values.length - 1]!,

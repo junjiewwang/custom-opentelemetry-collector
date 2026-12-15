@@ -4608,3 +4608,76 @@ Logs 的 Enter 提交与行 Space 展开、Traces 的 Enter 提交语句都正�
 - `q` 只接受 `parseExpr` 等价形态、控件多层次圆角、中英混排文案、`refreshKey` 清缓存
   与 `seq` 语义沿用前批边界。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十二批：极端大数组、Esc 一致性与深色错误态的精细打磨
+
+### 起因
+
+继续严苛，用真实页面把「一个功能设计到极致」推到边界：审的不是新功能，而是
+Metrics Query 页在**极端数据**、**键盘收起一致性**、**深色主题错误提示**三处
+普通用户会立刻感知的细节。
+
+浏览器注入审计（`/tmp/b74-audit.mjs`）发现三个真问题：
+
+| 现象 | 证据 |
+|---|---|
+| 单序列 20 万采样点直接白屏 | `RangeError: Maximum call stack size exceeded` @ `TimeSeriesChart-D61m_1NE.js`，`canvas:0`、`bodyLen:55`；根因是 `computeSeriesStats` 的 `Math.min(...values)` 把采样点展开成调用参数 |
+| 时间范围选择器按 Esc 不收起 | `before:true, after:true`；同页的指标候选下拉、Traces 的 TraceQL 建议却都能按 Esc 收起（`1→0`、`9→0`） |
+| 深色主题错误提示仍是浅色红底 | 编辑器 banner 硬编码 `bg-red-50 text-red-600`，深色下依旧 `rgb(254,242,242)` / `rgb(220,38,38)`，与共享 `ErrorBanner` 的语义令牌深色变体不一致 |
+
+### 改动
+
+- `src/components/charts/chartTheme.ts`：`computeSeriesStats` 改为一次循环同时求
+  min/max，不再使用展开参数；空序列与 `avg`/`last` 语义不变。
+- `src/components/TimeRangeControl.tsx`：仅在下拉打开时挂 `keydown`，Esc 收起，
+  关闭即解绑；与全站其它下拉/建议面板的键盘行为一致，不改变点击外部收起与
+  自定义范围确认逻辑。
+- `src/features/metrics/components/MetricQueryPanel.tsx`：错误 banner 改用
+  `danger` 语义令牌 + `dark:` 变体（与 `ui/error-banner.tsx` 同口径）、`rounded-ui`；
+  Code 表达式错误小字加 `dark:text-danger-300`；`data-request-id`/`title` 与前批
+  错误契约保持不变。
+- `tests/verify.spec.ts`：新增 2 例（深色语义令牌配色 + 排查线索不丢、Esc 收起且
+  可重新打开），共 103 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒加载 chunk 部署证据 | 实际抓取 `TimeSeriesChart-BsTz8OFp.js`：`Math.min(...` 命中 0 次，`let u=1/0`（`Infinity`）在包内；入口 `index-fA9rJ6zP.js` 含 `Escape` 与 `dark:bg-danger-900/30` |
+| Playwright（Ingress） | **103/103 通过**（101 + 新增 2 例） |
+| 真实页面护栏 `/tmp/b74-verify.mjs` | **4/4**：20 万点 `Found 1 series`/canvas 1/图例 1/0 报错/无横向溢出；三个视图的时间选择器 Esc 均 `1→0` 且指标候选下拉不退化；浅色 `rgb(254,242,242)`+`rgb(220,38,38)` 不变；深色 `rgba(127,29,29,0.3)`+`rgb(252,165,165)` 且 `data-request-id`/`title` 保留、正文无 ID |
+| 回归护栏 | 上批 4/4、表达式 URL 6/6 无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+把三处改动一次性临时改回问题形态，严格重建 + 重新部署，并**抓取懒 chunk 确认扰动真的上线**
+（`TimeSeriesChart-D61m_1NE.js` 内 `Math.min(...` 命中 1 次）：
+
+- 护栏 **0/4**：V1 精确复现 `RangeError` 白屏（`canvas:0`、`bodyLen:55`）；V2 三个视图
+  Esc 全部 `1→1`；V3/V4 深色变回浅色 banner 且 border 为 `rgb(229,231,235)`。
+- 新增 2 例 Playwright **2 failed**：深色配色断言与 `toHaveCount(0)` 精确失败。
+
+恢复后重新验证：护栏 4/4、回归 4/4 + 6/6、Playwright **103/103**、assets 一致、
+懒 chunk 回到 `TimeSeriesChart-BsTz8OFp.js`。
+
+### 运维与如实记录
+
+- 恢复阶段的镜像重建遇到 Docker Hub 限流：`golang:1.25-bookworm` 元数据 HEAD 返回
+  `429 Too Many Requests`，连续 4 次 `make MINIKUBE=1 docker-build` 均失败。
+  **没有把失败当成通过**：检查到恢复后的 `dist` 资产哈希
+  （`index-fA9rJ6zP.js`、`TimeSeriesChart-BsTz8OFp.js`）与本批已构建且已通过 103/103 的
+  正向镜像二进制内嵌资产完全一致，遂将该镜像重新打 tag 并重建 pod，
+  再跑完整套验证；此轮未产生新镜像，也未跳过任何验证项。
+- 先前一次 `docker builder prune -f` 在 host daemon 上耗时超过 10 分钟被转入后台，
+  结论以实际输出为准，不预设"已清理"。
+
+### 本批边界（如实记录）
+
+- 20 万点只证明统计函数不再栈溢出并且图表仍渲染；**没有**引入降采样、虚拟滚动或
+  对 20 万点的交互流畅度做承诺（ECharts 自身采样策略沿用既有配置）。
+- Esc 只作用于时间范围下拉；抽屉、Toast、确认框各自的 Esc 语义不在本批范围。
+- 只修 Metrics Query 两处错误文案配色；其它页面硬编码红类（`MetricsBrowser` 的
+  "查询失败"、Dashboard 重置确认态等）仍在，留待后续逐处审计。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

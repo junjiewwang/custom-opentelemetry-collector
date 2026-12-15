@@ -328,7 +328,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               <i className="fas fa-play text-xs mr-1.5" />Run Query
             </button>
           </div>
-          {codeError && <p className="mt-2 text-xs text-red-600" data-slot="metric-query-code-error" role="alert">{codeError}</p>}
+          {codeError && <p className="mt-2 text-xs text-danger-600 dark:text-danger-300" data-slot="metric-query-code-error" role="alert">{codeError}</p>}
         </div>
       )}
 
@@ -357,7 +357,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Error */}
       {error && (
-        <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert"
+        <div className="mt-4 rounded-ui border border-danger-100 bg-danger-50 px-4 py-2 text-sm text-danger-600 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300" role="alert"
           title={requestId ? `请求 ID: ${requestId}` : undefined}
           data-request-id={requestId || undefined}>
           <i className="fas fa-exclamation-circle mr-2" />

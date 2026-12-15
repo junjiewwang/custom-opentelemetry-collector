@@ -65,6 +65,14 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
     }
   }, [open, value]);
 
+  // Escape 与其它下拉/建议面板一致：按下即收起
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);

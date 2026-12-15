@@ -3243,3 +3243,39 @@ test('查询失败保留后端 request_id 供排查且不直接展示', async ({
   await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
 });
+
+test('查询失败提示在深色主题下跟随语义令牌且排查线索不丢', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 500, contentType: 'application/json',
+      body: '{"code":"InternalError","error":"vm down","request_id":"req-dark-123"}' }));
+  await page.goto('/ui/metrics?tab=query');
+  const banner = page.locator('[data-slot="metric-query-bar"] [role="alert"]');
+  await expect(banner).toHaveAttribute('data-request-id', 'req-dark-123');
+  await expect(banner).not.toContainText('req-dark-123');
+  const style = await banner.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, border: s.borderColor, color: s.color, radius: s.borderRadius };
+  });
+  expect(style.bg).toBe('rgba(127, 29, 29, 0.3)');   // dark:bg-danger-900/30
+  expect(style.border).toBe('rgb(153, 27, 27)');     // dark:border-danger-800
+  expect(style.color).toBe('rgb(252, 165, 165)');    // dark:text-danger-300
+  expect(style.radius).toBe('10px');
+});
+
+test('时间范围控件按 Esc 收起，且收起后仍可重新打开', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics?tab=query');
+  const control = page.locator('[data-slot="time-range-control"]');
+  const label = await control.getAttribute('title');
+  await control.click();
+  await expect(page.locator('[aria-label="起始时间"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[aria-label="起始时间"]')).toHaveCount(0);
+  expect(await control.getAttribute('title')).toBe(label);
+  await control.click();
+  await expect(page.locator('[aria-label="起始时间"]')).toBeVisible();
+});
