@@ -4281,3 +4281,57 @@ View Metrics 落到 `?service=customcol` 且 referer 返回链接可用、两档
 - 列设置/详情布局/App 选择/Span 列等其它偏好的跨标签同步仍未做；
   跨标签面板/列数同步沿用第 60 批边界。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十六批：偏好一致性、侧栏对比度与深色图表配色
+
+### 起因
+
+追上批明确留下的"其它偏好跨标签同步"与"侧栏低对比度"，再加一个从未审过的角度：
+深色模式下图表的真实可读性（canvas 像素取样）。
+
+**经得起检查的如实记录**：App 选择其实已跨标签同步（`APP_FILTER_EVENT` + URL，
+p1 切换后 p2 的下拉值与 `app_id` 都跟着变）；面板徽标/Stat 小字已达 4.5:1；
+图表曲线用固定色板 + 透明背景适配主题是合理设计，不需要随主题改曲线色。
+
+挑出的三个真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| Span 列设置跨标签不同步 | p1 取消"实例"列后是 11 列、URL 写 `spanColumns`；p2 的 localStorage 值已同步，UI 仍是 12 列含"实例"——`TracesPage` 只在初始化读偏好，没有 storage 监听 |
+| 侧栏 10px 小字对比度不足 | `Management`/`Observability` 用 `text-gray-500` = 3.67:1，版本 `v1.0.0 · React` 用 `text-gray-600` = 2.35:1，背景固定 `bg-gray-900`（与浅/深主题无关） |
+| 图表内部不认识深色主题 | `buildTimeSeriesOption` 全是硬编码浅色：tooltip 白底深字、legend/axis `#6b7280`、网格线 `rgba(0,0,0,0.04)`；浅色与深色的 canvas 像素统计完全一致（深色下亮像素 0），坐标轴文字/图例没适配 |
+
+### 改动
+
+- `TracesPage` 增加 `storage` 监听：其它标签改 `otel_admin_span_columns` /
+  `otel_admin_trace_detail_layout` 时同步 `visibleSpanColumns` / `detailLayout`；
+  URL 上带 `spanColumns` 时仍以 URL 优先，`storage.clear()` 也回退默认。
+- `Sidebar` 的分组标题与版本号改 `text-gray-400`（约 6.5:1），视觉基线不含这些值。
+- `chartTheme` 的 `buildTimeSeriesOption` 增加 `dark` 参数，抽出
+  `chartAxisStyles(dark)` / `chartTextColors(dark)`：坐标轴文字、网格线、
+  轴线、legend、tooltip、dataZoom 文字按主题取色；`TimeSeriesChart` 从
+  `useThemeContext()` 读主题并把 `dark` 放进 option 的依赖。
+- 新增 e2e 护栏：Span 列跨标签、侧栏对比度、深色图表亮像素。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **96/96 通过**（95 + 新增偏好/主题护栏；视觉基线用例不受侧栏与图表取色影响） |
+| 真实页面护栏 | **9/9**：Span 列 12→11 两标签一致且 p2 的 URL 不写 `spanColumns`、App 选择仍同步、浅/深侧栏 10px 小字 ≥4.5:1、0 console error、深色图表 canvas 出现亮色文字像素（浅色为 0） |
+| 回归护栏 | 刷新覆盖 10/10、RED 移除 13/13、遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时去掉 `TracesPage` 的 storage 监听，严格重建 + 重新部署后：护栏 **N1 精确失败**（`after: [11,12]`），新增 e2e 在「p2 应有 11 列」处精确失败；恢复后 9/9 + 96/96 |
+
+### 本批边界（如实记录）
+
+- 曲线色板 `GRAFANA_COLORS` 仍固定（"light theme optimized"），本批只适配
+  坐标轴/图例/tooltip/网格/缩放器的文字与线色；阈值线颜色沿用调用方传入值。
+- 详情布局偏好的跨标签同步只做了实现，未逐项实测（Span 列已实测）；
+  同步是整份替换，不做逐列冲突合并，带 `spanColumns` URL 参数的标签不跟随。
+- 侧栏 12px 的 "Control Plane Dashboard" 与图标 `text-gray-500` 未改
+  （字号 >10px 的辅助文案/装饰），本批只修 10px 分组标题与版本号。
+- 图表主题取自 `useThemeContext`，组件必须处在 `ThemeProvider` 内（当前所有页面满足）；
+  未做 ECharts 实例级的主题热切换，只让 option 随主题重建。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

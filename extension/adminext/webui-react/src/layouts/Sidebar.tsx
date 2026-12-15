@@ -121,7 +121,7 @@ export default function Sidebar() {
                 </div>
               ) : (
                 <div className="px-3 mb-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
                     {group.label}
                   </span>
                 </div>
@@ -204,7 +204,7 @@ export default function Sidebar() {
                   <span>Logout</span>
                 </button>
               </div>
-              <p className="text-[10px] text-gray-600 mt-2">v1.0.0 · React</p>
+              <p className="text-[10px] text-gray-400 mt-2">v1.0.0 · React</p>
             </>
           )}
         </div>

@@ -25,6 +25,7 @@ import {
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import EmptyState from '@/components/EmptyState';
+import { useThemeContext } from '@/hooks/useTheme';
 import type { ChartSeries } from '@/types/metric';
 import { formatYAxisValue } from '@/utils/metric';
 import {
@@ -73,6 +74,8 @@ export default function TimeSeriesChart({
   threshold,
   onChartClick,
 }: TimeSeriesChartProps) {
+  const { theme } = useThemeContext();
+  const dark = theme === 'dark';
   const yAxisFormatter = useMemo(
     () => (value: number) => formatYAxisValue(value, unit),
     [unit],
@@ -88,8 +91,9 @@ export default function TimeSeriesChart({
       legendPlacement,
       showLegendStats,
       threshold,
+      dark,
     });
-  }, [series, chartType, yAxisFormatter, showDataZoom, legendPlacement, showLegendStats, threshold]);
+  }, [series, chartType, yAxisFormatter, showDataZoom, legendPlacement, showLegendStats, threshold, dark]);
 
   // Stats for potential external use (e.g. PanelCard footer)
   const stats = useMemo(

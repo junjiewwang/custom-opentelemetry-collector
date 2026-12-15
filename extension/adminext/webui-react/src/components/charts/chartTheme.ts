@@ -34,21 +34,27 @@ export interface SeriesStats {
   last: number;
 }
 
-/** Shared axis style matching Grafana's sparse grid aesthetic */
-const gridLineStyle = {
-  color: 'rgba(0, 0, 0, 0.04)',
-  type: 'dashed' as const,
-};
+/** Shared axis styles matching Grafana's sparse grid aesthetic, per theme. */
+function chartAxisStyles(dark: boolean) {
+  return {
+    gridLineStyle: { color: dark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.04)', type: 'dashed' as const },
+    axisLabelStyle: { color: dark ? '#cbd5e1' : '#6b7280', fontSize: 11, fontFamily: 'Inter, system-ui, sans-serif' },
+    axisLineStyle: { lineStyle: { color: dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.06)' } },
+  };
+}
 
-const axisLabelStyle = {
-  color: '#6b7280',
-  fontSize: 11,
-  fontFamily: 'Inter, system-ui, sans-serif',
-};
-
-const axisLineStyle = {
-  lineStyle: { color: 'rgba(0, 0, 0, 0.06)' },
-};
+/** Tooltip / legend / zoom colors follow the shell theme, not a fixed light palette. */
+function chartTextColors(dark: boolean) {
+  return {
+    tooltipBg: dark ? 'rgba(15,23,42,0.96)' : 'rgba(255,255,255,0.98)',
+    tooltipBorder: dark ? '#334155' : '#e5e7eb',
+    tooltipText: dark ? '#e2e8f0' : '#374151',
+    pointer: dark ? '#64748b' : '#d1d5db',
+    label: dark ? '#cbd5e1' : '#6b7280',
+    zoomBg: dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.03)',
+    zoomText: dark ? '#cbd5e1' : '#9ca3af',
+  };
+}
 
 /** Compute min/max/avg/last for a ChartSeries (raw values, no formatting) */
 export function computeSeriesStats(series: ChartSeries[]): SeriesStats[] {
@@ -76,6 +82,8 @@ export function buildTimeSeriesOption(params: {
   showLegendStats?: boolean;
   /** Horizontal threshold line value (e.g. SLO) */
   threshold?: { value: number; label: string; color?: string };
+  /** 深色主题：坐标轴 / 图例 / tooltip 用深色配色 */
+  dark?: boolean;
 }): echarts.EChartsCoreOption {
   const {
     series, chartType, yAxisFormatter,
@@ -83,7 +91,10 @@ export function buildTimeSeriesOption(params: {
     legendPlacement = 'bottom',
     showLegendStats = false,
     threshold,
+    dark = false,
   } = params;
+  const { gridLineStyle, axisLabelStyle, axisLineStyle } = chartAxisStyles(dark);
+  const colors = chartTextColors(dark);
   const isArea = chartType === 'area' || chartType === 'stacked-area';
   const isBar = chartType === 'bar' || chartType === 'stacked-bar';
   const isStacked = chartType === 'stacked-area' || chartType === 'stacked-bar';
@@ -94,11 +105,11 @@ export function buildTimeSeriesOption(params: {
   // -- Tooltip ----------------------------------------------------------
   const tooltip: echarts.EChartsCoreOption['tooltip'] = {
     trigger: 'axis',
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    borderColor: '#e5e7eb',
+    backgroundColor: colors.tooltipBg,
+    borderColor: colors.tooltipBorder,
     borderWidth: 1,
-    textStyle: { color: '#374151', fontSize: 12 },
-    axisPointer: { type: 'cross', crossStyle: { color: '#d1d5db' } },
+    textStyle: { color: colors.tooltipText, fontSize: 12 },
+    axisPointer: { type: 'cross', crossStyle: { color: colors.pointer } },
     order: 'valueDesc' as const,
     formatter: (params: unknown) => {
       const items = (params as Array<{ seriesName: string; value: [number, number]; color: string }>);
@@ -126,7 +137,7 @@ export function buildTimeSeriesOption(params: {
           orient: 'vertical' as const,
           right: 0,
           top: 'middle',
-          textStyle: { fontSize: 11, color: '#6b7280' },
+          textStyle: { fontSize: 11, color: colors.label },
           itemWidth: 12,
           itemHeight: 8,
           formatter: showLegendStats ? (name: string) => {
@@ -138,7 +149,7 @@ export function buildTimeSeriesOption(params: {
       : {
           bottom: 0,
           type: 'scroll' as const,
-          textStyle: { fontSize: 11, color: '#6b7280' },
+          textStyle: { fontSize: 11, color: colors.label },
           itemWidth: 12,
           itemHeight: 8,
         }
@@ -199,10 +210,10 @@ export function buildTimeSeriesOption(params: {
           height: 20,
           bottom: legendBottomHeight,
           borderColor: 'transparent',
-          backgroundColor: 'rgba(0,0,0,0.03)',
+          backgroundColor: colors.zoomBg,
           fillerColor: 'rgba(84,112,198,0.12)',
           handleStyle: { color: '#5470c6', width: 20 },
-          textStyle: { fontSize: 10, color: '#9ca3af' },
+          textStyle: { fontSize: 10, color: colors.zoomText },
           showDetail: false,
           brushSelect: true,
         },

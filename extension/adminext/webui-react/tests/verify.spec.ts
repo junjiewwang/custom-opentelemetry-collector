@@ -3036,3 +3036,55 @@ test('自动刷新覆盖预览视图、面板小字对比度与折叠入口', as
   await page.locator('button').filter({ hasText: 'Metrics — 面板网格' }).click();
   await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
 });
+
+test('偏好跨标签、侧栏小字与深色图表配色', async ({ page, context }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await mockTraces(page, [], ['customcol']);
+  const p2 = await context.newPage();
+  await signIn(p2);
+  await mockTraces(p2, [], ['customcol']);
+  await page.goto('/ui/traces?service=customcol&view=spans');
+  await p2.goto('/ui/traces?service=customcol&view=spans');
+  const heads = (p: Page) => p.locator('[data-slot="span-result-head"] th');
+  await expect(heads(page)).toHaveCount(12);
+  await expect(heads(p2)).toHaveCount(12);
+  await page.locator('[data-slot="column-setting"],button:has-text("Columns")').first().click();
+  await page.locator('[data-column-key] input').last().click();
+  await expect(heads(page)).toHaveCount(11);
+  await expect(heads(p2)).toHaveCount(11);
+  await expect(p2).not.toHaveURL(/spanColumns/);
+  await p2.close();
+
+  const lum = (c: string) => {
+    const [r, g, b] = (c.match(/\d+/g) ?? ['0','0','0']).slice(0, 3).map(Number)
+      .map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const sidebarRatio = () => page.evaluate(() => {
+    const e = [...document.querySelectorAll('span')].find(x => x.textContent?.trim() === 'Management')!;
+    let bg = 'rgb(17,24,39)', q = e.parentElement;
+    while (q) { const c = getComputedStyle(q).backgroundColor; if (c && c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } q = q.parentElement; }
+    return { color: getComputedStyle(e).color, bg };
+  });
+  await page.goto('/ui/metrics');
+  await expect(page.locator('span').filter({ hasText: 'Management' }).first()).toBeVisible({ timeout: 10_000 });
+  const light = await sidebarRatio();
+  expect((Math.max(lum(light.color), lum(light.bg)) + 0.05)
+    / (Math.min(lum(light.color), lum(light.bg)) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  // 深色主题下图表 canvas 内应出现亮色文字/网格像素
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.goto('/ui/metrics');
+  await expect(page.locator('[data-slot="metric-panel"] canvas').first()).toBeVisible({ timeout: 10_000 });
+  const bright = await page.evaluate(() => {
+    const c = document.querySelector('[data-slot="metric-panel"] canvas')!;
+    const im = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < im.length; i += 4 * 37) {
+      if (im[i + 3] < 10) continue;
+      if ((im[i] * 0.2126 + im[i + 1] * 0.7152 + im[i + 2] * 0.0722) / 255 > 0.85) n++;
+    }
+    return n;
+  });
+  expect(bright).toBeGreaterThan(20);
+});

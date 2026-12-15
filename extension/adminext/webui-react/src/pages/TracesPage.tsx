@@ -171,6 +171,23 @@ export default function TracesPage() {
     catch { return 'side'; }
   });
   const [bottomPaneHeight, setBottomPaneHeight] = useState(360);
+
+  // 其它标签改了 Span 列 / 详情布局偏好时同步过来（URL 上的 spanColumns 仍优先）。
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if ((e.key === SPAN_COLUMNS_STORAGE_KEY || e.key === null) && !searchParams.get('spanColumns')) {
+        try { setVisibleSpanColumns(parseSpanColumns(window.localStorage.getItem(SPAN_COLUMNS_STORAGE_KEY))); }
+        catch { /* 退化为当前内存态 */ }
+      }
+      if (e.key === 'otel_admin_trace_detail_layout' || e.key === null) {
+        try {
+          setDetailLayout(window.localStorage.getItem('otel_admin_trace_detail_layout') === 'bottom' ? 'bottom' : 'side');
+        } catch { /* 退化为当前内存态 */ }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [searchParams]);
   const deeplinkSeq = useRef(0);
 
   // 排序
