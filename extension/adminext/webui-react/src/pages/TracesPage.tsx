@@ -170,7 +170,9 @@ export default function TracesPage() {
     try { return window.localStorage.getItem('otel_admin_trace_detail_layout') === 'bottom' ? 'bottom' : 'side'; }
     catch { return 'side'; }
   });
-  const [bottomPaneHeight, setBottomPaneHeight] = useState(360);
+  // 窄屏底部分栏的默认高度按视口给足列表空间；桌面沿用既有 360 契约。
+  const [bottomPaneHeight, setBottomPaneHeight] = useState(() =>
+    window.innerWidth < 640 ? Math.min(640, Math.round(window.innerHeight * 0.8)) : 360);
 
   // 其它标签改了 Span 列 / 详情布局偏好时同步过来（URL 上的 spanColumns 仍优先）。
   useEffect(() => {

@@ -21,7 +21,7 @@ export function TraceMinimap({ spans, traceDurationNano, onPick }: TraceMinimapP
       data-slot="trace-minimap"
       className="flex-shrink-0 border-b border-line bg-canvas/60 px-4 lg:px-5 py-2"
     >
-      <div className="mb-1 flex items-center justify-between text-[10px] text-ink-faint">
+      <div className="mb-1 flex items-center justify-between text-[10px] text-ink-muted">
         <span>鸟瞰图</span>
         <span>{spans.length} spans</span>
       </div>

@@ -265,47 +265,47 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
     <div className="h-full flex flex-col bg-canvas text-ink">
       {/* 顶部摘要 + 操作 */}
       <div className="flex-shrink-0 border-b border-line bg-surface/95 backdrop-blur-sm shadow-sm">
-        <div className="px-5 lg:px-6 pt-5 pb-4 flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-faint">
+        <div className="px-5 lg:px-6 pt-5 pb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 max-h-[160px] overflow-y-auto pr-1">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
               <i className="fas fa-wave-square text-primary-500" />
               Trace Detail
             </div>
             <div className="mt-2 flex items-center gap-2 flex-wrap min-w-0">
-              <h3 className="text-lg lg:text-xl font-semibold text-ink truncate max-w-full">
-                {rootServiceName}
-                <span className="mx-2 text-ink-faint">/</span>
-                <span className="text-ink-soft">{rootOperationName}</span>
+              <h3 className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 text-lg lg:text-xl font-semibold text-ink">
+                <span className="min-w-0 truncate" title={rootServiceName}>{rootServiceName}</span>
+                <span className="flex-shrink-0 text-ink-muted">/</span>
+                <span className="min-w-0 truncate text-ink-soft" title={rootOperationName}>{rootOperationName}</span>
               </h3>
               <span className="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-700">
                 {formatDuration(traceDurationNano)}
               </span>
               {errorSpanCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-600">
+                <span className="inline-flex items-center gap-1 rounded-full bg-danger-50 px-2.5 py-1 text-[11px] font-semibold text-danger-700 dark:bg-danger-900/40 dark:text-danger-300">
                   <i className="fas fa-exclamation-circle text-[10px]" />
                   {errorSpanCount} error spans
                 </span>
               )}
             </div>
-            <div className="mt-2 flex items-center gap-2 flex-wrap text-xs text-ink-muted">
+            <div className="mt-2 hidden items-center gap-2 lg:flex flex-nowrap overflow-x-auto pb-1 text-xs text-ink-muted">
               <span className="inline-flex items-center rounded-lg border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-soft max-w-full truncate">
                 {trace.traceId}
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
-                <i className="fas fa-bolt text-[10px] text-ink-faint" />
+                <i className="fas fa-bolt text-[10px] text-ink-muted" />
                 {trace.spans.length} spans
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
-                <i className="fas fa-cubes text-[10px] text-ink-faint" />
+                <i className="fas fa-cubes text-[10px] text-ink-muted" />
                 {serviceStats.length} services
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
-                <i className="fas fa-clock text-[10px] text-ink-faint" />
+                <i className="fas fa-clock text-[10px] text-ink-muted" />
                 {formatTimestamp(traceStartNano)}
               </span>
             </div>
             {serviceStats.length > 0 && (
-              <div className="mt-3 flex items-center gap-2 flex-wrap">
+              <div className="mt-3 hidden items-center gap-2 lg:flex flex-nowrap overflow-x-auto pb-1">
                 {serviceStats.slice(0, 6).map(svc => (
                   <span
                     key={svc.name}
@@ -316,7 +316,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                       style={{ backgroundColor: getServiceColor(svc.name) }}
                     />
                     <span className="truncate max-w-[180px]">{svc.name}</span>
-                    <span className="text-ink-faint">{svc.count}</span>
+                    <span className="text-ink-muted">{svc.count}</span>
                   </span>
                 ))}
                 {serviceStats.length > 6 && (
@@ -328,7 +328,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 ml-2 lg:ml-4">
             {onLayoutChange && (
               <div
                 data-slot="trace-layout-switch"
@@ -358,22 +358,24 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                 onClick={() => navigate(toMetrics(rootServiceName, currentReferer()))}
                 className="px-3 py-2 text-xs bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-xl transition flex items-center gap-1.5 shadow-sm"
                 title="View Metrics for this Service"
+                aria-label="View Metrics for this Service"
               >
                 <i className="fas fa-chart-line" />
-                View Metrics
+                <span className="hidden sm:inline">View Metrics</span>
               </button>
             )}
             <button
               onClick={() => navigate(toTraces({ service: rootServiceName, lookback: '1h' }, currentReferer()))}
               className="px-3 py-2 text-xs bg-canvas text-ink-soft hover:bg-line rounded-xl transition flex items-center gap-1.5"
               title="Search more Traces for this Service"
+              aria-label="Search more Traces for this Service"
             >
               <i className="fas fa-search" />
-              More Traces
+              <span className="hidden sm:inline">More Traces</span>
             </button>
             <button
               onClick={onClose}
-              className="w-10 h-10 inline-flex items-center justify-center rounded-xl text-ink-faint hover:text-ink-soft hover:bg-canvas transition"
+              className="w-10 h-10 inline-flex items-center justify-center rounded-xl text-ink-muted hover:text-ink-soft hover:bg-canvas transition"
               title="Close trace detail"
               aria-label="Close trace detail"
             >
@@ -404,7 +406,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
           {activeTab === 'timeline' ? (
             <div className="flex items-center gap-2 flex-1 min-w-[300px] max-w-[640px] ml-auto">
               <div className="relative flex-1">
-                <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint text-xs" />
+                <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted text-xs" />
                 <input
                   type="text"
                   value={searchQuery}
@@ -437,7 +439,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
               {searchQuery.trim() && (
                 <button
                   onClick={() => { setSearchQuery(''); setCurrentMatchIndex(0); }}
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface text-ink-faint hover:text-ink-soft hover:bg-canvas transition"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted hover:text-ink-soft hover:bg-canvas transition"
                   title="Clear search"
                   aria-label="Clear search"
                 >
@@ -457,19 +459,21 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
       {activeTab === 'timeline' ? (
         <div className="flex-1 min-h-0 p-4 lg:p-5">
           <div className="h-full min-h-0 rounded-2xl border border-line bg-surface shadow-sm overflow-hidden flex flex-col">
-            {/* 鸟瞰图：点击条目定位到虚拟列表对应 span 并展开详情 */}
-            <TraceMinimap
-              spans={flattenedSpans}
-              traceDurationNano={traceDurationNano}
-              onPick={(index) => {
-                virtualizer.scrollToIndex(index, { align: 'start' });
-                const node = flattenedSpans[index];
-                if (node) setExpandedSpanIDs(prev => new Set(prev).add(node.span.spanId));
-              }}
-            />
+            {/* 鸟瞰图：点击条目定位到虚拟列表对应 span 并展开详情；窄屏让位给列表本身 */}
+            <div className="hidden lg:block">
+              <TraceMinimap
+                spans={flattenedSpans}
+                traceDurationNano={traceDurationNano}
+                onPick={(index) => {
+                  virtualizer.scrollToIndex(index, { align: 'start' });
+                  const node = flattenedSpans[index];
+                  if (node) setExpandedSpanIDs(prev => new Set(prev).add(node.span.spanId));
+                }}
+              />
+            </div>
             {/* Timeline Header */}
             <div className="flex-shrink-0 border-b border-line bg-canvas/85 px-4 lg:px-5 py-3 flex items-center text-[11px] font-medium text-ink-muted">
-              <div className="w-[340px] xl:w-[380px] flex-shrink-0 pr-4">Service / Operation</div>
+              <div className="w-[180px] sm:w-[260px] lg:w-[340px] xl:w-[380px] flex-shrink-0 pr-4">Service / Operation</div>
               <div className="flex-1 grid grid-cols-5 items-center text-right">
                 <span className="text-left">0</span>
                 <span>{formatDuration(traceDurationNano / 4)}</span>
@@ -608,23 +612,31 @@ function VirtualSpanRow({
   // 构建行背景色
   let rowBgClass = 'bg-surface';
   if (isFocused) {
-    rowBgClass = 'bg-amber-50';
+    rowBgClass = 'bg-amber-50 dark:bg-warning-900/30';
   } else if (isMatched) {
-    rowBgClass = 'bg-yellow-50/70';
+    rowBgClass = 'bg-yellow-50/70 dark:bg-warning-900/20';
   } else if (hasError) {
-    rowBgClass = 'bg-red-50/30';
+    rowBgClass = 'bg-red-50/30 dark:bg-danger-900/20';
   }
 
   return (
     <>
       {/* Span Bar Row */}
       <div
-        className={`flex items-center border-b border-slate-100 hover:bg-canvas/80 cursor-pointer transition-colors ${rowBgClass}`}
+        className={`flex items-center border-b border-line hover:bg-canvas/80 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 ${rowBgClass}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={isDetailExpanded}
+        aria-label={`${span.serviceName} / ${span.name}`}
         onClick={() => onToggleDetail(span.spanId)}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return; // 内部折叠按钮有自己的键盘语义
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleDetail(span.spanId); }
+        }}
       >
         {/* Left: Service / Operation */}
         <div
-          className="w-[340px] xl:w-[380px] flex-shrink-0 px-4 py-2.5 flex items-center gap-2 text-sm truncate"
+          className="w-[180px] sm:w-[260px] lg:w-[340px] xl:w-[380px] flex-shrink-0 px-4 py-2.5 flex items-center gap-2 text-sm truncate"
           style={{ paddingLeft: `${16 + depth * 16}px` }}
         >
           {hasChildren ? (
@@ -633,7 +645,7 @@ function VirtualSpanRow({
                 e.stopPropagation();
                 onToggleCollapse(span.spanId);
               }}
-              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-ink-faint hover:text-ink-soft hover:bg-canvas flex-shrink-0 transition"
+              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-ink-muted hover:text-ink-soft hover:bg-canvas flex-shrink-0 transition"
               aria-label={isCollapsed ? 'Expand span children' : 'Collapse span children'}
             >
               <i className={`fas fa-chevron-${isCollapsed ? 'right' : 'down'} text-[10px]`} />
@@ -649,8 +661,8 @@ function VirtualSpanRow({
             <span className="font-semibold text-ink-soft truncate max-w-[140px]" title={span.serviceName}>
               {span.serviceName}
             </span>
-            <span className="text-ink-faint">/</span>
-            <span className="text-ink-muted truncate" title={span.name}>
+            <span className="text-ink-soft">/</span>
+            <span className="text-ink-soft truncate" title={span.name}>
               {span.name}
             </span>
           </div>
@@ -674,7 +686,7 @@ function VirtualSpanRow({
               }}
             >
               {showDurationLabel ? (
-                <span className="text-white text-[10px] font-medium whitespace-nowrap drop-shadow-sm">
+                <span className="rounded bg-canvas px-1 text-[10px] font-medium whitespace-nowrap text-ink-soft">
                   {formatDuration(spanDurationNano)}
                 </span>
               ) : (
@@ -815,7 +827,7 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
                     {link.traceId.substring(0, 8)}...:{link.spanId.substring(0, 8)}...
                   </span>
                   {link.attributes && link.attributes.length > 0 && (
-                    <span className="text-ink-faint text-[10px]">
+                    <span className="text-ink-muted text-[10px]">
                       ({link.attributes.length} attrs)
                     </span>
                   )}
@@ -828,12 +840,12 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
 
       {/* Footer - Debug Info */}
       <div className="flex items-center justify-between px-1 pt-1">
-        <div className="text-xs text-ink-faint flex items-center gap-1.5 min-w-0">
+        <div className="text-xs text-ink-muted flex items-center gap-1.5 min-w-0">
           <span className="text-ink-muted font-medium flex-shrink-0">SpanID:</span>
           <span className="font-mono truncate" title={span.spanId}>{span.spanId}</span>
           {span.parentSpanId && (
             <>
-              <span className="text-ink-faint mx-1">|</span>
+              <span className="text-ink-muted mx-1">|</span>
               <span className="text-ink-muted font-medium flex-shrink-0">Parent:</span>
               <span className="font-mono truncate" title={span.parentSpanId}>{span.parentSpanId.substring(0, 8)}...</span>
             </>
@@ -883,7 +895,7 @@ function OverviewItem({
 }) {
   return (
     <div>
-      <div className="text-[10px] text-ink-faint uppercase tracking-wider mb-0.5">{label}</div>
+      <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-0.5">{label}</div>
       <div
         className={`${small ? 'text-xs' : 'text-sm'} ${
           bold ? 'font-bold text-ink' : 'text-ink-soft'
@@ -926,7 +938,7 @@ function AccordionSection({
   const headerBg = isWarning
     ? 'bg-amber-50/80 hover:bg-amber-50'
     : 'bg-canvas/50 hover:bg-canvas/60';
-  const iconColor = isWarning ? 'text-amber-500' : 'text-ink-faint';
+  const iconColor = isWarning ? 'text-amber-500' : 'text-ink-muted';
   const titleColor = isWarning ? 'text-amber-700' : 'text-ink-soft';
 
   return (
@@ -997,14 +1009,14 @@ function AttributesSummary({
             className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-canvas text-ink-soft font-mono max-w-[200px] truncate"
             title={`${attr.key}=${displayVal}`}
           >
-            <span className="text-ink-faint">{attr.key}</span>
-            <span className="text-ink-faint mx-0.5">=</span>
+            <span className="text-ink-muted">{attr.key}</span>
+            <span className="text-ink-muted mx-0.5">=</span>
             <span className="truncate">{displayVal}</span>
           </span>
         );
       })}
       {remaining > 0 && (
-        <span className="text-[10px] text-ink-faint self-center">
+        <span className="text-[10px] text-ink-muted self-center">
           +{remaining} more
         </span>
       )}
@@ -1046,7 +1058,7 @@ function KeyValueTable({ items }: { items: KeyValue[] }) {
                     </span>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleCopy(displayVal, i); }}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-faint hover:text-ink-muted transition flex-shrink-0"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-muted hover:text-ink-muted transition flex-shrink-0"
                       title="Copy value"
                     >
                       <i className={`fas ${copiedIndex === i ? 'fa-check text-green-500' : 'fa-copy'} text-[9px]`} />
@@ -1090,7 +1102,7 @@ function AttributeValue({ attr }: { attr: KeyValue }) {
 
   // 布尔值
   if (attr.value.boolValue !== undefined) {
-    return <span className={attr.value.boolValue ? 'text-green-600' : 'text-ink-faint'}>{strVal}</span>;
+    return <span className={attr.value.boolValue ? 'text-green-600' : 'text-ink-muted'}>{strVal}</span>;
   }
 
   // 长文本尝试格式化
@@ -1164,12 +1176,12 @@ function TraceJsonView({ trace }: TraceDetailProps) {
       <div className="flex-shrink-0 flex items-center justify-between mb-3 px-2">
         <div className="flex items-center gap-3 text-xs text-ink-muted">
           <span className="inline-flex items-center gap-1.5">
-            <i className="fas fa-file-code text-ink-faint" />
+            <i className="fas fa-file-code text-ink-muted" />
             <span className="font-mono text-ink-soft">{trace.traceId}</span>
           </span>
-          <span className="text-ink-faint">|</span>
+          <span className="text-ink-muted">|</span>
           <span>{trace.spans.length} spans</span>
-          <span className="text-ink-faint">|</span>
+          <span className="text-ink-muted">|</span>
           <span>{lineCount} lines</span>
         </div>
         <div className="flex items-center gap-2">
@@ -1192,7 +1204,7 @@ function TraceJsonView({ trace }: TraceDetailProps) {
 
       {/* JSON 内容区 — 代码风格展示 */}
       <div className="flex-1 min-h-0 rounded-2xl border border-line bg-[#1e293b] shadow-sm overflow-hidden">
-        <pre className="h-full overflow-auto p-5 text-[13px] leading-relaxed font-mono text-ink-faint whitespace-pre">
+        <pre className="h-full overflow-auto p-5 text-[13px] leading-relaxed font-mono text-ink-muted whitespace-pre">
           <code>{jsonText}</code>
         </pre>
       </div>
@@ -1243,7 +1255,7 @@ function EventsList({
               className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs bg-canvas/50 hover:bg-canvas/60 transition-colors"
             >
               <i
-                className={`fas fa-chevron-right text-[8px] text-ink-faint transition-transform duration-150 ${
+                className={`fas fa-chevron-right text-[8px] text-ink-muted transition-transform duration-150 ${
                   isExpanded ? 'rotate-90' : ''
                 }`}
               />
@@ -1254,7 +1266,7 @@ function EventsList({
                 {event.name}
               </span>
               {event.attributes && event.attributes.length > 0 && (
-                <span className="ml-auto text-[10px] text-ink-faint flex-shrink-0">
+                <span className="ml-auto text-[10px] text-ink-muted flex-shrink-0">
                   {event.attributes.length} attr{event.attributes.length !== 1 ? 's' : ''}
                 </span>
               )}

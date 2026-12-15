@@ -4143,3 +4143,149 @@ test('Traces 加载态、中文失败文案与深色错误横幅', async ({ page
   await expect(page.locator('[data-slot="trace-list-row"]')).toHaveCount(1);
   await expect(page.locator('[data-slot="trace-query-error"]')).toHaveCount(0);
 });
+
+/** Trace 详情夹具：长服务名/操作名、错误 span 与属性，覆盖深浅色与窄屏。 */
+const DETAIL_TRACE_ID = 'abcdef1234567890abcdef1234567890';
+const DETAIL_LONG = 'A'.repeat(140);
+function detailTraceFixture() {
+  const now = Date.now() * 1_000_000;
+  const spans = Array.from({ length: 8 }, (_, i) => ({
+    traceId: DETAIL_TRACE_ID, spanId: 'span-' + i, parentSpanId: i === 0 ? '' : 'span-' + (i - 1),
+    name: (i % 2 ? 'GET /api/v2/observability/' : 'svc-operation-') + i + '-' + DETAIL_LONG,
+    kind: i === 0 ? 'SPAN_KIND_SERVER' : 'SPAN_KIND_INTERNAL',
+    startTimeUnixNano: String(now + i * 1e8), endTimeUnixNano: String(now + (i + 1) * 1e8 + 5e7),
+    serviceName: 'service-name-that-is-extremely-long-' + i + '-' + DETAIL_LONG,
+    status: { code: i === 3 ? 'STATUS_CODE_ERROR' : 'STATUS_CODE_UNSET' },
+    attributes: [{ key: 'http.route', value: { stringValue: '/api/v2/observability/' + DETAIL_LONG } }],
+  }));
+  return { traceId: DETAIL_TRACE_ID, durationNano: '900000000', spanCount: 8, serviceCount: 3,
+    rootServiceName: spans[0]!.serviceName, rootSpanName: spans[0]!.name, spans };
+}
+async function mockDetailTrace(page: Page) {
+  const fixture = detailTraceFixture();
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [fixture], total: 1 }) });
+    }
+    if (u.pathname === '/api/v2/observability/traces/' + DETAIL_TRACE_ID) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) });
+    }
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  return fixture;
+}
+const openDetailTrace = (page: Page) => page.goto(`/ui/traces?traceID=${DETAIL_TRACE_ID}`);
+
+/** 详情视图的小字、时长标签与错误徽标在深浅色都达到 AA，行分割线用语义令牌。 */
+test('Trace 详情小字/时长标签/错误徽标对比度收敛', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await mockDetailTrace(page);
+  await openDetailTrace(page);
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+
+  const contrastOf = (sel: string) => page.locator(sel).first().evaluate(e => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0']).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    let bg = 'rgb(255,255,255)';
+    let n: Element | null = e;
+    while (n) {
+      const c = getComputedStyle(n).backgroundColor;
+      if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) { bg = c; break; }
+      n = n.parentElement;
+    }
+    const L1 = lum(bg), L2 = lum(getComputedStyle(e).color);
+    return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+  });
+  expect(await contrastOf('[data-slot="trace-minimap"] span')).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf('[role="dialog"] .rounded.bg-canvas.px-1')).toBeGreaterThanOrEqual(4.5);
+  const badge = page.locator('span').filter({ hasText: /error spans$/ }).first();
+  await expect(badge).toBeVisible();
+  expect(await badge.evaluate(e => getComputedStyle(e).color)).toBe('rgb(252, 165, 165)');
+  expect(await page.locator('[role="dialog"] [class*="text-ink-faint"]').count()).toBe(0);
+  expect(await page.locator('div[role="button"][aria-expanded]').first().evaluate(e => getComputedStyle(e).borderBottomColor))
+    .toBe('rgb(51, 65, 85)');
+
+  await page.evaluate(() => localStorage.setItem('userTheme', 'light'));
+  await openDetailTrace(page);
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+  expect(await contrastOf('[data-slot="trace-minimap"] span')).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf('[role="dialog"] .rounded.bg-canvas.px-1')).toBeGreaterThanOrEqual(4.5);
+});
+
+/** 390px 下关闭按钮可达、虚拟列表有可用高度，span 行可键盘展开。 */
+test('Trace 详情窄屏布局与 span 行键盘展开', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockDetailTrace(page);
+  await openDetailTrace(page);
+  const close = page.getByRole('button', { name: 'Close trace detail' });
+  await expect(close).toBeVisible({ timeout: 15_000 });
+  const closeBox = await close.boundingBox();
+  expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(390);
+  const h3 = page.locator('[role="dialog"] h3');
+  expect(await h3.locator('[title]').count()).toBeGreaterThanOrEqual(2);
+  expect((await h3.locator('[title]').first().getAttribute('title'))).toContain('service-name-that-is-extremely-long');
+
+  const geom = await page.evaluate(() => {
+    const iw = innerWidth;
+    const scroller = document.querySelector('div.overflow-y-auto.overflow-x-hidden');
+    // 可横向滚动的视图 tab 不算被裁掉
+    const wide = [...document.querySelectorAll('*')].filter(e => {
+      const r = e.getBoundingClientRect();
+      if (!(r.width > 0 && r.left >= 0 && r.right > iw + 2)) return false;
+      let n: Element | null = e;
+      while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+      return true;
+    }).map(e => e.tagName + ':' + e.className.toString().slice(0, 40));
+    return { iw, sw: document.documentElement.scrollWidth, wide,
+      scroller: scroller ? Math.round(scroller.getBoundingClientRect().height) : 0,
+      rows: document.querySelectorAll('div[role="button"][aria-expanded]').length };
+  });
+  expect(geom.sw).toBeLessThanOrEqual(geom.iw);
+  expect(geom.wide).toEqual([]);
+  expect(geom.scroller).toBeGreaterThanOrEqual(200);
+  expect(geom.rows).toBeGreaterThanOrEqual(4);
+
+  const row = page.locator('div[role="button"][aria-expanded]').first();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+});
+
+/** 窄屏底部分栏给足列表高度、隐藏鸟瞰图，桌面仍沿用 360 契约。 */
+test('Trace 详情底部分栏窄屏自适应且桌面高度不变', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('otel_admin_trace_detail_layout', 'bottom'));
+  await mockDetailTrace(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDetailTrace(page);
+  const pane = page.locator('[data-slot="trace-bottom-pane"]');
+  await expect(pane).toBeVisible({ timeout: 15_000 });
+  const narrow = await pane.evaluate(e => ({ h: Math.round(e.getBoundingClientRect().height),
+    value: document.querySelector('[data-slot="trace-bottom-resize"]')?.getAttribute('aria-valuenow') }));
+  expect(narrow.h).toBeGreaterThanOrEqual(600);
+  expect(narrow.value).toBe(String(narrow.h));
+  await expect(page.locator('[data-slot="trace-minimap"]')).toBeHidden();
+  const scroller = await page.locator('div.overflow-y-auto.overflow-x-hidden').evaluate(e => e.getBoundingClientRect().height);
+  expect(scroller).toBeGreaterThanOrEqual(200);
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openDetailTrace(page);
+  await expect(pane).toBeVisible();
+  const wide = await pane.evaluate(e => Math.round(e.getBoundingClientRect().height));
+  expect(wide).toBe(360);
+  await expect(page.locator('[data-slot="trace-minimap"]')).toHaveCount(1);
+});

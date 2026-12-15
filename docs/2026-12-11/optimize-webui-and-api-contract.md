@@ -5785,3 +5785,97 @@ builder cache 回收 12.39GB；`/data1` 28%（677G 可用），Ingress 200、pod
   沿用既有口径，本批未逐页收敛；只把共享 `ErrorBanner` 的浅色正文提到 AA。
 - 只审计 `/ui/traces` 与其 `traces`/`traces/services`/`disk-usage/daily` 注入；
   其它端点、Tempo 兼容端点、后端查询参数、存储键与 API 契约均未动；没有新增功能。
+
+## 第八十七批：Trace 详情视图的逐视口精细打磨（小字、窄屏、键盘）
+
+### 起因
+
+继续严苛，把"一个功能精细设计到极致"从搜索页换到 **Trace 详情视图**（右侧抽屉
+/ 底部分栏）。用 `/tmp/b92-audit.mjs` 在真实 Ingress 注入 8 条含 140 字符不可断
+服务名/操作名的链路，按 390/768/1600 三档视口、深浅两套主题、side/bottom 两种
+布局逐项审计几何、WCAG 对比度、Tab 顺序与列表可用高度：
+
+| 现象 | 真实证据 |
+|---|---|
+| 详情小字大面积不达 AA | `text-ink-faint` 的 eyebrow/分隔符/计数 2.56（暗色 3.07），鸟瞰图「鸟瞰图 / 8 spans」2.45（暗色 3.75），时长条上 `text-white` 10px 标签 1.47–2.43，Error 徽标 `bg-red-50 text-red-600`，暗色高亮行浅底配浅字 1.36 |
+| 390px 下关闭按钮出屏 | side 布局「Close trace detail」右边界 465 > 390，操作组 358px 挤出视口；bottom 布局同样 410 > 390；固定 `w-[340px]` 左列右边界 428 |
+| 超长根操作名被父级裁掉 | `h3.truncate` 内的 inline `span.text-ink-soft` 宽 2117–2352px、右边界 4564–5162px，无 `title`，用户读不到全名 |
+| span 行只能鼠标展开 | `div.border-b.border-slate-100 onClick` 无 `role`/`tabIndex`/`aria-expanded`；连续 22 次 Tab 到不了任何一行 |
+| 窄屏列表高度为 0 | 390px bottom 布局虚拟滚动容器 `height:0`（头 722px 吃掉 812px），390px side 仅 7px；1600px bottom 在极端长名称下也是 0（头 348px / pane 360px） |
+
+### 改动
+
+- `src/components/TraceDetail.tsx`：详情表面 `text-ink-faint` 统一 `text-ink-muted`；
+  时长标签改为 `rounded bg-canvas px-1 text-ink-soft` 的小胶囊（不再依赖服务色上叠白字）；
+  高亮行加 `dark:bg-warning-900/30`、`dark:bg-warning-900/20`、`dark:bg-danger-900/20`，
+  行边框 `border-slate-100`→`border-line`，行内分隔符/操作名 `text-ink-soft`，
+  Error 徽标 `bg-danger-50 text-danger-700 dark:bg-danger-900/40 dark:text-danger-300`；
+  span 行补 `role="button" tabIndex={0} aria-expanded aria-label` 与 Enter/Space
+  （内部折叠按钮用 `e.target !== e.currentTarget` 隔离）及 `focus-visible` 焦点环。
+- 同一文件的窄屏布局：标题改为 flex + `min-w-0 truncate` 子项并保留 `title`；
+  操作组 `flex-wrap justify-end`，View Metrics / More Traces 在 `sm` 以下收成图标按钮并补
+  `aria-label`；统计/服务 chip 行改为 `lg:flex flex-nowrap overflow-x-auto`，鸟瞰图
+  `lg` 以下隐藏，信息列 `max-h-[160px] overflow-y-auto` 防止极端名称吃掉整个分栏；
+  span 行与时间轴头的固定左列改 `w-[180px] sm:w-[260px] lg:w-[340px] xl:w-[380px]`。
+- `src/features/traces/TraceMinimap.tsx`：10px 标签 `text-ink-faint`→`text-ink-muted`。
+- `src/pages/TracesPage.tsx`：`bottomPaneHeight` 初值在 `innerWidth < 640` 时取
+  `min(640, 0.8 × 视口高)`；桌面仍 360，键盘/拖拽边界 240–640 不变。
+- `tests/verify.spec.ts`：新增 3 例（深浅色小字/时长/徽标对比度，390px 布局与 span 行
+  键盘展开，底部分栏窄屏自适应且桌面契约不变），共 130 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 正向 `TracesPage-s8KqFl-U.js` 含 `max-h-[160px]`、`aria-expanded`、`dark:bg-warning-900`；扰动版 `TracesPage-C8cnJOPw.js` 前者 0 命中、仍有 `text-ink-faint` |
+| Playwright（Ingress） | **130/130 通过**（127 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b92-verify.mjs` | **6/6**：K1 深浅色小字/时长/徽标/分割线；K2 390/768/1600 × 两种布局关闭按钮可达、无裁切、列表有可用高度；K3 span 行 Tab 可达且 Enter 展开/收起；K4 窄屏分栏加高、鸟瞰图隐藏、桌面 360 与键盘调到 640 后列表恢复；K5 搜索高亮行文字达 AA；K6 390px 展开详情不溢出 |
+| 回归护栏（18 个） | 第 61 批 9/9、72 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓懒 chunk 确认扰动上线：
+
+- 护栏 K1/K2 在预期断言处精确失败：K1 复现 1.47/2.45/2.56 的长串低对比度，
+  K2 复现 390px 关闭按钮右边界 465、滚动容器 0、长名称 span 出屏、无 `title`；
+  K3 甚至找不到 `div[role="button"][aria-expanded]`（扰动版无键盘行）而在
+  `focus()` 超时，护栏提前终止，不把后面的项写成"通过"。
+- 定向 e2e **3 failed**：3 个新增用例各红一次。
+- 恢复后：护栏 6/6、18 个回归护栏、Playwright **130/130**、assets 一致、
+  懒 chunk 回到 `TracesPage-s8KqFl-U.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版用 `div.border-b.border-slate-100` 找 span 行，改成语义 `border-line`
+  后定位不到（390 bottom 下超时 30s）；改为 `div[role="button"][aria-expanded]`。
+- 护栏 K5 的对比度脚本踩了两次转义口径：正则字面量里写 `[\\d.]+` 匹配不到数字
+  （全部返回 1.00），透明度判断里 `\\(` 把 `rgba(0,0,0,0)` 当成黑色（返回 2.03）；
+  改成单反斜杠并把模板字符串里的转义恢复后 K5 正常。属脚本错误，不算负向验证。
+- 几何护栏把 `overflow-x-auto` 的可横向滚动视图 tab 子元素算成"溢出"，改为沿
+  祖先链排除可滚动容器；桌面 bottom 分栏 360px 在极端长名称下列表仍为 0，
+  没有放宽成"通过"，而是在 K4 补了键盘把 separator 调到 640 后 `rows≥4` 的恢复断言，
+  并在边界里如实记录。
+- e2e 第三例曾断言鸟瞰图 `toHaveCount(0)`，实际是父级 `display:none` 而节点仍在 DOM，
+  改为 `toBeHidden()`。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 16.98GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 桌面 bottom 分栏沿用 360px 初值；极端长名称下头信息列内部滚动（≤160px），
+  仍可能需要用已有 separator 拖高到 640 才能看到列表，窄屏已自动加高，不改变
+  既有 `aria-valuenow`/键盘边界契约。
+- 鸟瞰图与统计/服务 chip 行在 `lg` 以下隐藏以让位给列表；`lg` 及以上可见并
+  改为单行横向滚动，不新增入口也不改鸟瞰图点击定位逻辑。
+- span 行的 `aria-label` 保留完整服务名/操作名（长名称时较冗长），`title` 与
+  截断显示共同保证可读；其它视图（Statistics/Table/Flamegraph/Graph/JSON）本批
+  未逐页审计键盘与对比度。
+- 其它页面残留的 `text-ink-faint` 沿用既有口径；本批只收敛详情表面与鸟瞰图。
+- 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。
