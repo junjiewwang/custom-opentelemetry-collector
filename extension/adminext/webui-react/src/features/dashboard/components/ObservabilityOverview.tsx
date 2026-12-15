@@ -90,7 +90,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
       onClick: () => go('/logs', { [DRILLDOWN.service]: service, metric: 'log_count' }),
     },
     {
-      key: 'warn', label: 'Warn / Error', value: signals.warnCount, tone: signals.warnCount > 0 ? 'text-danger-600' : 'text-ink-soft',
+      key: 'warn', label: 'Warn / Error', value: signals.warnCount, tone: signals.warnCount > 0 ? 'text-danger-700 dark:text-danger-300' : 'text-ink-soft',
       onClick: () => go('/logs', { [DRILLDOWN.service]: service, severity: 'WARN,ERROR', metric: 'warn_count' }),
     },
   ];
@@ -125,7 +125,7 @@ export function ObservabilityOverview({ data, loading, error, onRetry, timeRange
             data-slot="overview-pill"
             data-metric="errors"
             onClick={() => go('/traces', { [DRILLDOWN.service]: service, metric: 'error_count' })}
-            className="inline-flex items-center gap-2 rounded-full border border-danger-100 bg-danger-50 px-3 py-1.5 text-xs text-danger-600 transition-colors hover:bg-danger-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            className="inline-flex items-center gap-2 rounded-full border border-danger-100 bg-danger-50 px-3 py-1.5 text-xs text-danger-700 transition-colors hover:bg-danger-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300 dark:hover:bg-danger-900/40"
           >
             异常 Trace <span className="font-semibold">{signals.errorCount}</span>
           </button>

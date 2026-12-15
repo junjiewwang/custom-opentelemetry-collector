@@ -6345,3 +6345,99 @@ builder cache 回收 7.814GB；`/data1` 28%（677G 可用），Ingress 200、pod
   保持原样；后端错误信封可读 `message` 对 CRUD 照常展示。
 - 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好，本批未动；Tempo 兼容端点未动；
   没有新增功能。
+
+## 第九十三批：Dashboard 页状态色、失败态误导零值与键盘焦点环
+
+### 起因
+
+继续严苛，先用 `/tmp/b98-survey.mjs` 对 Ops Config / Dashboard / Instrumentation /
+Trace Compare 四页做深浅色 × 390/1600 的轻量勘察，再用 `/tmp/b98-audit.mjs`、
+`/tmp/b98-focus.mjs` 对 **Dashboard 页**做折叠/展开、失败态、键盘与几何细审：
+
+| 现象 | 真实证据 |
+|---|---|
+| 主数值与状态色不达 AA | 浅色折叠 4 处、展开 9 处：`text-yellow-500` 30px 主数值 1.92、`text-ink-faint` 口径标注 2.45、`Offline` `text-red-500` 3.76、`text-green-600` 3.30/3.15、`text-yellow-600` 2.81、`/` 与 `v1.0.0` 2.56；深色折叠 4 处、展开 7 处：概览胶囊 `text-danger-600` 3.03、`Offline` 3.89、`text-green-600` 4.44、faint 3.07/3.75 |
+| 概览失败仍用全 0 统计卡冒充真实数据 | `boom-dashboard` 错误横幅正常显示（含 request_id 与「重试」），但 `PageStateBoundary` 的 children 仍渲染，`cards:4` 全是 `?? 0` 的零值；用户会以为控制面真的没有 App/实例 |
+| 统计卡键盘焦点不可见 | 四张卡 `role="button" tabIndex="0"` 且 Tab 可达，但 `getComputedStyle(...).outlineStyle:'none'`、无 `focus-visible:ring`，键盘用户看不出停在哪张卡 |
+| 硬编码色与旧区块层次 | `QUICK_ACTIONS[0]` `bg-blue-600`、图标 `bg-purple-100`/`text-blue-500`、健康度 `bg-blue-100 text-blue-700` 等未走语义令牌；旧区块默认折叠、`aria-expanded` 正确，本身经得起检查 |
+| 经得起检查的部分 | 三档视口 `scrollWidth == 视口`、0 处越界；错误信封 `boom-dashboard` + request_id + 重试契约、统计卡下钻 `referer`、胶囊口径提示、Top5/时间分布信息层次、六快捷入口、0 个未命名按钮均正常 |
+
+### 改动
+
+- `src/pages/DashboardPage.tsx`：概览失败时在 `PageStateBoundary` 内改为一条
+  「概览数据暂不可用，请点击上方「重试」。」的中性占位（`data-slot="dashboard-stats-unavailable"`），
+  不再渲染 4 张全 0 卡；**错误横幅仍原样展示后端 `message` 与 request_id + 重试**，
+  不触碰第 71 批的错误契约，也不改 `PageStateBoundary` 两态边界。
+- 统计卡加 `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500`；
+  `role="button"`/`tabIndex`/`data-metric`/drilldown 逻辑与旧区块折叠开关的
+  `aria-expanded` 全部保留。
+- 语义色收敛：`text-yellow-500`/`text-yellow-600`→`text-warning-700 dark:text-warning-300`、
+  `text-green-600`→`text-success-700 dark:text-success-300`、
+  `text-red-500`→`text-danger-700 dark:text-danger-300`、
+  `text-blue-500`→`text-primary-700 dark:text-primary-300`（Running 提示）、
+  图标/徽标底色改 `primary/warning/success` 并补暗色变体；7 处
+  `text-ink-faint`→`text-ink-muted`；`QUICK_ACTIONS[0]` 改 `bg-primary-600`。
+  装饰用的 `bg-green-500` 状态点与进度条按第 81 批约定保持原语义色。
+- `src/features/dashboard/components/ObservabilityOverview.tsx`：Warn 胶囊数字与
+  「异常 Trace」胶囊 `text-danger-600`→`text-danger-700 dark:text-danger-300`，
+  后者补 `dark:border-danger-800 dark:bg-danger-900/30 dark:hover:bg-danger-900/40`，
+  与共享 `ErrorBanner` 的深色口径一致。该组件只由 Dashboard 使用。
+- `tests/verify.spec.ts`：新增 3 例（折叠/展开 × 深浅色 × 两视口对比度与几何、
+  失败态不显示零值且重试恢复、统计卡焦点环与折叠语义），共 149 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-CvKtvxwc.js` 与 `dist/index.html` 一致且 `cmp` 相同，含「概览数据暂不可用」/`text-warning-700 dark:text-warning-300` 各 1；扰动版 `index-ByEv9VV3.js` 两者均 0；恢复后再次 `ENTRY_IDENTICAL`。`TraceTimelineChart-*.js` 懒 chunk 本批未改 |
+| Playwright（Ingress） | **149/149 通过**（146 + 新增 3 例），含既有的 Dashboard 错误契约、下钻 referer、口径统一等用例 |
+| 真实页面护栏 `/tmp/b98-verify.mjs` | **27/27**：U1 深浅色 × 折叠/展开 4 组均 0 处 <4.5 + 无页面异常；U2 390/768/1600 无溢出；U3 错误信封/request_id、无零值卡、中文提示、重试恢复 4 卡；U4 四卡键盘语义、Tab 可达、焦点环 `rgb(59, 130, 246)`、折叠/展开；U5 首卡下钻 `/ui/apps?referer=...` 且无 `metric=`；U6 胶囊/口径提示/深色 Warn 语义色/信息层次；U7 六快捷入口、primary 语义色、版本与口径不再 faint |
+| 回归护栏（19 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-ByEv9VV3.js` 上线：
+
+- 护栏 **17/27**：U1 四组精确复现浅色 2.451/3.296/3.763/1.918（展开再 +3.296/2.564/2.564/3.15/2.808）、
+  深色 3.751/4.439/3.887/3.029（展开再 +4.439/3.074/3.074）；U3 复现 `cards:4,unavailable:0`
+  且无中文提示；U4 焦点环无 `rgb(59, 130, 246)`；U6 深色 Warn 胶囊 `rgb(220, 38, 38)`；
+  U7 `bg-blue-600` 与 `text-ink-faint` 残留。U2 几何、U3 错误信封/重试、U5 下钻契约等
+  按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed / 6 passed**：新增三例各红一次（对比度、`dashboard-stats-unavailable`、
+  焦点环 `expect.poll`），`-g 'Dashboard '` 命中的既有 6 例仍通过。
+- 恢复后：护栏 27/27、Playwright **149/149**、入口 chunk 回到 `index-CvKtvxwc.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 第一版全量 e2e 有 2 例红：展开浅色 390 还留一处 3.2957 的 `text-green-600`
+  （System Info 的在线实例数，漏改）；补齐后 149/149。焦点环那例读到的是
+  `transition-shadow` 150ms 中间态的 `boxShadow`，用 `/tmp/b98-focus.mjs` 等 350ms 后
+  确认 `rgb(59, 130, 246) 0px 0px 0px 2px` 才把断言改为 `expect.poll`。
+  两处都是工具/漏改口径，没有把红测当成通过。
+- `text-ink-faint` 首版替换脚本计数写成 6（实际 7）提前退出且未写文件，修正后重跑。
+- 扰动版入口 chunk 里 `text-danger-700 dark:text-danger-300` 仍有 1 命中（来自其它共享组件），
+  不能当本批标记；改用「概览数据暂不可用」与 `text-warning-700 dark:text-warning-300`
+  两个专属标记，正向 1、扰动 0。
+- 概览区确实懒加载 `TraceTimelineChart`，但本批两个改动文件都在入口 chunk；
+  仍按既有口径做了 `dist/index.html` 与 Ingress asset diff + 入口 chunk 逐字节比对，
+  没有把 index.html 一致单独当成部署证据。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.11GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 失败态只把「全 0 假数据」换成中性占位；`ErrorBanner` 文案、`{error.requestId}`、
+  「重试」按钮、`useAsync` 归一化链路与 `PageStateBoundary` 两态契约均未改。
+- 统计卡下钻、时间控件、App 单选筛选、旧区块默认折叠与信息层次不变；
+  `ObservabilityOverview` 只改两处危险色文案/胶囊的语义令牌与暗色底色。
+- 装饰性 `bg-green-500` 圆点/进度条、概览图表与 `TraceTimelineChart` 懒 chunk 未动；
+  Tempo 兼容端点未动；没有新增 API、后端改动或新功能。

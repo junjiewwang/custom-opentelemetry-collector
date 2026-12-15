@@ -27,7 +27,7 @@ import { useAppFilter } from '@/hooks/useAppFilter';
 
 /** Quick Action 配置 */
 const QUICK_ACTIONS = [
-  { label: 'Applications', icon: 'fas fa-cube', path: '/apps', color: 'bg-blue-600 hover:bg-blue-700 text-white' },
+  { label: 'Applications', icon: 'fas fa-cube', path: '/apps', color: 'bg-primary-600 hover:bg-primary-700 text-white' },
   { label: 'Instances', icon: 'fas fa-server', path: '/instances', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
   { label: 'Instrumentation', icon: 'fas fa-wave-square', path: '/instrumentation', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
   { label: 'Traces', icon: 'fas fa-route', path: '/traces', color: 'bg-canvas text-ink-soft hover:bg-line-strong' },
@@ -54,27 +54,27 @@ interface StatCardConfig {
 const STAT_CARDS: StatCardConfig[] = [
   {
     key: 'total_apps', metric: 'total_apps', label: 'Total Apps', path: '/apps',
-    icon: 'fas fa-cube', iconBg: 'bg-blue-100', iconColor: 'text-blue-600', valueClass: 'text-ink',
+    icon: 'fas fa-cube', iconBg: 'bg-primary-100 dark:bg-primary-900/40', iconColor: 'text-primary-700 dark:text-primary-300', valueClass: 'text-ink',
   },
   {
     key: 'online_instances', metric: 'online_instances', label: 'Online Instances', path: '/instances',
-    icon: 'fas fa-server', iconBg: 'bg-green-100', iconColor: 'text-green-600', valueClass: 'text-green-600',
+    icon: 'fas fa-server', iconBg: 'bg-success-100 dark:bg-success-900/40', iconColor: 'text-success-700 dark:text-success-300', valueClass: 'text-success-700 dark:text-success-300',
     footer: d => (
       <div className="flex gap-4 text-sm">
         <span className="text-ink-muted">Total: <span className="text-ink-soft">{d.total_instances}</span></span>
-        <span className="text-red-500">Offline: {d.total_instances - d.online_instances}</span>
+        <span className="text-danger-700 dark:text-danger-300">Offline: {d.total_instances - d.online_instances}</span>
       </div>
     ),
   },
   {
     key: 'total_services', metric: 'total_services', label: 'Total Services', path: '/services',
-    icon: 'fas fa-sitemap', iconBg: 'bg-purple-100', iconColor: 'text-purple-600', valueClass: 'text-ink',
+    icon: 'fas fa-sitemap', iconBg: 'bg-primary-100 dark:bg-primary-900/40', iconColor: 'text-primary-700 dark:text-primary-300', valueClass: 'text-ink',
   },
   {
     key: 'pending_tasks', metric: 'pending_tasks', label: 'Pending Tasks', path: '/instances',
-    icon: 'fas fa-tasks', iconBg: 'bg-yellow-100', iconColor: 'text-yellow-600', valueClass: 'text-yellow-500',
+    icon: 'fas fa-tasks', iconBg: 'bg-warning-100 dark:bg-warning-900/40', iconColor: 'text-warning-700 dark:text-warning-300', valueClass: 'text-warning-700 dark:text-warning-300',
     footer: d => d.running_tasks > 0
-      ? <div className="text-sm text-blue-500">Running: {d.running_tasks}</div>
+      ? <div className="text-sm text-primary-700 dark:text-primary-300">Running: {d.running_tasks}</div>
       : null,
   },
 ];
@@ -167,43 +167,52 @@ export default function DashboardPage() {
           </div>
         }
       >
-        <div className="mb-2 text-xs text-ink-faint" data-slot="dashboard-stats-scope">
-          全局控制面统计 · 不随顶部应用筛选变化
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {STAT_CARDS.map(card => (
-            <div
-              key={card.key}
-              role="button"
-              tabIndex={0}
-              data-slot="dashboard-stat-card"
-              data-metric={card.metric}
-              onClick={() => navigate(buildDrilldown(card.path, {}, currentReferer()))}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  navigate(buildDrilldown(card.path, {
-                    [DRILLDOWN.metric]: card.metric,
-                  }, currentReferer()));
-                }
-              }}
-              className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-ink-muted text-sm">{card.label}</p>
-                  <p className={`text-3xl font-bold ${card.valueClass}`}>
-                    {dashboard?.[card.key] ?? 0}
-                  </p>
+        {error ? (
+          <div className="mb-8 rounded-ui border border-line bg-surface p-6 text-sm text-ink-muted"
+            data-slot="dashboard-stats-unavailable">
+            概览数据暂不可用，请点击上方「重试」。
+          </div>
+        ) : (
+          <>
+          <div className="mb-2 text-xs text-ink-muted" data-slot="dashboard-stats-scope">
+            全局控制面统计 · 不随顶部应用筛选变化
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            {STAT_CARDS.map(card => (
+              <div
+                key={card.key}
+                role="button"
+                tabIndex={0}
+                data-slot="dashboard-stat-card"
+                data-metric={card.metric}
+                onClick={() => navigate(buildDrilldown(card.path, {}, currentReferer()))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    navigate(buildDrilldown(card.path, {
+                      [DRILLDOWN.metric]: card.metric,
+                    }, currentReferer()));
+                  }
+                }}
+                className="bg-surface rounded-xl shadow-sm p-6 border border-line hover:shadow-md transition-shadow cursor-pointer content-fade-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-ink-muted text-sm">{card.label}</p>
+                    <p className={`text-3xl font-bold ${card.valueClass}`}>
+                      {dashboard?.[card.key] ?? 0}
+                    </p>
+                  </div>
+                  <div className={`w-12 h-12 ${card.iconBg} rounded-lg flex items-center justify-center`}>
+                    <i className={`${card.icon} ${card.iconColor} text-xl`} />
+                  </div>
                 </div>
-                <div className={`w-12 h-12 ${card.iconBg} rounded-lg flex items-center justify-center`}>
-                  <i className={`${card.icon} ${card.iconColor} text-xl`} />
-                </div>
+                {card.footer && dashboard && <div className="mt-3">{card.footer(dashboard)}</div>}
               </div>
-              {card.footer && dashboard && <div className="mt-3">{card.footer(dashboard)}</div>}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+          </>
+        )}
       </PageStateBoundary>
 
       {/* 健康度胶囊 → 图表 → Top5 → 下钻（全部基于真实后端数据） */}
@@ -224,9 +233,9 @@ export default function DashboardPage() {
           onClick={() => setLegacyOpen(v => !v)}
           className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink-soft hover:bg-canvas"
         >
-          <i className="fas fa-cog text-ink-faint" />
+          <i className="fas fa-cog text-ink-muted" />
           系统信息与快捷入口
-          <i className={`fas fa-chevron-${legacyOpen ? 'up' : 'down'} ml-auto text-[10px] text-ink-faint`} />
+          <i className={`fas fa-chevron-${legacyOpen ? 'up' : 'down'} ml-auto text-[10px] text-ink-muted`} />
         </button>
         {legacyOpen && (
           <>
@@ -235,7 +244,7 @@ export default function DashboardPage() {
         {/* Quick Actions — 占 2 列 */}
         <div className="lg:col-span-2 bg-surface rounded-xl shadow-sm p-6 border border-line">
           <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
-            <i className="fas fa-bolt text-yellow-500" />
+            <i className="fas fa-bolt text-warning-600 dark:text-warning-300" />
             Quick Actions
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -255,13 +264,13 @@ export default function DashboardPage() {
         {/* 系统信息 — 占 1 列 */}
         <div className="bg-surface rounded-xl shadow-sm p-6 border border-line">
           <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
-            <i className="fas fa-info-circle text-blue-500" />
+            <i className="fas fa-info-circle text-primary-600 dark:text-primary-300" />
             System Info
           </h3>
           <div className="space-y-3">
             <div className="flex items-center justify-between text-sm">
               <span className="text-ink-muted">Status</span>
-              <span className="flex items-center gap-1.5 text-green-600 font-medium">
+              <span className="flex items-center gap-1.5 text-success-700 dark:text-success-300 font-medium">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
                 Healthy
               </span>
@@ -274,8 +283,8 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between text-sm">
               <span className="text-ink-muted">Instances</span>
               <span className="text-ink-soft font-medium">
-                <span className="text-green-600">{dashboard?.online_instances ?? 0}</span>
-                <span className="text-ink-faint mx-1">/</span>
+                <span className="text-success-700 dark:text-success-300">{dashboard?.online_instances ?? 0}</span>
+                <span className="text-ink-muted mx-1">/</span>
                 {dashboard?.total_instances ?? 0}
               </span>
             </div>
@@ -290,7 +299,7 @@ export default function DashboardPage() {
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-ink-muted">Version</span>
-              <span className="text-ink-faint font-mono text-xs">v1.0.0</span>
+              <span className="text-ink-muted font-mono text-xs">v1.0.0</span>
             </div>
           </div>
         </div>
@@ -299,7 +308,7 @@ export default function DashboardPage() {
       {/* 健康度概览 */}
       <div className="mt-6 bg-surface rounded-xl shadow-sm p-6 border border-line">
         <h3 className="text-lg font-semibold text-ink mb-4 flex items-center gap-2">
-          <i className="fas fa-heartbeat text-red-500" />
+          <i className="fas fa-heartbeat text-danger-600 dark:text-danger-300" />
           Health Overview
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -307,7 +316,7 @@ export default function DashboardPage() {
           <div className="bg-canvas rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-sm font-medium text-ink-soft">Instance Health</span>
-              <span className="text-sm font-bold text-green-600">
+              <span className="text-sm font-bold text-success-700 dark:text-success-300">
                 {dashboard?.total_instances
                   ? Math.round(((dashboard?.online_instances ?? 0) / dashboard.total_instances) * 100)
                   : 0}%
@@ -334,25 +343,25 @@ export default function DashboardPage() {
           <div className="bg-canvas rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-sm font-medium text-ink-soft">Task Queue</span>
-              <span className="text-sm font-bold text-yellow-600">
+              <span className="text-sm font-bold text-warning-700 dark:text-warning-300">
                 {dashboard?.pending_tasks ?? 0} pending
               </span>
             </div>
             <div className="flex gap-2 mt-1">
               {(dashboard?.running_tasks ?? 0) > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-xs font-medium">
+                <span className="inline-flex items-center gap-1 rounded bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-800 dark:bg-primary-900/40 dark:text-primary-200">
                   <i className="fas fa-spinner fa-spin text-[10px]" />
                   {dashboard?.running_tasks} running
                 </span>
               )}
               {(dashboard?.pending_tasks ?? 0) > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded text-xs font-medium">
+                <span className="inline-flex items-center gap-1 rounded bg-warning-100 px-2 py-0.5 text-xs font-medium text-warning-800 dark:bg-warning-900/40 dark:text-warning-200">
                   <i className="fas fa-clock text-[10px]" />
                   {dashboard?.pending_tasks} pending
                 </span>
               )}
               {(dashboard?.pending_tasks ?? 0) === 0 && (dashboard?.running_tasks ?? 0) === 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs font-medium">
+                <span className="inline-flex items-center gap-1 rounded bg-success-100 px-2 py-0.5 text-xs font-medium text-success-800 dark:bg-success-900/40 dark:text-success-200">
                   <i className="fas fa-check text-[10px]" />
                   All clear
                 </span>
@@ -369,17 +378,17 @@ export default function DashboardPage() {
               <button onClick={() => navigate('/traces')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-route w-4 text-center" />
                 <span>Traces — Distributed Tracing</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-muted" />
               </button>
               <button onClick={() => navigate('/metrics')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-chart-line w-4 text-center" />
                 <span>Metrics — 面板网格</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-muted" />
               </button>
               <button onClick={() => navigate('/services')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-project-diagram w-4 text-center" />
                 <span>Services — Registry &amp; Config</span>
-                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
+                <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-muted" />
               </button>
             </div>
           </div>

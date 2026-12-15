@@ -4984,3 +4984,100 @@ test('Applications 模态键盘边界与配置抽屉共存', async ({ page }) =>
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
 });
+
+const DASHBOARD_OK = { total_apps: 3, online_instances: 2, total_instances: 4,
+  total_services: 5, pending_tasks: 1, running_tasks: 2 };
+
+/** 统计卡、口径标注、健康度胶囊与折叠旧区块在深浅色/逐视口都达 AA。 */
+test('Dashboard 深浅色小字与状态色收敛', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/dashboard/overview**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(DASHBOARD_OK) }));
+  const contrast = () => page.evaluate(() => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element) => {
+      let n: Element | null = e;
+      while (n) {
+        const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+        n = n.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    return [...document.querySelectorAll('span,button,label,p,h3,h4,code,div,td,th')]
+      .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+      .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+        const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+      .filter(r => r < 4.5);
+  });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/dashboard');
+      await expect(page.locator('[data-slot="dashboard-stat-card"]')).toHaveCount(4);
+      await expect(page.locator('[data-slot="overview-pill"]').first()).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-slot="dashboard-legacy-toggle"]')).toHaveAttribute('aria-expanded', 'false');
+      expect(await contrast(), `collapsed dark=${dark} width=${width}`).toEqual([]);
+      await page.locator('[data-slot="dashboard-legacy-toggle"]').click();
+      await expect(page.getByText('Quick Actions')).toBeVisible();
+      expect(await contrast(), `expanded dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 概览失败保留错误信封/request_id/重试，但不再用全 0 统计卡冒充真实数据。 */
+test('Dashboard 概览失败不显示误导零值且可重试恢复', async ({ page }) => {
+  await signIn(page);
+  let fail = true;
+  await page.route('**/api/v2/dashboard/overview**', route => fail
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-dashboard"}' })
+    : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(DASHBOARD_OK) }));
+  await page.goto('/ui/dashboard');
+  const banner = page.locator('[data-slot="dashboard-error"] [role="alert"]');
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toContainText('boom-dashboard');
+  expect(await banner.textContent()).toMatch(/\([0-9a-f-]{8,}\)/); // request_id 契约不变
+  await expect(page.locator('[data-slot="dashboard-stats-unavailable"]')).toBeVisible();
+  await expect(page.locator('[data-slot="dashboard-stat-card"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="page-state-error"]')).toHaveCount(0);
+  fail = false;
+  await banner.getByRole('button', { name: '重试' }).click();
+  await expect(page.locator('[data-slot="dashboard-stat-card"]')).toHaveCount(4);
+  await expect(page.locator('[data-slot="dashboard-stats-unavailable"]')).toHaveCount(0);
+  await expect(banner).toHaveCount(0);
+  await expect(page.locator('[data-slot="dashboard-stats-scope"]')).toContainText('不随顶部应用筛选变化');
+});
+
+/** 统计卡是键盘可达的按钮：Tab 能看到焦点环，折叠开关语义与旧区块层次不变。 */
+test('Dashboard 统计卡键盘焦点环与旧区块折叠语义', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/dashboard/overview**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(DASHBOARD_OK) }));
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/ui/dashboard');
+  await expect(page.locator('[data-slot="dashboard-stat-card"]')).toHaveCount(4);
+  const toggle = page.locator('[data-slot="dashboard-legacy-toggle"]');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('Quick Actions')).toHaveCount(0);
+  let focused = false;
+  for (let i = 0; i < 40 && !focused; i++) {
+    await page.keyboard.press('Tab');
+    focused = await page.evaluate(() => document.activeElement?.getAttribute('data-slot') === 'dashboard-stat-card');
+  }
+  expect(focused, '统计卡可被 Tab 到达').toBe(true);
+  // transition-shadow 会让焦点环的 box-shadow 有 150ms 中间态，轮询等它落定。
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.activeElement!).boxShadow),
+    { timeout: 5_000 }).toContain('rgb(59, 130, 246)');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('Quick Actions')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('Quick Actions')).toHaveCount(0);
+});
