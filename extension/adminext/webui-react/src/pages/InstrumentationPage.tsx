@@ -7,8 +7,11 @@ import InstrumentationRuleEditor, { type InstrumentationRuleEditorPayload } from
 import SearchableSelect, { type SelectOption } from '@/components/SearchableSelect';
 import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { Button } from '@/components/ui/button';
+import { readableError } from '@/utils/readable-error';
 import { useToast } from '@/contexts/ToastContext';
-import type { ApiError, App, Instance, ServiceDetail } from '@/types/api';
+import type { App, Instance, ServiceDetail } from '@/types/api';
 import type {
   InstrumentationAuditAction,
   InstrumentationAuditSource,
@@ -65,15 +68,15 @@ function formatRelativeTime(ts?: number): string {
 function ruleStatusClass(status: string): string {
   switch (status) {
     case 'success':
-      return 'bg-green-50 text-green-700 ring-green-200';
+      return 'bg-success-50 text-success-700 ring-success-200 dark:bg-success-900/30 dark:text-success-300 dark:ring-success-800';
     case 'running':
-      return 'bg-blue-50 text-blue-700 ring-blue-200';
+      return 'bg-primary-50 text-primary-700 ring-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:ring-primary-800';
     case 'partial_success':
-      return 'bg-amber-50 text-amber-700 ring-amber-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
     case 'failed':
-      return 'bg-red-50 text-red-700 ring-red-200';
+      return 'bg-danger-50 text-danger-700 ring-danger-200 dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800';
     default:
-      return 'bg-canvas text-ink-soft ring-gray-200';
+      return 'bg-canvas text-ink-soft ring-line';
   }
 }
 
@@ -81,20 +84,20 @@ function targetStateClass(state: InstrumentationTargetState): string {
   switch (state) {
     case 'applied':
     case 'removed':
-      return 'bg-green-50 text-green-700 ring-green-200';
+      return 'bg-success-50 text-success-700 ring-success-200 dark:bg-success-900/30 dark:text-success-300 dark:ring-success-800';
     case 'running':
-      return 'bg-blue-50 text-blue-700 ring-blue-200';
+      return 'bg-primary-50 text-primary-700 ring-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:ring-primary-800';
     case 'dispatched':
     case 'pending':
-      return 'bg-canvas text-ink-soft ring-gray-200';
+      return 'bg-canvas text-ink-soft ring-line';
     case 'offline':
-      return 'bg-canvas text-ink-soft ring-slate-200';
+      return 'bg-canvas text-ink-soft ring-line';
     case 'expired':
-      return 'bg-amber-50 text-amber-700 ring-amber-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
     case 'failed':
-      return 'bg-red-50 text-red-700 ring-red-200';
+      return 'bg-danger-50 text-danger-700 ring-danger-200 dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800';
     default:
-      return 'bg-canvas text-ink-soft ring-gray-200';
+      return 'bg-canvas text-ink-soft ring-line';
   }
 }
 
@@ -119,24 +122,24 @@ function TargetRow({ target }: { target: InstrumentationRuleTargetStatus }) {
     <tr className="align-top">
       <td className="px-4 py-3">
         <div className="font-medium text-ink break-all">{target.agent_id}</div>
-        <div className="text-xs text-ink-faint mt-1">desired: {target.desired_state}</div>
+        <div className="text-xs text-ink-muted mt-1">desired: {target.desired_state}</div>
       </td>
       <td className="px-4 py-3 text-ink-soft">
         <div>{target.hostname || '-'}</div>
-        <div className="text-xs text-ink-faint mt-1">{target.ip || '-'}</div>
+        <div className="text-xs text-ink-muted mt-1">{target.ip || '-'}</div>
       </td>
       <td className="px-4 py-3">
         <span className={`inline-flex px-2 py-1 rounded-full text-[11px] font-semibold ring-1 ${targetStateClass(target.state)}`}>
           {target.state}
         </span>
         {target.task_status && (
-          <div className="text-xs text-ink-faint mt-1">task: {target.task_status}</div>
+          <div className="text-xs text-ink-muted mt-1">task: {target.task_status}</div>
         )}
       </td>
       <td className="px-4 py-3 text-ink-soft">
         <div>{target.task_type || '-'}</div>
-        <div className="text-xs text-ink-faint mt-1 break-all">{target.task_id || '-'}</div>
-        <div className="text-xs text-ink-faint mt-1">dispatch: {formatRelativeTime(target.last_dispatch_at_millis)}</div>
+        <div className="text-xs text-ink-muted mt-1 break-all">{target.task_id || '-'}</div>
+        <div className="text-xs text-ink-muted mt-1">dispatch: {formatRelativeTime(target.last_dispatch_at_millis)}</div>
       </td>
       <td className="px-4 py-3 text-ink-muted max-w-xs">
         <div className="break-words text-xs leading-5">{target.last_error_message || '-'}</div>
@@ -176,8 +179,8 @@ function CollapsibleGroupRow({
           <i className={`fas fa-chevron-right text-[10px] transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`} />
           <i className={`${icon} ${iconColor}`} />
           <span>{label} ({count})</span>
-          {hint && <span className="ml-1 text-ink-faint font-normal">— {hint}</span>}
-          <span className="ml-auto text-ink-faint font-normal">
+          {hint && <span className="ml-1 text-ink-muted font-normal">— {hint}</span>}
+          <span className="ml-auto text-ink-muted font-normal">
             {expanded ? 'click to collapse' : 'click to expand'}
           </span>
         </button>
@@ -204,9 +207,9 @@ function TargetStatusTable({ targets, rulePaused }: { targets: InstrumentationRu
 
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-gray-100 text-sm">
+      <table className="min-w-full divide-y divide-line text-sm">
         <thead className="bg-canvas/80">
-          <tr className="text-left text-xs uppercase tracking-wide text-ink-faint">
+          <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
             <th className="px-4 py-3 font-medium">Agent</th>
             <th className="px-4 py-3 font-medium">Host</th>
             <th className="px-4 py-3 font-medium">State</th>
@@ -215,7 +218,7 @@ function TargetStatusTable({ targets, rulePaused }: { targets: InstrumentationRu
             <th className="px-4 py-3 font-medium">Updated</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-gray-100 bg-surface">
+        <tbody className="divide-y divide-line bg-surface">
           {/* ── Active Targets ── */}
           {activeTargets.length > 0 ? (
             activeTargets.map(target => (
@@ -224,7 +227,7 @@ function TargetStatusTable({ targets, rulePaused }: { targets: InstrumentationRu
           ) : (
             <tr>
               <td colSpan={6} className="px-4 py-6 text-center">
-                <div className="text-ink-faint text-sm">
+                <div className="text-ink-muted text-sm">
                   <i className="fas fa-info-circle mr-2" />
                   {rulePaused
                     ? 'Rule is paused — all targets have been uninstrumented'
@@ -242,7 +245,7 @@ function TargetStatusTable({ targets, rulePaused }: { targets: InstrumentationRu
                 expanded={completedExpanded}
                 onToggle={() => setCompletedExpanded(!completedExpanded)}
                 icon="fas fa-check-circle"
-                iconColor="text-ink-faint"
+                iconColor="text-ink-muted"
                 label="Completed / Removed"
                 count={completedTargets.length}
                 hint={completedHint}
@@ -260,7 +263,7 @@ function TargetStatusTable({ targets, rulePaused }: { targets: InstrumentationRu
                 expanded={offlineExpanded}
                 onToggle={() => setOfflineExpanded(!offlineExpanded)}
                 icon="fas fa-plug-circle-xmark"
-                iconColor="text-ink-faint"
+                iconColor="text-ink-muted"
                 label="Offline / Expired"
                 count={offlineTargets.length}
               />
@@ -287,50 +290,57 @@ function HealthSummaryBar({ rule, runtimeSnapshot }: HealthSummaryBarProps) {
 
   // Active targets = total - offline - expired (removed are "completed", not active)
   // For progress bar we use active scope only
-  const activeTotal = summary.applied_targets + summary.running_targets + summary.pending_targets + summary.failed_targets;
+  // 后端缺字段/畸形数值一律按 0 处理，避免把 NaN 写进页面文案与进度条宽度。
+  const finite = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  const appliedTargets = finite(summary.applied_targets);
+  const runningTargets = finite(summary.running_targets);
+  const pendingTargets = finite(summary.pending_targets);
+  const failedTargets = finite(summary.failed_targets);
+  const totalTargets = finite(summary.total_targets);
+  const activeTotal = appliedTargets + runningTargets + pendingTargets + failedTargets;
   const denominator = activeTotal || 1; // avoid divide by zero
 
   // Segment widths (percentage) — based on active targets only
-  const applied = (summary.applied_targets / denominator) * 100;
-  const running = ((summary.running_targets + summary.pending_targets) / denominator) * 100;
-  const failed = (summary.failed_targets / denominator) * 100;
+  const applied = (appliedTargets / denominator) * 100;
+  const running = ((runningTargets + pendingTargets) / denominator) * 100;
+  const failed = (failedTargets / denominator) * 100;
 
   // Coverage: applied out of active targets
-  const coveragePercent = activeTotal > 0 ? Math.round((summary.applied_targets / activeTotal) * 100) : 0;
+  const coveragePercent = activeTotal > 0 ? Math.round((appliedTargets / activeTotal) * 100) : 0;
 
   // Inactive counts for context
-  const inactiveCount = summary.total_targets - activeTotal;
+  const inactiveCount = Math.max(0, totalTargets - activeTotal);
 
   // Determine health verdict
   let verdict: { label: string; color: string; icon: string };
   if (rule.desired_state === 'paused') {
-    verdict = { label: 'Paused', color: 'text-amber-600', icon: 'fas fa-pause-circle' };
+    verdict = { label: 'Paused', color: 'text-warning-700 dark:text-warning-300', icon: 'fas fa-pause-circle' };
   } else if (rule.desired_state === 'deleted') {
     verdict = { label: 'Deleted', color: 'text-ink-muted', icon: 'fas fa-trash' };
-  } else if (summary.failed_targets > 0) {
-    verdict = { label: 'Degraded', color: 'text-red-600', icon: 'fas fa-exclamation-circle' };
+  } else if (failedTargets > 0) {
+    verdict = { label: 'Degraded', color: 'text-danger-700 dark:text-danger-300', icon: 'fas fa-exclamation-circle' };
   } else if (activeTotal === 0) {
     verdict = { label: 'No Active Targets', color: 'text-ink-muted', icon: 'fas fa-minus-circle' };
   } else if (coveragePercent === 100) {
-    verdict = { label: 'Healthy', color: 'text-green-600', icon: 'fas fa-check-circle' };
+    verdict = { label: 'Healthy', color: 'text-success-700 dark:text-success-300', icon: 'fas fa-check-circle' };
   } else if (coveragePercent >= 50) {
-    verdict = { label: 'Partial', color: 'text-amber-600', icon: 'fas fa-exclamation-triangle' };
+    verdict = { label: 'Partial', color: 'text-warning-700 dark:text-warning-300', icon: 'fas fa-exclamation-triangle' };
   } else {
-    verdict = { label: 'Low Coverage', color: 'text-orange-600', icon: 'fas fa-minus-circle' };
+    verdict = { label: 'Low Coverage', color: 'text-warning-700 dark:text-warning-300', icon: 'fas fa-minus-circle' };
   }
 
   return (
-    <div className="rounded-xl border border-line bg-gradient-to-r from-gray-50/60 to-white px-5 py-4">
+    <div className="rounded-xl border border-line bg-gradient-to-r from-canvas/60 to-surface px-5 py-4">
       <div className="flex items-center justify-between mb-3">
         {/* Verdict */}
         <div className="flex items-center gap-2">
           <i className={`${verdict.icon} ${verdict.color}`} />
           <span className={`text-sm font-semibold ${verdict.color}`}>{verdict.label}</span>
-          <span className="text-xs text-ink-faint ml-2">
-            {summary.applied_targets}/{activeTotal} active applied
+          <span className="text-xs text-ink-muted ml-2">
+            {appliedTargets}/{activeTotal} active applied
           </span>
           {inactiveCount > 0 && (
-            <span className="text-[10px] text-ink-faint ml-1">
+            <span className="text-[10px] text-ink-muted ml-1">
               (+{inactiveCount} inactive)
             </span>
           )}
@@ -339,12 +349,12 @@ function HealthSummaryBar({ rule, runtimeSnapshot }: HealthSummaryBarProps) {
         {/* Coverage badge + last reconcile */}
         <div className="flex items-center gap-3">
           {activeTotal > 0 && (
-            <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold ring-1 ring-blue-200">
+            <span className="px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 text-[11px] font-bold ring-1 ring-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:ring-primary-800">
               {coveragePercent}% coverage
             </span>
           )}
           {runtimeSnapshot && (
-            <span className="text-[11px] text-ink-faint">
+            <span className="text-[11px] text-ink-muted">
               <i className="fas fa-clock mr-1" />
               snapshot {formatRelativeTime(runtimeSnapshot.generated_at_millis)}
             </span>
@@ -356,34 +366,34 @@ function HealthSummaryBar({ rule, runtimeSnapshot }: HealthSummaryBarProps) {
       <div className="w-full h-2.5 rounded-full bg-canvas overflow-hidden flex">
         {applied > 0 && (
           <div
-            className="h-full bg-green-500 transition-all duration-500"
+            className="h-full bg-success-500 transition-all duration-500"
             style={{ width: `${applied}%` }}
-            title={`Applied: ${summary.applied_targets}`}
+            title={`Applied: ${appliedTargets}`}
           />
         )}
         {running > 0 && (
           <div
-            className="h-full bg-blue-400 transition-all duration-500"
+            className="h-full bg-primary-400 transition-all duration-500"
             style={{ width: `${running}%` }}
-            title={`Running/Pending: ${summary.running_targets + summary.pending_targets}`}
+            title={`Running/Pending: ${runningTargets + pendingTargets}`}
           />
         )}
         {failed > 0 && (
           <div
-            className="h-full bg-red-500 transition-all duration-500"
+            className="h-full bg-danger-500 transition-all duration-500"
             style={{ width: `${failed}%` }}
-            title={`Failed: ${summary.failed_targets}`}
+            title={`Failed: ${failedTargets}`}
           />
         )}
       </div>
 
       {/* Legend */}
-      <div className="flex items-center gap-4 mt-2 text-[10px] text-ink-faint">
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" />Applied ({summary.applied_targets})</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-400" />Running/Pending ({summary.running_targets + summary.pending_targets})</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Failed ({summary.failed_targets})</span>
+      <div className="flex items-center gap-4 mt-2 text-[10px] text-ink-muted">
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-success-500" />Applied ({appliedTargets})</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-primary-400" />Running/Pending ({runningTargets + pendingTargets})</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-danger-500" />Failed ({failedTargets})</span>
         {inactiveCount > 0 && (
-          <span className="flex items-center gap-1 ml-auto"><span className="w-2 h-2 rounded-full bg-gray-300" />Inactive ({inactiveCount})</span>
+          <span className="flex items-center gap-1 ml-auto"><span className="w-2 h-2 rounded-full bg-line-strong" />Inactive ({inactiveCount})</span>
         )}
       </div>
     </div>
@@ -460,7 +470,7 @@ function TabPanelTargets({ targets, loading, rulePaused }: { targets: Instrument
 
   if (targets.length === 0) {
     return (
-      <div className="text-center py-8 text-ink-faint text-sm">
+      <div className="text-center py-8 text-ink-muted text-sm">
         <i className="fas fa-crosshairs text-2xl mb-2 block" />
         No targets yet
       </div>
@@ -487,7 +497,7 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
 
   if (!snapshot) {
     return (
-      <div className="text-center py-8 text-ink-faint text-sm">
+      <div className="text-center py-8 text-ink-muted text-sm">
         <i className="fas fa-satellite-dish text-2xl mb-2 block" />
         No runtime snapshot available
       </div>
@@ -509,17 +519,17 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
       {/* Summary metrics — scoped to reachable targets only */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <RuntimeMetric label="Reachable" value={s.reachable_targets || reachableTargets.length} />
-        <RuntimeMetric label="Effective" value={s.effective_targets} color="text-green-600" />
-        <RuntimeMetric label="Drifted" value={s.drifted_targets} color="text-amber-600" />
-        <RuntimeMetric label="Missing" value={s.missing_targets} color="text-red-600" />
+        <RuntimeMetric label="Effective" value={s.effective_targets} color="text-success-700 dark:text-success-300" />
+        <RuntimeMetric label="Drifted" value={s.drifted_targets} color="text-warning-700 dark:text-warning-300" />
+        <RuntimeMetric label="Missing" value={s.missing_targets} color="text-danger-700 dark:text-danger-300" />
       </div>
 
       {/* Reachable targets table */}
       {reachableTargets.length > 0 && (
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-100 text-xs">
+          <table className="min-w-full divide-y divide-line text-xs">
             <thead className="bg-canvas/80">
-              <tr className="text-left uppercase tracking-wide text-ink-faint">
+              <tr className="text-left uppercase tracking-wide text-ink-muted">
                 <th className="px-3 py-2 font-medium">Agent</th>
                 <th className="px-3 py-2 font-medium">Effective</th>
                 <th className="px-3 py-2 font-medium">Refresh</th>
@@ -527,7 +537,7 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
                 <th className="px-3 py-2 font-medium">Diagnostic</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-line">
               {reachableTargets.map(t => (
                 <RuntimeTargetRow key={t.agent_id} target={t} isOffline={false} />
               ))}
@@ -537,7 +547,7 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
       )}
 
       {reachableTargets.length === 0 && (
-        <div className="text-center py-4 text-ink-faint text-xs">
+        <div className="text-center py-4 text-ink-muted text-xs">
           <i className="fas fa-satellite-dish mr-1" />
           No reachable agents — all targets are offline
         </div>
@@ -545,10 +555,10 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
 
       {/* Offline targets — collapsible */}
       {offlineTargets.length > 0 && (
-        <div className="border-t border-gray-100 pt-3">
+        <div className="border-t border-line pt-3">
           <button
             onClick={() => setShowOffline(!showOffline)}
-            className="flex items-center gap-2 text-xs text-ink-faint hover:text-ink transition-colors"
+            className="flex items-center gap-2 text-xs text-ink-muted hover:text-ink transition-colors"
           >
             <i className={`fas fa-chevron-${showOffline ? 'down' : 'right'} text-[9px]`} />
             <i className="fas fa-wifi-slash text-[10px] opacity-60" />
@@ -557,9 +567,9 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
           </button>
           {showOffline && (
             <div className="mt-2 overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-100 text-xs opacity-60">
+              <table className="min-w-full divide-y divide-line text-xs opacity-60">
                 <thead className="bg-canvas/50">
-                  <tr className="text-left uppercase tracking-wide text-ink-faint">
+                  <tr className="text-left uppercase tracking-wide text-ink-muted">
                     <th className="px-3 py-2 font-medium">Agent</th>
                     <th className="px-3 py-2 font-medium">Effective</th>
                     <th className="px-3 py-2 font-medium">Refresh</th>
@@ -567,7 +577,7 @@ function TabPanelRuntime({ snapshot, loading }: { snapshot: InstrumentationRuleR
                     <th className="px-3 py-2 font-medium">Diagnostic</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-50">
+                <tbody className="divide-y divide-line">
                   {offlineTargets.map(t => (
                     <RuntimeTargetRow key={t.agent_id} target={t} isOffline={true} />
                   ))}
@@ -585,20 +595,20 @@ function RuntimeTargetRow({ target: t, isOffline }: { target: InstrumentationRul
   return (
     <tr className={isOffline ? 'opacity-70' : 'hover:bg-canvas/50'}>
       <td className="px-3 py-2">
-        <div className={`font-medium ${isOffline ? 'text-ink-faint' : 'text-ink-soft'}`}>{t.agent_id}</div>
-        <div className="text-ink-faint">{t.hostname || t.ip || '-'}</div>
+        <div className={`font-medium ${isOffline ? 'text-ink-muted' : 'text-ink-soft'}`}>{t.agent_id}</div>
+        <div className="text-ink-muted">{t.hostname || t.ip || '-'}</div>
       </td>
       <td className="px-3 py-2">
         {isOffline ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-canvas text-ink-faint ring-1 ring-gray-200 text-[10px] font-semibold">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-canvas text-ink-muted ring-1 ring-line text-[10px] font-semibold">
             <i className="fas fa-minus text-[8px]" /> offline
           </span>
         ) : t.is_effective ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-50 text-green-700 ring-1 ring-green-200 text-[10px] font-semibold">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-50 text-success-700 ring-1 ring-success-200 text-[10px] font-semibold dark:bg-success-900/30 dark:text-success-300 dark:ring-success-800">
             <i className="fas fa-check text-[8px]" /> yes
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 ring-1 ring-red-200 text-[10px] font-semibold">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger-50 text-danger-700 ring-1 ring-danger-200 text-[10px] font-semibold dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800">
             <i className="fas fa-times text-[8px]" /> no
           </span>
         )}
@@ -618,7 +628,7 @@ function RuntimeTargetRow({ target: t, isOffline }: { target: InstrumentationRul
             ))}
           </div>
         ) : (
-          <span className="text-ink-faint">-</span>
+          <span className="text-ink-muted">-</span>
         )}
       </td>
       <td className="px-3 py-2 text-ink-muted max-w-[200px]">
@@ -630,9 +640,9 @@ function RuntimeTargetRow({ target: t, isOffline }: { target: InstrumentationRul
 
 function RuntimeMetric({ label, value, color = 'text-ink' }: { label: string; value: number; color?: string }) {
   return (
-    <div className="rounded-lg border border-gray-100 bg-canvas/40 px-3 py-2 text-center">
+    <div className="rounded-lg border border-line bg-canvas/40 px-3 py-2 text-center">
       <div className={`text-lg font-bold ${color}`}>{value}</div>
-      <div className="text-[10px] text-ink-faint mt-0.5">{label}</div>
+      <div className="text-[10px] text-ink-muted mt-0.5">{label}</div>
     </div>
   );
 }
@@ -643,9 +653,9 @@ function TabPanelConfig({ rule, selectedApp }: { rule: InstrumentationRule; sele
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Rule Configuration */}
-      <div className="rounded-lg border border-gray-100 bg-canvas/30 p-4">
+      <div className="rounded-lg border border-line bg-canvas/30 p-4">
         <h4 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-3">
-          <i className="fas fa-cog mr-2 text-ink-faint" />Rule Configuration
+          <i className="fas fa-cog mr-2 text-ink-muted" />Rule Configuration
         </h4>
         <dl className="space-y-2 text-xs">
           <ConfigRow label="Class" value={rule.class_name} />
@@ -665,9 +675,9 @@ function TabPanelConfig({ rule, selectedApp }: { rule: InstrumentationRule; sele
       </div>
 
       {/* Last Operation */}
-      <div className="rounded-lg border border-gray-100 bg-canvas/30 p-4">
+      <div className="rounded-lg border border-line bg-canvas/30 p-4">
         <h4 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-3">
-          <i className="fas fa-play-circle mr-2 text-ink-faint" />Last Operation
+          <i className="fas fa-play-circle mr-2 text-ink-muted" />Last Operation
         </h4>
         {rule.last_operation ? (
           <dl className="space-y-2 text-xs">
@@ -682,7 +692,7 @@ function TabPanelConfig({ rule, selectedApp }: { rule: InstrumentationRule; sele
             <ConfigRow label="Failed" value={String(rule.last_operation.failed_targets)} />
           </dl>
         ) : (
-          <p className="text-ink-faint text-xs italic">No operations recorded yet.</p>
+          <p className="text-ink-muted text-xs italic">No operations recorded yet.</p>
         )}
       </div>
     </div>
@@ -692,7 +702,7 @@ function TabPanelConfig({ rule, selectedApp }: { rule: InstrumentationRule; sele
 function ConfigRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-start gap-2">
-      <dt className="w-24 flex-shrink-0 text-ink-faint font-medium">{label}</dt>
+      <dt className="w-24 flex-shrink-0 text-ink-muted font-medium">{label}</dt>
       <dd className="text-ink-soft break-all">{value}</dd>
     </div>
   );
@@ -703,7 +713,7 @@ function ConfigRow({ label, value }: { label: string; value: string }) {
 function TabPanelAudit({ audits }: { audits?: InstrumentationRuleAuditEntry[] }) {
   if (!audits || audits.length === 0) {
     return (
-      <div className="text-center py-8 text-ink-faint text-sm">
+      <div className="text-center py-8 text-ink-muted text-sm">
         <i className="fas fa-history text-2xl mb-2 block" />
         No audit entries yet
       </div>
@@ -717,7 +727,7 @@ function TabPanelAudit({ audits }: { audits?: InstrumentationRuleAuditEntry[] })
           {/* Timeline dot */}
           <div className="flex-shrink-0 mt-1">
             <span className={`w-2.5 h-2.5 rounded-full inline-block ring-2 ring-white ${
-              entry.status === 'success' ? 'bg-green-500' : entry.status === 'failed' ? 'bg-red-500' : 'bg-amber-400'
+              entry.status === 'success' ? 'bg-success-500' : entry.status === 'failed' ? 'bg-danger-500' : 'bg-warning-400'
             }`} />
           </div>
           {/* Content */}
@@ -727,11 +737,11 @@ function TabPanelAudit({ audits }: { audits?: InstrumentationRuleAuditEntry[] })
                 {entry.status}
               </span>
               <span className="text-xs font-medium text-ink-soft">{formatAuditAction(entry.action)}</span>
-              <span className="text-[10px] text-ink-faint px-1.5 py-0.5 rounded bg-canvas">
+              <span className="text-[10px] text-ink-muted px-1.5 py-0.5 rounded bg-canvas">
                 {formatAuditSource(entry.source)}
               </span>
             </div>
-            <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-faint">
+            <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-muted">
               {entry.agent_id && <span><i className="fas fa-server mr-1" />{entry.agent_id}</span>}
               <span><i className="fas fa-clock mr-1" />{formatTimestamp(entry.created_at_millis)}</span>
             </div>
@@ -750,31 +760,31 @@ function TabPanelAudit({ audits }: { audits?: InstrumentationRuleAuditEntry[] })
 function runtimeRefreshStatusClass(status?: InstrumentationRuntimeRefreshStatus): string {
   switch (status) {
     case 'success':
-      return 'bg-green-50 text-green-700 ring-green-200';
+      return 'bg-success-50 text-success-700 ring-success-200 dark:bg-success-900/30 dark:text-success-300 dark:ring-success-800';
     case 'failed':
     case 'timeout':
-      return 'bg-red-50 text-red-700 ring-red-200';
+      return 'bg-danger-50 text-danger-700 ring-danger-200 dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800';
     case 'skipped':
-      return 'bg-amber-50 text-amber-700 ring-amber-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
     default:
-      return 'bg-canvas text-ink-soft ring-gray-200';
+      return 'bg-canvas text-ink-soft ring-line';
   }
 }
 
 function driftReasonClass(reason: InstrumentationRuntimeDriftReason): string {
   switch (reason) {
     case 'missing':
-      return 'bg-red-50 text-red-700 ring-red-200';
+      return 'bg-danger-50 text-danger-700 ring-danger-200 dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800';
     case 'ineffective':
-      return 'bg-amber-50 text-amber-700 ring-amber-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
     case 'deleted_residual':
     case 'paused_residual':
-      return 'bg-orange-50 text-orange-700 ring-orange-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
     case 'instrumentation_unavailable':
     case 'enhancement_unavailable':
-      return 'bg-canvas text-ink-soft ring-slate-200';
+      return 'bg-canvas text-ink-soft ring-line';
     default:
-      return 'bg-canvas text-ink-soft ring-gray-200';
+      return 'bg-canvas text-ink-soft ring-line';
   }
 }
 
@@ -800,11 +810,11 @@ function formatDriftReason(reason: InstrumentationRuntimeDriftReason): string {
 function auditStatusClass(status: InstrumentationAuditStatus): string {
   switch (status) {
     case 'success':
-      return 'bg-green-50 text-green-700 ring-green-200';
+      return 'bg-success-50 text-success-700 ring-success-200 dark:bg-success-900/30 dark:text-success-300 dark:ring-success-800';
     case 'failed':
-      return 'bg-red-50 text-red-700 ring-red-200';
+      return 'bg-danger-50 text-danger-700 ring-danger-200 dark:bg-danger-900/30 dark:text-danger-300 dark:ring-danger-800';
     default:
-      return 'bg-amber-50 text-amber-700 ring-amber-200';
+      return 'bg-warning-50 text-warning-700 ring-warning-200 dark:bg-warning-900/30 dark:text-warning-300 dark:ring-warning-800';
   }
 }
 
@@ -844,6 +854,7 @@ export default function InstrumentationPage() {
   const [appsLoading, setAppsLoading] = useState(false);
   const [servicesLoading, setServicesLoading] = useState(false);
   const [rulesLoading, setRulesLoading] = useState(false);
+  const [rulesError, setRulesError] = useState('');
   const [targetsLoading, setTargetsLoading] = useState(false);
   const [runtimeSnapshotLoading, setRuntimeSnapshotLoading] = useState(false);
   const [runtimeSnapshotRefreshing, setRuntimeSnapshotRefreshing] = useState(false);
@@ -867,7 +878,7 @@ export default function InstrumentationPage() {
       const data = await apiClient.getInstrumentationTargets(ruleId);
       setTargets(data);
     } catch (e) {
-      showToast(`Failed to load targets: ${(e as ApiError).message}`, 'error');
+      showToast('目标状态加载失败，请重试', 'error');
       setTargets([]);
     } finally {
       setTargetsLoading(false);
@@ -889,7 +900,7 @@ export default function InstrumentationPage() {
         : await apiClient.getInstrumentationRuntimeSnapshot(ruleId);
       setRuntimeSnapshot(data);
     } catch (e) {
-      showToast(`Failed to load runtime snapshot: ${(e as ApiError).message}`, 'error');
+      showToast('运行时快照加载失败，请重试', 'error');
       if (!force) setRuntimeSnapshot(null);
     } finally {
       if (force) setRuntimeSnapshotRefreshing(false);
@@ -905,6 +916,7 @@ export default function InstrumentationPage() {
     }
 
     setRulesLoading(true);
+    setRulesError('');
     try {
       const data = await apiClient.listInstrumentationRules({
         app_id: appId,
@@ -919,7 +931,7 @@ export default function InstrumentationPage() {
         return data[0] ?? null;
       });
     } catch (e) {
-      showToast(`Failed to load rules: ${(e as ApiError).message}`, 'error');
+      setRulesError('规则列表加载失败，请重试');
       setRules([]);
       setSelectedRule(null);
     } finally {
@@ -940,7 +952,7 @@ export default function InstrumentationPage() {
       });
       setAvailableAgents(data);
     } catch (e) {
-      showToast(`Failed to load instances: ${(e as ApiError).message}`, 'error');
+      showToast('可用实例加载失败，请重试', 'error');
       setAvailableAgents([]);
     }
   }, [showToast]);
@@ -977,7 +989,7 @@ export default function InstrumentationPage() {
         loadAvailableAgents(appId, preferred),
       ]);
     } catch (e) {
-      showToast(`Failed to load services: ${(e as ApiError).message}`, 'error');
+      showToast('服务列表加载失败，请重试', 'error');
       setServices([]);
       setSelectedServiceName('');
       setAvailableAgents([]);
@@ -1015,7 +1027,7 @@ export default function InstrumentationPage() {
       setSelectedAppId(preferredAppId);
       await loadServices(preferredAppId, preferredServiceName);
     } catch (e) {
-      showToast(`Failed to load apps: ${(e as ApiError).message}`, 'error');
+      showToast('应用列表加载失败，请重试', 'error');
     } finally {
       setAppsLoading(false);
     }
@@ -1158,7 +1170,7 @@ export default function InstrumentationPage() {
       setSelectedRule(savedRule);
       await loadTargets(savedRule.rule_id);
     } catch (e) {
-      showToast(`Failed to save rule: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '规则保存失败，请重试'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -1182,7 +1194,7 @@ export default function InstrumentationPage() {
         loadRuntimeSnapshot(updated.rule_id),
       ]);
     } catch (e) {
-      showToast(`Failed to pause rule: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '规则暂停失败，请重试'), 'error');
     }
   }, [confirm, loadRules, showToast]);
 
@@ -1193,7 +1205,7 @@ export default function InstrumentationPage() {
       await loadRules(updated.app_id, updated.service_name);
       setSelectedRule(updated);
     } catch (e) {
-      showToast(`Failed to resume rule: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '规则恢复失败，请重试'), 'error');
     }
   }, [loadRules, showToast]);
 
@@ -1212,7 +1224,7 @@ export default function InstrumentationPage() {
       await loadRules(updated.app_id, updated.service_name);
       setSelectedRule(updated);
     } catch (e) {
-      showToast(`Failed to delete rule: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '规则删除失败，请重试'), 'error');
     }
   }, [confirm, loadRules, showToast]);
 
@@ -1226,7 +1238,7 @@ export default function InstrumentationPage() {
       await loadRules(updated.app_id, updated.service_name);
       setSelectedRule(updated);
     } catch (e) {
-      showToast(`Failed to verify uninstall: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '卸载验证失败，请重试'), 'error');
     }
   }, [loadRules, showToast]);
 
@@ -1244,12 +1256,12 @@ export default function InstrumentationPage() {
       setSelectedRule(null);
       await loadRules(rule.app_id, rule.service_name);
     } catch (e) {
-      showToast(`Failed to purge rule: ${(e as ApiError).message}`, 'error');
+      showToast(readableError(e, '规则清除失败，请重试'), 'error');
     }
   }, [confirm, loadRules, showToast]);
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full" aria-busy={appsLoading || servicesLoading || rulesLoading || undefined}>
       <PageHeader
         compact
         title="Instrumentation"
@@ -1279,14 +1291,15 @@ export default function InstrumentationPage() {
             />
             <div className="hidden xl:flex items-center gap-2 text-[11px] text-ink-muted">
               <span className="px-2 py-1 rounded-full bg-surface border border-line">{counts.total} rules</span>
-              <span className="px-2 py-1 rounded-full bg-green-50 text-green-700 border border-green-100">{counts.active} active</span>
-              <span className="px-2 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-100">{counts.paused} paused</span>
+              <span className="px-2 py-1 rounded-full bg-success-50 text-success-700 border border-success-100 dark:bg-success-900/30 dark:text-success-300 dark:border-success-800">{counts.active} active</span>
+              <span className="px-2 py-1 rounded-full bg-warning-50 text-warning-700 border border-warning-100 dark:bg-warning-900/30 dark:text-warning-300 dark:border-warning-800">{counts.paused} paused</span>
               <span className="px-2 py-1 rounded-full bg-canvas text-ink-soft border border-line">{counts.deleted} deleted</span>
             </div>
             <button
               onClick={handleRefresh}
-              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               title="Refresh"
+              aria-label="Refresh"
             >
               <i className={`fas fa-sync-alt text-xs ${(appsLoading || servicesLoading || rulesLoading || targetsLoading) ? 'fa-spin' : ''}`} />
             </button>
@@ -1302,17 +1315,20 @@ export default function InstrumentationPage() {
         }
       />
 
-      <div className="flex-1 flex gap-2.5 min-h-0">
-        <div className="w-[360px] flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
-          <div className="p-3 border-b border-gray-100 space-y-3">
+      <div className="flex flex-1 flex-col gap-2.5 min-h-0 lg:flex-row">
+        {/* 窄屏堆叠并限高，让详情区保持可读 */}
+        <div className="w-full max-h-[45vh] flex-shrink-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden lg:w-[360px] lg:max-h-none">
+          <div className="p-3 border-b border-line space-y-3">
             <div className="relative">
-              <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint text-[10px]" />
+              <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted text-[10px]" />
               <input
                 type="text"
+                id="rule-search"
+                aria-label="Search rules"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search by rule, class, method..."
-                className="w-full pl-8 pr-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-faint transition"
+                className="w-full pl-8 pr-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-primary-500/30 focus:border-primary-400 text-xs text-ink bg-canvas/50 placeholder:text-ink-muted transition"
               />
             </div>
 
@@ -1323,13 +1339,13 @@ export default function InstrumentationPage() {
                   <button
                     key={item.value}
                     onClick={() => setStateFilter(item.value)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${active ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-surface text-ink-muted border-line hover:bg-canvas'}`}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${active ? 'bg-primary-50 text-primary-700 border-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-800' : 'bg-surface text-ink-muted border-line hover:bg-canvas'}`}
                   >
                     {item.label}
                   </button>
                 );
               })}
-              <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-amber-200 bg-amber-50 text-amber-700 cursor-pointer">
+              <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-warning-200 bg-warning-50 text-warning-700 cursor-pointer dark:bg-warning-900/30 dark:text-warning-300 dark:border-warning-800">
                 <input
                   type="checkbox"
                   checked={unconfirmedOnly}
@@ -1347,7 +1363,7 @@ export default function InstrumentationPage() {
                   <button
                     key={item.value}
                     onClick={() => setTypeFilter(item.value)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${active ? 'bg-primary-50 text-primary-700 border-primary-200' : 'bg-surface text-ink-muted border-line hover:bg-canvas'}`}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${active ? 'bg-primary-50 text-primary-700 border-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-800' : 'bg-surface text-ink-muted border-line hover:bg-canvas'}`}
                   >
                     {item.label}
                   </button>
@@ -1357,12 +1373,19 @@ export default function InstrumentationPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto">
+            {rulesError && (
+              <div className="p-3" data-slot="instrumentation-rules-error">
+                <ErrorBanner>{rulesError}</ErrorBanner>
+                <Button variant="outline" size="sm" className="mt-2 w-full"
+                  onClick={() => void loadRules(selectedAppId, selectedServiceName || undefined)}>重试</Button>
+              </div>
+            )}
             {!selectedAppId ? (
               <EmptyState
                 size="md"
                 icon="fas fa-cube"
-                iconBg="bg-blue-50"
-                iconColor="text-blue-300"
+                iconBg="bg-primary-50 dark:bg-primary-900/30 dark:text-primary-200"
+                iconColor="text-primary-300"
                 title="No Application Selected"
                 description="请选择应用后再查看动态增强规则。"
                 className="px-6"
@@ -1371,16 +1394,16 @@ export default function InstrumentationPage() {
               <EmptyState
                 size="md"
                 icon="fas fa-sitemap"
-                iconBg="bg-amber-50"
-                iconColor="text-amber-300"
+                iconBg="bg-warning-50 dark:bg-warning-900/30 dark:text-warning-300"
+                iconColor="text-warning-300"
                 title="No Service Selected"
                 description="当前应用下还没有可用服务，或请先选择一个服务。"
                 className="px-6"
               />
-            ) : rulesLoading ? (
+            ) : rulesError ? null : rulesLoading ? (
               <div className="p-3 space-y-2">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="rounded-xl border border-gray-100 p-3 space-y-2">
+                  <div key={i} className="rounded-xl border border-line p-3 space-y-2">
                     <Skeleton className="h-3 rounded w-2/3" />
                     <Skeleton className="h-2.5 rounded w-1/2" />
                     <Skeleton className="h-2 rounded w-full" />
@@ -1391,8 +1414,8 @@ export default function InstrumentationPage() {
               <EmptyState
                 size="md"
                 icon="fas fa-wave-square"
-                iconBg="bg-purple-50"
-                iconColor="text-purple-300"
+                iconBg="bg-primary-50 dark:bg-primary-900/30 dark:text-primary-200"
+                iconColor="text-primary-300"
                 title="No Rules Found"
                 description={search || stateFilter !== 'all' || typeFilter !== 'all' ? '调整筛选条件后重试。' : '当前服务还没有动态增强规则。'}
                 action={
@@ -1414,8 +1437,9 @@ export default function InstrumentationPage() {
                   return (
                     <button
                       key={rule.rule_id}
+                      data-slot="instrumentation-rule-card"
                       onClick={() => setSelectedRule(rule)}
-                      className={`w-full text-left rounded-xl border px-3 py-3 transition ${isSelected ? 'border-blue-300 bg-blue-50/70 shadow-sm' : 'border-line hover:border-line hover:bg-canvas/70'}`}
+                      className={`w-full text-left rounded-xl border px-3 py-3 transition ${isSelected ? 'border-primary-300 bg-primary-50/70 shadow-sm dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-800' : 'border-line hover:border-line hover:bg-canvas/70'}`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -1424,18 +1448,18 @@ export default function InstrumentationPage() {
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ring-1 ${ruleStatusClass(rule.summary.status)}`}>
                               {rule.summary.status}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-surface text-ink-soft ring-1 ring-gray-200">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-surface text-ink-soft ring-1 ring-line">
                               {rule.instrument_type}
                             </span>
                           </div>
-                          <p className="mt-1 text-xs text-ink-muted truncate">{summarizeRule(rule)}</p>
-                          <div className="mt-2 flex items-center gap-3 text-[11px] text-ink-faint flex-wrap">
+                          <p className="mt-1 text-xs text-ink-soft truncate">{summarizeRule(rule)}</p>
+                          <div className="mt-2 flex items-center gap-3 text-[11px] text-ink-soft flex-wrap">
                             <span>{rule.desired_state}</span>
                             <span>{rule.summary.applied_targets}/{rule.summary.total_targets} applied</span>
                             <span>{formatRelativeTime(rule.updated_at_millis)}</span>
                           </div>
                         </div>
-                        <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-surface/80 border border-line flex items-center justify-center text-ink-faint">
+                        <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-surface/80 border border-line flex items-center justify-center text-ink-muted">
                           <i className="fas fa-wave-square text-sm" />
                         </div>
                       </div>
@@ -1447,10 +1471,10 @@ export default function InstrumentationPage() {
           </div>
         </div>
 
-        <div className="flex-1 min-w-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
+        <div className="min-h-[420px] flex-1 min-w-0 flex flex-col bg-surface border border-line/80 rounded-xl overflow-hidden">
           {selectedRule ? (
             <>
-              <div className="border-b border-gray-100 px-5 py-4">
+              <div className="border-b border-line px-5 py-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -1458,12 +1482,12 @@ export default function InstrumentationPage() {
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ring-1 ${ruleStatusClass(selectedRule.summary.status)}`}>
                         {selectedRule.summary.status}
                       </span>
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas text-ink-soft ring-1 ring-gray-200">
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas text-ink-soft ring-1 ring-line">
                         {selectedRule.desired_state}
                       </span>
                     </div>
                     <p className="mt-1 text-sm text-ink-muted break-all">{summarizeRule(selectedRule)}</p>
-                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-faint">
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-muted">
                       <span>App: {selectedApp?.name || selectedRule.app_id}</span>
                       <span>Service: {selectedRule.service_name}</span>
                       <span>Scope: {selectedRule.scope_type}</span>
@@ -1475,7 +1499,7 @@ export default function InstrumentationPage() {
                     <button
                       onClick={() => void loadRuntimeSnapshot(selectedRule.rule_id, true)}
                       disabled={runtimeSnapshotRefreshing}
-                      className="px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-sm font-medium hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                      className="px-3 py-2 rounded-lg border border-primary-200 bg-primary-50 text-primary-700 text-sm font-medium hover:bg-primary-100 disabled:opacity-50 disabled:cursor-not-allowed transition dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-800 dark:hover:bg-primary-900/50"
                     >
                       <i className={`fas fa-satellite-dish mr-2 text-xs ${runtimeSnapshotRefreshing ? 'fa-spin' : ''}`} />Refresh Snapshot
                     </button>
@@ -1483,14 +1507,14 @@ export default function InstrumentationPage() {
                     {selectedRule.desired_state === 'active' ? (
                       <button
                         onClick={() => handlePauseRule(selectedRule)}
-                        className="px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-sm font-medium hover:bg-amber-100 transition"
+                        className="px-3 py-2 rounded-lg border border-warning-200 bg-warning-50 text-warning-700 text-sm font-medium hover:bg-warning-100 transition dark:bg-warning-900/30 dark:text-warning-300 dark:border-warning-800 dark:hover:bg-warning-900/50"
                       >
                         <i className="fas fa-pause mr-2 text-xs" />Pause
                       </button>
                     ) : selectedRule.desired_state !== 'deleted' ? (
                       <button
                         onClick={() => handleResumeRule(selectedRule)}
-                        className="px-3 py-2 rounded-lg border border-green-200 bg-green-50 text-green-700 text-sm font-medium hover:bg-green-100 transition"
+                        className="px-3 py-2 rounded-lg border border-success-200 bg-success-50 text-success-700 text-sm font-medium hover:bg-success-100 transition dark:bg-success-900/30 dark:text-success-300 dark:border-success-800 dark:hover:bg-success-900/50"
                       >
                         <i className="fas fa-play mr-2 text-xs" />Resume
                       </button>
@@ -1508,14 +1532,14 @@ export default function InstrumentationPage() {
                     <button
                       onClick={() => handleDeleteRule(selectedRule)}
                       disabled={selectedRule.desired_state === 'deleted'}
-                      className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm font-medium hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                      className="px-3 py-2 rounded-lg border border-danger-200 bg-danger-50 text-danger-700 text-sm font-medium hover:bg-danger-100 disabled:opacity-50 disabled:cursor-not-allowed transition dark:bg-danger-900/30 dark:text-danger-300 dark:border-danger-800 dark:hover:bg-danger-900/50"
                     >
                       <i className="fas fa-trash-alt mr-2 text-xs" />Delete
                     </button>
 
                     {selectedRule.desired_state === 'deleted' && (
                       <>
-                        <span className={`px-2 py-1 rounded text-[11px] font-medium ${selectedRule.uninstall_confirmed ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
+                        <span className={`px-2 py-1 rounded text-[11px] font-medium ${selectedRule.uninstall_confirmed ? 'bg-success-50 text-success-700 dark:bg-success-900/30 dark:text-success-300' : 'bg-warning-50 text-warning-700 dark:bg-warning-900/30 dark:text-warning-300'}`}>
                           {selectedRule.uninstall_confirmed
                             ? `Evidence: ${selectedRule.uninstall_evidence_source || 'confirmed'}`
                             : 'Evidence: missing'}
@@ -1528,7 +1552,7 @@ export default function InstrumentationPage() {
                         </button>
                         <button
                           onClick={() => handlePurgeRule(selectedRule)}
-                          className="px-3 py-2 rounded-lg border border-red-300 bg-red-50 text-red-700 text-sm font-medium hover:bg-red-100 transition"
+                          className="px-3 py-2 rounded-lg border border-danger-300 bg-danger-50 text-danger-700 text-sm font-medium hover:bg-danger-100 transition dark:bg-danger-900/30 dark:text-danger-300 dark:border-danger-800 dark:hover:bg-danger-900/50"
                         >
                           <i className="fas fa-eraser mr-2 text-xs" />Purge
                         </button>
@@ -1558,7 +1582,7 @@ export default function InstrumentationPage() {
               <EmptyState
                 size="lg"
                 icon="fas fa-wave-square"
-                iconBg="bg-primary-50"
+                iconBg="bg-primary-50 dark:bg-primary-900/30 dark:text-primary-200"
                 iconColor="text-primary-300"
                 title="Select an Instrumentation Rule"
                 description={selectedService ? `当前服务 ${selectedService.service_name} 的规则会显示在这里，可查看配置、最近操作与目标实例状态。` : '先选择应用和服务，然后创建或选择一个动态增强规则。'}

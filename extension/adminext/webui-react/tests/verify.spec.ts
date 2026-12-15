@@ -5081,3 +5081,128 @@ test('Dashboard 统计卡键盘焦点环与旧区块折叠语义', async ({ page
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('Quick Actions')).toHaveCount(0);
 });
+
+const INSTR_RULE = {
+  rule_id: 'rule-1', name: 'rule-' + 'A'.repeat(110), description: 'desc',
+  app_id: 'app-1', service_name: 'svc-1', scope_type: 'service',
+  class_name: 'com.example.' + 'B'.repeat(110), method_name: 'handle',
+  instrument_type: 'span', desired_state: 'active',
+  created_at_millis: 1764550000000, updated_at_millis: Date.now() - 86400000,
+  // 故意只给部分计数字段，检验页面不把 NaN 写进文案
+  summary: { status: 'active', applied_targets: 1, total_targets: 1 }, recent_audits: [],
+};
+const INSTR_SNAPSHOT = { rule_id: 'rule-1', desired_state: 'active', generated_at_millis: Date.now(),
+  summary: { total_targets: 1, reachable_targets: 1, offline_targets: 0, snapshot_available_targets: 1,
+    runtime_found_targets: 1, effective_targets: 1, drifted_targets: 0, missing_targets: 0,
+    stale_targets: 0, refresh_failed_targets: 0, instrumentation_unavailable_targets: 0,
+    enhancement_unavailable_targets: 0 }, targets: [] };
+
+/** 受控夹具：单选 App/Service、规则、目标、运行时快照。通用路由先注册，具体路由后注册。 */
+async function mockInstrumentation(page: Page) {
+  await page.addInitScript(() => localStorage.removeItem('otel_admin_selected_app_id'));
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"app_id":"app-1","services":[{"service_name":"svc-1","instance_count":2}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme","service_count":1}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/v2/instrumentation/rules**', route => {
+    const u = new URL(route.request().url()).pathname;
+    if (u.endsWith('/targets')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"targets":[],"total":0}' });
+    if (u.includes('/runtime-snapshot')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(INSTR_SNAPSHOT) });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rules: [INSTR_RULE], total: 1 }) });
+  });
+}
+
+/** 窄屏两栏堆叠、详情可读，控件可访问名与页签语义不退化。 */
+test('Instrumentation 窄屏两栏堆叠与可访问名', async ({ page }) => {
+  await signIn(page);
+  await mockInstrumentation(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.goto('/ui/instrumentation');
+    await expect(page.getByRole('textbox', { name: 'Search rules' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Targets' })).toBeVisible();
+    const g = await page.evaluate(() => {
+      const left = [...document.querySelectorAll('div')].find(e => e.className?.includes?.('max-h-[45vh]'));
+      const right = left?.nextElementSibling;
+      const l = left?.getBoundingClientRect(), r = right?.getBoundingClientRect();
+      return { sw: document.documentElement.scrollWidth, left: l ? Math.round(l.width) : 0,
+        right: r ? Math.round(r.width) : 0, stacked: !!l && !!r && r.top >= l.bottom - 2,
+        heading: Math.round(document.querySelector('h3')?.getBoundingClientRect().width || 0) };
+    });
+    expect(g.sw).toBeLessThanOrEqual(width);
+    expect(g.right, `width=${width}`).toBeGreaterThan(300);
+    expect(g.heading, `width=${width}`).toBeGreaterThan(100);
+    if (width < 1024) expect(g.stacked, `width=${width}`).toBe(true);
+    else expect(g.stacked).toBe(false);
+  }
+});
+
+const INSTR_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element) => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  return [...document.querySelectorAll('span,button,label,p,h1,h2,h3,h4,code,div,td,th,input,a')]
+    .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+      const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/** 深浅色 × 四个详情页签的小字/状态色都达 AA。 */
+test('Instrumentation 深浅色与详情页签对比度收敛', async ({ page }) => {
+  await signIn(page);
+  await mockInstrumentation(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.goto('/ui/instrumentation');
+    await expect(page.getByRole('tab', { name: 'Targets' })).toBeVisible();
+    for (const tab of ['Targets', 'Runtime', 'Config & Op', 'Audit']) {
+      await page.getByRole('tab', { name: tab }).click();
+      await page.waitForTimeout(120);
+      expect(await page.evaluate(INSTR_CONTRAST), `dark=${dark} tab=${tab}`).toEqual([]);
+    }
+  }
+});
+
+/** 规则列表失败是中文可操作错误态，不再误报空态；畸形计数不写 NaN。 */
+test('Instrumentation 规则失败中文错误与重试且不暴露 NaN', async ({ page }) => {
+  await signIn(page);
+  let fail = true;
+  await mockInstrumentation(page);
+  await page.route('**/api/v2/instrumentation/rules**', route => {
+    const u = new URL(route.request().url()).pathname;
+    if (u.endsWith('/targets')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"targets":[],"total":0}' });
+    if (u.includes('/runtime-snapshot')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(INSTR_SNAPSHOT) });
+    return fail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-rules"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rules: [INSTR_RULE], total: 1 }) });
+  });
+  await page.goto('/ui/instrumentation');
+  const banner = page.locator('[data-slot="instrumentation-rules-error"] [role="alert"]');
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toContainText('规则列表加载失败，请重试');
+  expect(await page.locator('body').innerText()).not.toContain('No Rules Found');
+  expect(await page.locator('body').innerText()).not.toContain('boom-rules');
+  fail = false;
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(page.locator('[data-slot="instrumentation-rule-card"]')).toHaveCount(1);
+  await expect(banner).toHaveCount(0);
+  expect(await page.locator('body').innerText()).not.toMatch(/NaN|undefined/);
+  await expect(page.getByText('1/1 active applied')).toBeVisible();
+});

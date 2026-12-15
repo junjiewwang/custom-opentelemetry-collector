@@ -6441,3 +6441,101 @@ builder cache 回收 10.11GB；`/data1` 28%（676G 可用），Ingress 200、pod
   `ObservabilityOverview` 只改两处危险色文案/胶囊的语义令牌与暗色底色。
 - 装饰性 `bg-green-500` 圆点/进度条、概览图表与 `TraceTimelineChart` 懒 chunk 未动；
   Tempo 兼容端点未动；没有新增 API、后端改动或新功能。
+
+## 第九十四批：Instrumentation 页窄屏两栏、状态色与失败态收敛
+
+### 起因
+
+先用 `/tmp/b98-survey.mjs` 勘察 Ops Config / Dashboard / Instrumentation / Trace Compare，
+再对 **Instrumentation 页**用 `/tmp/b99-audit.mjs`、`/tmp/b99-debug.mjs` 注入受控
+App/Service/规则/快照夹具，按 390/768/1600、深浅色、四个详情页签逐项审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 详情区只剩 2px 宽 | 左栏固定 `w-[360px]` → `left:{l:16,r:376,w:360}`，右栏 `right:{l:386,r:388,w:2}` 且 `rightTextLen:530`，`h3 w:0`；`overflow-hidden` 静默裁掉整块详情，文档级 `scrollWidth` 仍等于 390 所以不易察觉 |
+| 深浅色小字/状态色大规模不达标 | 浅色 10 处（卡片 `text-ink-faint` 2.36、详情 meta 2.56、`1/NaN active applied` 2.56、`text-orange-600` 3.56）；深色 11 处（选中卡 `text-ink` 对浅蓝底 1.01、`text-ink-faint` 3.07 等）；`text-ink-faint` 39 处、`border/divide/ring-gray-*` 20 处、硬编码状态色 50+ 处 |
+| 规则列表失败误报空态并抛技术串 | `/api/v2/instrumentation/rules` 500 → toast `Failed to load rules: boom-rules`、`alerts:[]`、`busy:0`、左栏 `No Rules Found` + `Create first rule`，**无重试控件**；12 处 `Failed to ...: ${(e as ApiError).message}` |
+| 畸形计数写进页面 | 规则 `summary` 缺 `running_targets`/`pending_targets`/`failed_targets` 时，`activeTotal` 为 NaN，页面出现 `1/NaN active applied`、`Running/Pending (NaN)`、`Failed ()` |
+| 可访问性缺口 | 搜索框 `id:"",aria:null,labels:0`，刷新按钮只有 `title` 没有 `aria-label`；四个 `role="tab"`、单选 App/Service、下钻与确认对话框本身正常 |
+
+### 改动
+
+- `src/pages/InstrumentationPage.tsx` 布局：两栏容器改 `flex flex-col gap-2.5 lg:flex-row`，
+  左栏 `w-full max-h-[45vh] lg:w-[360px] lg:max-h-none`，右栏 `min-h-[420px] flex-1 min-w-0`；
+  桌面 ≥1024 仍是原并排布局，窄屏堆叠且详情可读。
+- 失败态：新增 `rulesError`，`loadRules` 失败只写「规则列表加载失败，请重试」，左栏用共享
+  `ErrorBanner` 出 `role="alert"` + 就地「重试」并短路 `No Rules Found` 空态；成功清空。
+  6 个列表 loader 统一中文可操作文案（不再拼 `${(e as ApiError).message}`），6 个 CRUD 动作
+  用第 92 批抽出的 `readableError` 保留后端可读错误信封；根容器补 `aria-busy`。
+- 语义色 sweep（浅色取值不变）：`blue/amber/green/red/orange/purple` →
+  `primary/warning/success/danger` 语义色阶；`text-ink-faint`→`text-ink-muted`（39 处），
+  `border/divide/ring-gray-*`→`line`，健康条渐变改 `from-canvas/60 to-surface`；
+  状态徽标/按钮/选中卡补 `dark:bg-*-900/30 dark:text-*-200/300 dark:border/ring-*-800`，
+  深色选中卡不再用浅蓝底配浅色 `text-ink`；装饰性 `bg-*-400/500` 圆点与进度条按第 81 批约定保持原色。
+- 可读性补强：选中卡内 `text-ink-muted`→`text-ink-soft`（浅色 4.37、深色 4.04 → 达 AA）；
+  `HealthSummaryBar` 用 `finite()` 归一化计数，缺字段/NaN 按 0 处理，
+  `inactiveCount` 取 `Math.max(0, ...)`；搜索框加 `id`/`aria-label`，刷新按钮加
+  `aria-label`/`focus-visible:ring`，规则卡加 `data-slot="instrumentation-rule-card"` 测试锚点。
+- `tests/verify.spec.ts`：新增 3 例（窄屏两栏堆叠与可访问名、深浅色 × 四个详情页签对比度、
+  规则失败中文错误与重试且不暴露 NaN），共 152 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-BZ0XbjUF.js` 与 `dist/index.html` 一致且 `cmp` 相同，含「规则列表加载失败，请重试」/`Search rules`/`instrumentation-rule-card` 各 1；扰动版 `index-CvKtvxwc.js` 三者均 0（该版仍含第 93 批的「概览数据暂不可用」1，可区分）；恢复后再次 `ENTRY_IDENTICAL` |
+| Playwright（Ingress） | **152/152 通过**（149 + 新增 3 例），含 `/ui/instrumentation` 视觉基线 |
+| 真实页面护栏 `/tmp/b99-verify.mjs` | **36/36**：U1 三档视口无溢出/详情可读/390·768 堆叠/1600 并排/无页面异常；U2 深浅色 × 4 页签 8 组均 0 处 <4.5；U3 搜索/刷新可访问名、4 页签、规则卡；U4 中文错误态/无误报空态/重试恢复/无 NaN 与技术串；U5 深色选中卡 `rgba(30,58,138,0.3)` 与语义胶囊；U6 本页 DOM 0 处 faint/gray/硬编码状态色；U7 快照失败中文；U8 后端错误信封 `cannot pause active rule` 仍可读 |
+| 回归护栏（20 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 `InstrumentationPage.tsx` 后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-CvKtvxwc.js` 上线：
+
+- 护栏 **14/36**：U1 复现 `right.w:2,heading:0` 且 390/768 不堆叠；U2 复现浅色
+  2.356/2.564/3.56、深色 `1.007` 等 8 组十余处对比度失败；U3 搜索/刷新可访问名缺失、
+  `titleOnly:1`、无规则卡锚点；U4 四处（无 `role="alert"`、`No Rules Found`+`boom-rules`、
+  无重试、重试后 0 卡）并出现 `NaN`；U5 无暗色底；U6 `faint:10,gray:6,hard:34`；
+  U7 `Failed to load runtime snapshot: boom-snapshot`。U8 后端信封可读、U1 文档无溢出等
+  按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed / 1 passed**：新增三例各红一次，`-g 'Instrumentation '` 命中的
+  视觉基线仍通过。
+- 恢复后：护栏 36/36、Playwright **152/152**、入口 chunk 回到 `index-BZ0XbjUF.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计夹具的 `rule.summary` 只给部分计数字段，最初的 `1/NaN active applied` 是夹具口径
+  与页面未设防**共同**暴露的真实健壮性问题；补 `finite()` 后同一夹具显示 `1/1 active applied`
+  与 `Healthy`，没有通过改夹具把缺陷掩盖掉。
+- 批量注入暗色变体的正则把 `bg-success-500` 误当成 `bg-success-50` 前缀命中，给装饰性
+  进度条/图例圆点加了 `dark:bg-*-900/30`；用第二次正则按精确 `-50` 边界清掉，
+  并在 U6 里检查残留，装饰色保持原语义。
+- e2e 第一版用 `button.w-full.text-left` 数规则卡，命中 3~4 个其它按钮；给规则卡加
+  `data-slot="instrumentation-rule-card"` 锚点后 4/4。
+- 护栏 U5 第一版把正确的 `rgba(30, 58, 138, 0.3)` 暗色底判成不合格（正则只认 `rgb(...)`）；
+  U6 第一版扫描 `document.body` 把共享外壳/SearchableSelect/`ui/tabs` compact 变体的既有
+  类算到本页头上，改为克隆本页根节点并剔除共享子树后 `faint:0,gray:0,hard:0`；
+  U6 还误写 TS 的 `as HTMLElement` 导致脚本语法错误，改正后正向 36/36、负向 14/36 用同一版护栏。
+- 护栏 U8 的 `getByRole('button',{name:'Pause',exact:true})` 因图标参与可访问名为 0 命中，
+  改用 `locator('button').filter({hasText:'Pause'}).last()` 才点到动作按钮和确认按钮。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 12.41GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 布局只做响应式堆叠与限高；`PageHeader` 的 App/Service 单选、URL `app_id`/`service_name`
+  写回、共享筛选偏好、四个详情页签与确认对话框逻辑未动。
+- 失败态只在规则列表新增一条就地重试（复用 `loadRules`）；其它 loader 仅收敛文案，
+  没有新增 API、轮询或数据源；CRUD 的后端错误信封可读 `message` 照常展示。
+- 共享 `ui/tabs` compact 变体、`SearchableSelect`、`ConfirmDialog`、`EmptyState` 的既有
+  类未改；`InstrumentationRuleEditor` 与 `TraceTimelineChart` 等懒 chunk 未动。
+- 装饰性状态圆点/进度条保留原语义色；Tempo 兼容端点未动；没有新增功能。
