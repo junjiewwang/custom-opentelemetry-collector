@@ -66,14 +66,16 @@ export function useMetricQuery(
   /** 深链/刷新时从 URL 恢复的当前指标 */
   initialMetric = '',
   /** 提交查询时把当前查询写回 URL（Code 模式可带原始表达式） */
-  onCommit?: (metric: string, raw?: string) => void,
+  onCommit?: (metric: string, raw?: string, labels?: string, aggregation?: string, step?: string) => void,
   initialLabels = '',
   initialAggregation = 'avg',
+  /** 深链/刷新时从 URL 恢复的 Step 选项 */
+  initialStep = '',
 ): UseMetricQueryReturn {
   const [metricInput, setMetricInput] = useState(initialMetric);
   const [serviceFilter, setServiceFilter] = useState('');
   const [labels, setLabels] = useState(initialLabels);
-  const [step, setStep] = useState('');
+  const [step, setStep] = useState(initialStep);
   const [aggregation, setAggregation] = useState(initialAggregation);
   const [groupBy, setGroupBy] = useState('');
   const [fill, setFill] = useState('null');
@@ -152,14 +154,17 @@ export function useMetricQuery(
   }, [enabled, appId, filterKey, refreshKey]);
 
   const executeQuery = useCallback((overrides?: QueryOverrides) => {
-    if (!overrides?.silent) onCommit?.(overrides?.metric ?? metricInput.trim(), overrides?.raw);
+    if (!overrides?.silent) onCommit?.(
+      overrides?.metric ?? metricInput.trim(), overrides?.raw,
+      overrides?.labels ?? labels, overrides?.aggregation ?? aggregation, overrides?.step ?? step,
+    );
     return run(metricInput.trim(), overrides);
-  }, [run, metricInput, onCommit]);
+  }, [run, metricInput, onCommit, labels, aggregation, step]);
   const selectMetric = useCallback((name: string) => {
     setMetricInput(name);
-    onCommit?.(name);
+    onCommit?.(name, undefined, labels, aggregation, step);
     return run(name);
-  }, [run, onCommit]);
+  }, [run, onCommit, labels, aggregation, step]);
   const reset = useCallback(() => {
     seqRef.current += 1;
     setMetricInput('');

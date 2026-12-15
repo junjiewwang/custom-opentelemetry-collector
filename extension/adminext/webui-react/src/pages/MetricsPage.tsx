@@ -30,7 +30,7 @@ import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
-import { parseExpr } from '@/features/metrics/utils/expr';
+import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
 import { Tabs } from '@/components/ui/tabs';
@@ -75,12 +75,15 @@ export default function MetricsPage() {
   // Grafana Explore 式查询选项（URL 即状态）
   const [queryMode, setQueryModeState] = useState<'builder' | 'code'>(searchParams.get('queryMode') === 'code' ? 'code' : 'builder');
   const urlQuery = searchParams.get('q') ?? '';
-  // q 是单一事实源：Builder 时是指标名，Code 时是原始等价表达式；
+  // q 是单一事实源：Builder 也用等价表达式承载 labels / aggregation，Code 用原始等价表达式；
   // 解析出的 labels / aggregation 一起作为初值，避免刷新或分享后查询口径变化。
   const parsedQuery = parseExpr(urlQuery);
   const initialMetric = 'metric' in parsedQuery ? parsedQuery.metric : urlQuery;
   const initialLabels = 'metric' in parsedQuery ? parsedQuery.labels : '';
   const initialAggregation = 'metric' in parsedQuery ? parsedQuery.aggregation : 'avg';
+  // Step 不在表达式语法里，单独落在 URL；非法值按 auto 处理。
+  const urlStep = searchParams.get('step') ?? '';
+  const initialStep = (['15s', '1m', '5m'] as const).includes(urlStep as '15s' | '1m' | '5m') ? urlStep : '';
   const [queryExpr, setQueryExpr] = useState(queryMode === 'code' ? urlQuery : '');
   const [queryLegend, setQueryLegendState] = useState<'verbose' | 'hidden'>(searchParams.get('legend') === 'hidden' ? 'hidden' : 'verbose');
   const [queryFormat, setQueryFormatState] = useState<'timeseries' | 'table'>(searchParams.get('format') === 'table' ? 'table' : 'timeseries');
@@ -111,11 +114,13 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
-  const commitQuery = useCallback((metric: string, raw?: string) => {
-    patch({ q: (queryMode === 'code' && raw ? raw : metric) || null });
+  const commitQuery = useCallback((metric: string, raw?: string, labels?: string, aggregation?: string, step?: string) => {
+    const q = queryMode === 'code' && raw ? raw : buildExpr(metric, labels ?? '', aggregation ?? 'avg');
+    patch({ q: q || null, step: step || null });
   }, [patch, queryMode]);
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
-    activeTab === 'query' && available === true, initialMetric, commitQuery, initialLabels, initialAggregation);
+    activeTab === 'query' && available === true, initialMetric, commitQuery,
+    initialLabels, initialAggregation, initialStep);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,

@@ -4914,3 +4914,73 @@ Ingress 200、pod 就绪。
 - `Loading...` / `No data` 文案与图表一致（沿用既有中英混排口径），
   不新增 URL 参数、存储键或请求。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十六批：Builder 可见条件与 URL 口径的一致性
+
+### 起因
+
+继续严苛，审「URL 即状态」在这个页面有没有漏网之鱼：把 Builder 里每个可见控件
+逐个改一遍，看它是否写回 URL、请求是否跟着变、刷新后是否还原。
+
+浏览器审计（`/tmp/b78-audit.mjs`）的实测结论：
+
+| 控件 | 结果 |
+|---|---|
+| Legend / Format / Viz | 改即刻写 `legend` / `format` / `viz`，刷新可还原（原本正确） |
+| Step / 聚合函数 / 服务过滤 / 标签过滤 / 按标签分组 / 填充策略 | **都是本地 state**；改后不发请求也不写 URL，符合"显式 Run Query"语义，但提交后 `q` 仍只是 `go_cpu_count`，Step 完全不写 URL |
+| 刷新后 | 提交前请求确实带 `labels=job:vm-self`、`aggregation=max`、`step=1m`；刷新后控件回到 `avg` / 空 / `auto`，请求退回 `step=15s`、无 labels 与 aggregation，**URL 却没变** |
+
+即：分享/刷新同一个 URL 会得到不同口径的数据，而界面上没有任何提示。
+
+### 改动
+
+- `src/features/metrics/hooks/useMetricQuery.ts`：`onCommit` 扩展为带
+  `labels` / `aggregation` / `step`（含 overrides 优先），`executeQuery` 与
+  `selectMetric` 把当前条件一并交给页面；新增 `initialStep` 参数用于深链还原。
+- `src/pages/MetricsPage.tsx`：`commitQuery` 在 Builder 用既有 `buildExpr` 把
+  metric + labels + aggregation 写进 `q`（简单查询仍是纯指标名），Step 单独写
+  `step`，auto 时清掉；`initialStep` 只接受 `15s` / `1m` / `5m`，非法值按 auto。
+  `parseExpr` 恢复 labels / aggregation 的逻辑沿用前批，无需新语法。
+- `tests/verify.spec.ts`：新增 1 例（提交→URL→请求→刷新→非法 step），共 110 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | `MetricsPage-CpnXEZfy.js` 含 `["15s","1m","5m"]` 白名单；扰动后 `MetricsPage-BI5G-88l.js` 命中 0 次 |
+| Playwright（Ingress） | **110/110 通过**（109 + 新增 1 例；第 69/70/72 批的 q、表达式、历史交互用例全部通过） |
+| 真实页面护栏 `/tmp/b78-verify.mjs` | **3/3**：完整往返（`q=max(go_cpu_count{job="vm-self"})` + `step=1m`，请求三参数一致，刷新后控件与请求一致）；简单 Builder 的 `q` 仍是纯指标名、改回 auto 清 `step`；非法 `step=bogus` 按 auto，Code 深链的原始表达式与 `step=5m` 同时还原 |
+| 回归护栏 | 第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（一次 e2e 命令因 shell 目录漂移报 `ENOENT package.json`，锚定 `webui-react` 后重跑通过） |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把两个源文件精确退回上一批实现（保留新用例），严格重建
++ 重新部署，抓懒 chunk 确认扰动上线（Step 白名单 0 命中）：
+
+- 护栏 **0/3**：Z1 提交后 `q=go_cpu_count`、无 `step`，刷新后聚合回 `avg`、
+  labels 空、step 空，请求退回 `15s`；Z2 深链 `step=1m` 不生效；
+  Z3 Code 深链 `step=5m` 不生效。
+- 新增用例 **1 failed**：在 `q` 应为 `max(go_cpu_count{job="vm-self"})` 处精确失败。
+
+恢复后重新验证：护栏 3/3、回归 4/4 + 3/3 + 4/4 + 4/4 + 4/4 + 6/6、
+Playwright **110/110**、assets 一致、懒 chunk 回到 `MetricsPage-CpnXEZfy.js`。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 31%（650G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 只让 Builder 的 labels / aggregation / Step 随 `q`+`step` 还原；
+  **服务过滤、按标签分组、填充策略仍是本地 state**，表达式语法无法表达它们，
+  不为它们新增 URL 参数（避免与既有 `service` 页面级参数冲突），刷新仍会回到默认。
+  这是明确的留白，不假装"所有控件都已持久化"。
+- 写回仍发生在显式提交（`Run Query` / 回车 / facet 选择），改控件本身不发请求、
+  不写 URL；`silent` 深链默认查询不写回。
+- `patch` 沿用 `replace: true`，不新增 history 记录；`step` 白名单外的任何值
+  （含注入形态）都按 auto 处理，不进请求。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

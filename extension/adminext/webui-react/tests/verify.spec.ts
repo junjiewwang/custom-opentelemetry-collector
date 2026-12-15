@@ -3431,3 +3431,43 @@ test('Format=Table 与图表呈现的卡片高度一致', async ({ page }) => {
   // 图表多一条图例统计 footer，允许这一条小字的高度差
   expect(Math.abs((await cardHeight()) - tableHeight)).toBeLessThanOrEqual(24);
 });
+
+test('Builder 的标签/聚合/Step 随 URL 还原，非法 step 按 auto 处理', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const queries: URLSearchParams[] = [];
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    queries.push(new URL(route.request().url()).searchParams);
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=query');
+  await page.locator('[aria-label="聚合函数"]').selectOption('max');
+  await page.locator('[aria-label="标签过滤"]').fill('job:vm-self');
+  await page.locator('[data-slot="metric-query-step"]').selectOption('1m');
+  await page.locator('input[aria-label="指标名称"]').fill('go_cpu_count');
+  await page.locator('input[aria-label="指标名称"]').press('Enter');
+  const url = new URL(page.url()).searchParams;
+  expect(url.get('q')).toBe('max(go_cpu_count{job="vm-self"})');
+  expect(url.get('step')).toBe('1m');
+  expect(queries.at(-1)?.get('labels')).toBe('job:vm-self');
+  expect(queries.at(-1)?.get('aggregation')).toBe('max');
+  expect(queries.at(-1)?.get('step')).toBe('1m');
+
+  const before = queries.length;
+  await page.reload();
+  await expect(page.locator('[aria-label="聚合函数"]')).toHaveValue('max');
+  await expect(page.locator('[aria-label="标签过滤"]')).toHaveValue('job:vm-self');
+  await expect(page.locator('[data-slot="metric-query-step"]')).toHaveValue('1m');
+  await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const restored = queries.at(-1);
+  expect(restored?.get('labels')).toBe('job:vm-self');
+  expect(restored?.get('aggregation')).toBe('max');
+  expect(restored?.get('step')).toBe('1m');
+
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count&step=bogus');
+  await expect(page.locator('[data-slot="metric-query-step"]')).toHaveValue('');
+  await expect(page.locator('[aria-label="聚合函数"]')).toHaveValue('avg');
+});
