@@ -14,7 +14,7 @@ export function ErrorBanner({ children, onDismiss, dismissLabel = '关闭' }: Er
   return (
     <div
       role="alert"
-      className="flex items-center justify-between gap-3 rounded-ui border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-600 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300"
+      className="flex items-center justify-between gap-3 rounded-ui border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-700 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300"
     >
       <span>{children}</span>
       {onDismiss && (

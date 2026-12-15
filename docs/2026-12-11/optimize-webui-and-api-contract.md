@@ -5694,3 +5694,94 @@ builder cache 回收 12.39GB；`/data1` 28%（677G 可用），Ingress 200、pod
   分支、超时 30s 契约不变；`apiClient` 本批未改。
 - 只审计 `/ui/logs` 与其 `logs`/`logs/stats` 注入；其它端点、Tempo 兼容端点、
   后端查询参数、存储键与 API 契约均未动；本批没有新增功能。
+
+## 第八十六批：Traces 单页逐视口精细打磨（竞态、超长名称、语义错误态）
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"换到 **Traces 页**。用 `/tmp/b91-audit.mjs`
+在真实 Ingress 注入含 160 字符不可断服务名/操作名的链路数据，按 390/768/1600
+三个视口、深浅两套主题审计几何、对比度、快速交互与加载/失败态：
+
+| 现象 | 证据 |
+|---|---|
+| 长名称把整列撑到 4223px 并裁掉 | 390/768 视口下右结果列 `min-w-0 flex-1` 宽 4223px、ECharts canvas 4189px、`trace-list-row` 同宽；1600px 视口下根服务名 span 右边界 2622px、操作名 4712px、服务徽标 1383px/1405px，结果行 `scrollWidth:4111` vs `clientWidth:978`（根因同第 85 批：`flex-col lg:flex-row items-start` 下右列按 `max-content` 撑宽，且 inline `span.truncate` 在行内盒上不生效） |
+| 慢请求回来把旧条件写回 URL | `service=svc-slow` 挂起 1.8s、facet 选 `svc-a` 后，旧响应让 URL 仍是 `?service=svc-slow`、结果行是 `svc-slow` 的长名称，而左栏显示「已选：svc-a」 |
+| 首屏取数只有 `aria-busy`，无可见反馈 | 挂起 2.2s 时 `busy:1`、`role=status:[]`、结果区无文案 |
+| 三类失败给英文/技术细节 | 非法 JSON → `Expected property name or '}' in JSON ...`；断网 → `Failed to fetch`；500 空信封 → `Request failed`；错误横幅 `bg-red-50/text-red-600` 在深色下仍是一块近白色 |
+| 错误徽标/横幅对比度不达 AA | `bg-red-100 text-red-600` 的 Error 徽标 3.95；共享 `ErrorBanner` 浅色正文 4.41（14px） |
+| 390px 工具栏右侧按钮组溢出 | `div.flex.items-center.gap-2` 右边界 475 > 390 |
+
+### 改动
+
+- `src/pages/TracesPage.tsx`：`searchSeqRef` 做"最后一次提交胜出"，只有最新 seq
+  能写回 `traces`/`rawTraces`/`appliedAdvanced`/URL 与 `loading`/`error`；
+  **无条件和 TraceQL 草稿两条提前返回**也 `setLoading(false)`，`changeApp` 递增 seq
+  并收口 busy，避免旧请求把 aria-busy 永久卡住；catch 只外显后端错误信封的
+  可读 `message`，客户端解析/网络异常与 `Request failed` 兜底统一
+  「链路查询失败，请重试」（保留 `请求超时，请重试`）；查询错误改用共享 `ErrorBanner`；
+  `loading && traces.length === 0` 时给结果区 `role=status` 的「正在搜索…」；
+  右结果列补 `w-full`；工具栏按钮组 `flex-wrap justify-end`；
+  根服务名/操作名改为 flex 子项 `min-w-0 truncate` 并保留 `title`，
+  服务徽标 `max-w-[12rem] truncate`，meta 行与徽标区 `flex-wrap min-w-0`，
+  Error 徽标 `bg-danger-50 text-danger-700 dark:bg-danger-900/40 dark:text-danger-300`。
+- `src/components/ui/error-banner.tsx`：浅色正文 `text-danger-600`→`text-danger-700`
+  （共享外壳，达标 WCAG AA），深色侧不变；同步更新既有样式断言。
+- `tests/verify.spec.ts`：新增 3 例（竞态、长名称三视口与徽标对比度、
+  加载态/失败文案/深色横幅），共 127 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 正向 `TracesPage-C8cnJOPw.js` 含 `trace-search-loading` 与「链路查询失败，请重试」各 1 命中；扰动版 `TracesPage-Ccsy1Hf6.js` 均为 0 |
+| Playwright（Ingress） | **127/127 通过**（124 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b91-verify.mjs` | **6/6**：H1 竞态；H2 390/768/1600 长名称不撑宽、图表随列收缩；H3 错误徽标/横幅浅色达 AA 且深色用语义令牌；H4 首屏加载态与清空条件 busy 收敛；H5 三类失败中文 + 深色横幅 + 重试恢复；H6 长名称 title 与结果行键盘可达 |
+| 回归护栏（16 个） | 第 72 批 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓懒 chunk 确认扰动上线：
+
+- 护栏 **0/6**：H1 复现 `?service=svc-slow` 与旧长名称；H2 复现右列 4223px、
+  canvas/ECharts 4189px、工具栏溢出；H3 复现徽标 `rgb(220, 38, 38)` 与横幅
+  `rgb(220, 38, 38)`/4.41；H4 `slot:false`；H5 无 `trace-query-error` 容器；
+  H6 `title` 数量不足。
+- 定向 e2e **4 failed**：3 个新增用例 + `ErrorBanner` 浅色色值断言各红一次。
+- 恢复后：护栏 6/6、16 个回归护栏、Playwright **127/127**、assets 一致、
+  懒 chunk 回到 `TracesPage-C8cnJOPw.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 护栏第一版把 `CONTRAST` 箭头函数源码字符串直接交给 `page.evaluate(fn, arg)`，
+  Playwright 把它当表达式求值，返回 `undefined`（H3 假失败）；改成
+  `('源')('选择器')` 的完整表达式后 6/6。
+- H3 里 `span.rounded-full` 选择器实际命中的是服务徽标而非 Error 徽标，
+  `failMode` 那一路数值不用于结论；结论只看显式定位的 Error 徽标色值与
+  `[role="alert"]` 的对比度。这是工具口径不严谨，已如实记录。
+- 第一次正向 e2e 有 2 例失败：一是新竞态用例把
+  `[data-slot="trace-facet-selected"]`（4 个）写成单值定位，改为精确到 service facet；
+  二是**产品实现真回归**——把 seq 递增放在 `searchTraces` 最前面后，无条件/草稿
+  提前返回不收口 busy，既有「条件一致性」用例卡在 `aria-disabled=true` 的 Run 按钮上。
+  补 `setLoading(false)` 与 `changeApp` 收口后定向 5/5、全量 127/127。
+- 恢复后第一次跑 16 个回归护栏时第 82 批 2/3，单测重跑 3/3、整套再跑 16/16，
+  按一次性 flake 记录，没有改产品代码也没有放宽断言。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 12.39GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 竞态只保证最后一次提交的响应可以写回；**不做**请求取消、去抖或乐观更新。
+  `deeplink` 详情加载仍用 `normalizeError`（第 71 批契约），本批未改。
+- 长名称用 CSS 截断 + `title` 保留完整值；不新增复制、展开或行高自适应逻辑。
+- `TraceMinimap` 的 `text-ink-faint` 小字与其它页面的 `text-danger-600` 文案
+  沿用既有口径，本批未逐页收敛；只把共享 `ErrorBanner` 的浅色正文提到 AA。
+- 只审计 `/ui/traces` 与其 `traces`/`traces/services`/`disk-usage/daily` 注入；
+  其它端点、Tempo 兼容端点、后端查询参数、存储键与 API 契约均未动；没有新增功能。

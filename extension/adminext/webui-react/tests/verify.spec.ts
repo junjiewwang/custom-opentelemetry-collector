@@ -41,7 +41,7 @@ test('ErrorBanner 在 daily 接口失败时可见且样式符合语义令牌', a
   expect(style.bg).toBe('rgb(254, 242, 242)');   // bg-danger-50
   expect(style.border).toBe('rgb(254, 226, 226)'); // border-danger-100
   expect(style.radius).toBe('10px');               // rounded-ui
-  expect(style.color).toBe('rgb(220, 38, 38)');    // text-danger-600
+  expect(style.color).toBe('rgb(185, 28, 28)');    // text-danger-700（浅色达 AA）
   expect(style.pad).toBe('12px 16px');
 
   await banner.getByRole('button', { name: '关闭' }).click();
@@ -4004,4 +4004,142 @@ test('Logs 失败文案统一中文可操作且重试恢复', async ({ page }) =
   await page.locator('[data-slot="log-query-run"]').click();
   await expect(page.locator('[data-slot="log-result-row"]')).toContainText('hello log');
   await expect(page.locator('[data-slot="log-query-error"]')).toHaveCount(0);
+});
+
+/** Traces 长名称夹具：根服务名/操作名/服务徽标都是不可断的长串。 */
+const LONG_TRACE_VALUE = 'A'.repeat(160);
+function longTrace(tag: string) {
+  const now = Date.now() * 1_000_000;
+  return { traceId: 'abcdef0123456789abcdef0123456789', spans: [
+    { spanId: 'span-1', parentSpanId: '', name: 'GET /api/v2/observability/' + tag + '/' + LONG_TRACE_VALUE,
+      kind: 'SPAN_KIND_SERVER', startTimeUnixNano: String(now), endTimeUnixNano: String(now + 1.2e9),
+      serviceName: 'service-name-that-is-extremely-long-' + tag + '-' + LONG_TRACE_VALUE,
+      status: { code: 'STATUS_CODE_ERROR' } },
+    { spanId: 'span-2', parentSpanId: 'span-1', name: 'child ' + tag, kind: 'SPAN_KIND_INTERNAL',
+      startTimeUnixNano: String(now + 2e8), endTimeUnixNano: String(now + 8e8),
+      serviceName: 'svc-' + LONG_TRACE_VALUE + tag },
+  ] };
+}
+
+/** 慢请求回来时不能把旧条件/旧结果写回 URL 和结果列表。 */
+test('Traces 慢查询竞态由最后一次提交胜出', async ({ page }) => {
+  await signIn(page);
+  const calls: string[] = [];
+  await page.route('**/api/v2/observability/traces**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    }
+    if (u.pathname !== '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    }
+    const svc = u.searchParams.get('service') || '';
+    calls.push(svc);
+    if (svc === 'svc-slow') await new Promise(r => setTimeout(r, 1600));
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ traces: [longTrace(svc)], total: 1 }) });
+  });
+  await page.goto('/ui/traces?service=svc-slow');
+  await expect.poll(() => calls.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await page.locator('[data-slot="trace-facet-option"]').filter({ hasText: 'svc-a' }).first().click();
+  await expect.poll(() => calls.length, { timeout: 10_000 }).toBeGreaterThan(1);
+  await page.waitForTimeout(2000); // 等 svc-slow 的响应回来
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect(page.locator('[data-facet-key="service"] [data-slot="trace-facet-selected"]')).toContainText('svc-a');
+  await expect(page.locator('[data-slot="trace-list-row"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="trace-list-row"]')).toContainText('svc-a-' + LONG_TRACE_VALUE.slice(0, 20));
+  await expect(page.locator('[data-slot="trace-query-bar"][aria-busy="true"]')).toHaveCount(0);
+});
+
+/** 窄屏/宽屏都不被长名称撑破，Error 徽标在浅色达 AA。 */
+test('Traces 长名称逐视口不溢出且错误徽标可读', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    }
+    if (u.pathname !== '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ traces: [longTrace('one'), longTrace('two')], total: 2 }) });
+  });
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/traces?service=svc-a');
+    await expect(page.locator('[data-slot="trace-list-row"]')).toHaveCount(2);
+    const geom = await page.evaluate(() => {
+      const iw = innerWidth;
+      return { iw, sw: document.documentElement.scrollWidth,
+        wide: [...document.querySelectorAll('*')]
+          .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right > iw + 2; })
+          .map(e => e.tagName + ':' + (e.getAttribute('data-slot') || e.className.toString().slice(0, 40))),
+        row: (() => { const e = document.querySelector('[data-slot="trace-list-row"]'); return e ? { sw: e.scrollWidth, cw: e.clientWidth } : null; })() };
+    });
+    expect(geom.sw, `${width}px 不应横向滚动`).toBeLessThanOrEqual(geom.iw);
+    expect(geom.wide, `${width}px 不应把内容顶出视口`).toEqual([]);
+    expect(geom.row!.sw, `${width}px 结果行不应内部溢出`).toBeLessThanOrEqual(geom.row!.cw + 2);
+  }
+  const badge = page.locator('[data-slot="trace-list-row"] span').filter({ hasText: /^Error$/ }).first();
+  await expect(badge).toBeVisible();
+  const contrast = await badge.evaluate(e => {
+    const lum = (c: string) => {
+      const [r, g, b] = (c.match(/[\d.]+/g) || ['0']).map(Number);
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const L1 = lum(getComputedStyle(e).backgroundColor), L2 = lum(getComputedStyle(e).color);
+    return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+});
+
+/** 首屏加载态与三类失败统一中文可操作文案，深色错误横幅用语义令牌。 */
+test('Traces 加载态、中文失败文案与深色错误横幅', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  let mode = 'slow';
+  await page.route('**/api/v2/observability/traces**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    }
+    if (u.pathname !== '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    }
+    if (mode === 'slow') {
+      await new Promise(r => setTimeout(r, 900));
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [longTrace('ok')], total: 1 }) });
+    }
+    if (mode === 'badjson') return route.fulfill({ status: 200, contentType: 'application/json', body: '{not json' });
+    if (mode === 'abort') return route.abort('failed');
+    if (mode === '500empty') return route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ traces: [longTrace('ok')], total: 1 }) });
+  });
+  await page.goto('/ui/traces?service=svc-a');
+  const loading = page.locator('[data-slot="trace-search-loading"]');
+  await expect(loading).toBeVisible();
+  await expect(loading).toHaveAttribute('role', 'status');
+  await expect(loading).toContainText('正在搜索…');
+  await expect(page.locator('[data-slot="trace-list-row"]')).toHaveCount(1);
+  await expect(loading).toHaveCount(0);
+  await expect(page.locator('[data-slot="trace-query-bar"][aria-busy="true"]')).toHaveCount(0);
+
+  for (const scenario of ['badjson', 'abort', '500empty']) {
+    mode = scenario;
+    await page.goto('/ui/traces?service=svc-a');
+    const banner = page.locator('[data-slot="trace-query-error"] [role="alert"]');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('链路查询失败，请重试');
+    expect(await banner.textContent()).not.toMatch(/JSON|Failed to fetch|Request failed|ERR_FAILED/);
+    expect(await banner.evaluate(e => getComputedStyle(e).borderColor)).toBe('rgb(153, 27, 27)');
+    expect(await banner.evaluate(e => getComputedStyle(e).color)).toBe('rgb(252, 165, 165)');
+  }
+  mode = 'ok';
+  await page.locator('[data-slot="traceql-run"]').click();
+  await expect(page.locator('[data-slot="trace-list-row"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="trace-query-error"]')).toHaveCount(0);
 });

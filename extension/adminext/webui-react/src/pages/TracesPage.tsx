@@ -189,6 +189,8 @@ export default function TracesPage() {
     return () => window.removeEventListener('storage', onStorage);
   }, [searchParams]);
   const deeplinkSeq = useRef(0);
+  // 只有最后一次提交的搜索可以写回结果/URL，慢请求回来时不能覆盖较新的条件。
+  const searchSeqRef = useRef(0);
 
   // 排序
   // 排序与列设置都落在 URL 上，刷新/分享后结果集视图不丢失。
@@ -380,6 +382,7 @@ export default function TracesPage() {
   // ========================================================================
 
   const searchTraces = useCallback(async () => {
+    const seq = ++searchSeqRef.current;
     const statement = traceQL.trim();
     const advanced = { tags: tagsInput.trim(), minDuration: minDuration.trim(), maxDuration: maxDuration.trim() };
     const hasCondition = Boolean(selectedService || statement || advanced.tags || advanced.minDuration || advanced.maxDuration);
@@ -391,11 +394,13 @@ export default function TracesPage() {
         minDuration: null, maxDuration: null, q: null,
       });
       setAppliedAdvanced(advanced);
+      setLoading(false); // 取消条件也要让上一次取数留下的 busy 状态收敛
       return;
     }
     // 未闭合的语句只是输入中间态，不发给后端产生 400。
     if (isTraceQLDraft(statement)) {
       setError('TraceQL 语句尚未写完，请补全后再查询');
+      setLoading(false);
       return;
     }
 
@@ -419,6 +424,7 @@ export default function TracesPage() {
 
       const resp = await apiClient.searchTraces(params);
       const data = resp.traces ?? [];
+      if (seq !== searchSeqRef.current) return; // 已有更新的查询提交
 
       setRawTraces(data);
       setTraces(data.map(traceToListItem).sort((a, b) => b.startTimeMs - a.startTimeMs));
@@ -436,11 +442,18 @@ export default function TracesPage() {
         q: statement || null,
       });
     } catch (err: unknown) {
-      setError(normalizeError(err).message);
-      setTraces([]);
-      setRawTraces([]);
+      if (seq === searchSeqRef.current) {
+        // 只有后端错误信封的可读 message 才能外显；客户端解析/网络异常与
+        // 客户端生成的 Request failed 兜底都不把技术细节推给用户。
+        const e = err as { status?: number; message?: string };
+        const readable = typeof e.status === 'number' && e.message && e.message !== 'Request failed';
+        setError(readable && e.message ? e.message
+          : (e.message === '请求超时，请重试' ? e.message : '链路查询失败，请重试'));
+        setTraces([]);
+        setRawTraces([]);
+      }
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
   }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, appId, patch]);
 
@@ -473,6 +486,7 @@ export default function TracesPage() {
    */
   const changeApp = useCallback((id: string) => {
     if (id === appId) return;
+    searchSeqRef.current += 1; // 旧 App 的在途请求不能写回新 App 的结果
     // 一次 patch 完成 App 写入与旧条件清理，避免两个 useUrlState 实例互相覆盖
     selectApp(id, {
       [DRILLDOWN.service]: null,
@@ -499,6 +513,7 @@ export default function TracesPage() {
     setTraces([]);
     setRawTraces([]);
     setError('');
+    setLoading(false);
     setPendingAutoSearch(false);
     defaultQueryApplied.current = false; // 新 App 的候选回来后重新带默认条件查一次
   }, [appId, selectApp]);
@@ -802,9 +817,8 @@ export default function TracesPage() {
           appId={appId}
         />
         {error && (
-          <div className="mt-3 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert">
-            <i className="fas fa-exclamation-circle mr-2" />
-            {error}
+          <div className="mt-3" data-slot="trace-query-error">
+            <ErrorBanner>{error}</ErrorBanner>
           </div>
         )}
       </div>
@@ -918,7 +932,15 @@ export default function TracesPage() {
         </div>
 
         {/* 右侧结果区 */}
-        <div className="min-w-0 flex-1">
+        {/* 右侧结果区：窄屏是 flex-col + items-start，需显式 w-full 才不会被长名称撑宽 */}
+        <div className="min-w-0 w-full flex-1">
+
+      {/* 结果区首屏加载态：避免只有 aria-busy 而没有任何可见反馈 */}
+      {loading && traces.length === 0 && !deeplinkLoading && (
+        <div className="mb-6 bg-surface rounded-xl shadow-sm border border-line" data-slot="trace-search-loading" role="status" aria-live="polite">
+          <EmptyState icon="fas fa-spinner fa-spin" title="正在搜索…" size="md" />
+        </div>
+      )}
 
       {/* Scatter Plot（搜索到结果后显示） */}
       {scatterOption && traces.length > 0 && (
@@ -944,7 +966,7 @@ export default function TracesPage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             <div data-slot="trace-result-view" className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
               {(['traces', 'spans'] as const).map(view => (
                 <button
@@ -1172,17 +1194,17 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
               className="w-3 h-3 rounded-full flex-shrink-0"
               style={{ backgroundColor: getServiceColor(item.rootServiceName) }}
             />
-            <div className="min-w-0">
-              <span className="font-semibold text-ink">{item.rootServiceName}</span>
-              <span className="text-ink-muted mx-2">::</span>
-              <span className="text-ink-soft truncate">{item.rootSpanName}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate font-semibold text-ink" title={item.rootServiceName}>{item.rootServiceName}</span>
+              <span className="flex-shrink-0 text-ink-muted">::</span>
+              <span className="min-w-0 truncate text-ink-soft" title={item.rootSpanName}>{item.rootSpanName}</span>
             </div>
           </div>
 
           {/* Right: Duration + Badge */}
           <div className="flex items-center gap-3 flex-shrink-0">
             {item.hasError && (
-              <span className="px-2 py-0.5 bg-red-100 text-red-600 text-xs rounded-full font-medium">
+              <span className="px-2 py-0.5 bg-danger-50 text-danger-700 text-xs rounded-full font-medium dark:bg-danger-900/40 dark:text-danger-300">
                 Error
               </span>
             )}
@@ -1192,8 +1214,8 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-sm text-ink-muted">
-          <div className="flex items-center gap-4" data-slot="trace-row-meta">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-muted">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-slot="trace-row-meta">
             {columns.includes('traceId') && (
               <span className="font-mono text-xs text-ink-muted" title={item.traceId}>
                 {item.traceId.substring(0, 8)}...
@@ -1206,11 +1228,11 @@ function TraceListRow({ item, columns, isSelected, onClick }: TraceListRowProps)
 
           {/* Service Badges */}
           {columns.includes('services') && (
-          <div className="flex items-center gap-1 overflow-hidden">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {item.services.slice(0, 5).map(svc => (
               <span
                 key={svc.name}
-                className="px-2 py-0.5 rounded-full text-xs"
+                className="min-w-0 max-w-[12rem] truncate px-2 py-0.5 rounded-full text-xs"
                 style={{ backgroundColor: getServiceColor(svc.name), color: getServiceTextColor(svc.name) }}
                 title={`${svc.name}: ${svc.count} spans`}
               >
