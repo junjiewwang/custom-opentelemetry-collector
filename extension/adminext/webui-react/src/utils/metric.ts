@@ -8,7 +8,6 @@ import type {
   MetricRangeResult,
   ChartSeries,
   TimeRangePreset,
-  MetricPanel,
 } from '@/types/metric';
 
 /**
@@ -125,63 +124,6 @@ export function parseCustomRange(value: string): { start: number; end: number } 
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
   return { start, end };
 }
-
-/**
- * 预设的 RED 指标面板（Rate / Error / Duration）。
- *
- * 使用 OTel metric names + service filter。
- */
-export const RED_PANELS: MetricPanel[] = [
-  {
-    id: 'request_rate',
-    title: 'Request Rate',
-    description: '每秒请求数 (QPS)',
-    metric: 'http_server_request_duration_seconds_count',
-    chartType: 'area',
-    unit: 'ops',
-  },
-  {
-    id: 'error_rate',
-    title: 'Error Rate',
-    description: '错误率百分比',
-    metric: 'http_server_request_error_count',
-    chartType: 'area',
-    unit: 'percent',
-  },
-  {
-    id: 'latency_p50',
-    title: 'Latency P50',
-    description: '50th percentile 延迟',
-    metric: 'http_server_request_duration_seconds_p50',
-    chartType: 'line',
-    unit: 'seconds',
-  },
-  {
-    id: 'latency_p95',
-    title: 'Latency P95',
-    description: '95th percentile 延迟',
-    metric: 'http_server_request_duration_seconds_p95',
-    chartType: 'line',
-    unit: 'seconds',
-  },
-  {
-    id: 'latency_p99',
-    title: 'Latency P99',
-    description: '99th percentile 延迟',
-    metric: 'http_server_request_duration_seconds_p99',
-    chartType: 'line',
-    unit: 'seconds',
-  },
-  {
-    id: 'request_by_status',
-    title: 'Requests by Status Code',
-    description: '按 HTTP 状态码分组的请求速率',
-    metric: 'http_server_request_duration_seconds_count',
-    labels: { http_response_status_code: '*' },
-    chartType: 'area',
-    unit: 'ops',
-  },
-];
 
 /**
  * 图表颜色调色板。

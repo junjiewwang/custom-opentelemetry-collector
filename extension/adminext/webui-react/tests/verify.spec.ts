@@ -445,7 +445,7 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '16px' });
 
   const tabs = list.getByRole('tab');
-  await expect(tabs).toHaveCount(4);
+  await expect(tabs).toHaveCount(3);
   expect(await tabs.nth(0).evaluate(el => {
     const s = getComputedStyle(el);
     return { bg: s.backgroundColor, color: s.color, radius: s.borderRadius, icon: el.querySelector('i')?.className };
@@ -456,8 +456,8 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
 
-  await page.goto('/ui/metrics?tab=red');
-  await expect(page.locator('[role="tablist"][aria-label="Metrics views"] [aria-selected="true"]')).toContainText('RED Dashboard');
+  await page.goto('/ui/metrics?tab=browser');
+  await expect(page.locator('[role="tablist"][aria-label="Metrics views"] [aria-selected="true"]')).toContainText('Metrics Browser');
 });
 
 /** underline 是 Tabs 的默认形态，Tenants 模态框应保持改动前计算样式。 */
@@ -771,9 +771,9 @@ test('Metrics tab 切换写回 URL 且刷新保持', async ({ page }) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
   await page.goto('/ui/metrics');
   const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
-  await expect(tabs).toHaveCount(4);
+  await expect(tabs).toHaveCount(3);
   await tabs.nth(2).click();
-  await expect(page).toHaveURL(/tab=red/);
+  await expect(page).toHaveURL(/tab=browser/);
   await page.reload();
   await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
 });
@@ -1710,7 +1710,7 @@ test('Span 结果表格：列设置持久化与行点击详情', async ({ page }
 });
 
 /** Metrics 三段式布局：首屏默认查询、左栏维度与视图切换去重。 */
-test('Metrics 三段式布局：默认查询、筛选栏与 RED 去重', async ({ page }) => {
+test('Metrics 三段式布局：默认查询与左栏筛选', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const ranges: string[] = [];
@@ -1748,12 +1748,11 @@ test('Metrics 三段式布局：默认查询、筛选栏与 RED 去重', async (
   await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(before);
   expect(new URLSearchParams(ranges.at(-1)!).get('metric')).toBe('metric-b');
 
-  // RED 视图：左栏换成 Service 维度，右侧不再有重复的 Service 下拉
+  // 只有 Query 视图有左栏，切到 Browser 后不应残留
   await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(2).click();
-  await expect(page).toHaveURL(/tab=red/);
-  await expect(page.locator('[data-facet-key="service"]')).toBeVisible();
-  await expect(page.locator('[data-facet-key="metric"]')).toHaveCount(0);
-  await expect(page.locator('option', { hasText: 'Select a service...' })).toHaveCount(0);
+  await expect(page).toHaveURL(/tab=browser/);
+  await expect(page.locator('[data-slot="metric-filter-sidebar"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metrics-browser"]')).toBeVisible();
 });
 
 /** Metrics 切换 Applications：清理失效条件并按新 App 重查。 */
@@ -2967,4 +2966,28 @@ test('遗漏处一致性：App 抽屉、窄屏页头与预览卡失败态', asyn
   await page.locator('[data-slot="metrics-browser-retry"]').first().click();
   await expect(page.locator('[data-slot="metrics-browser-card"] canvas').first()).toBeVisible();
   expect(calls - before).toBe(1);
+});
+
+test('移除 RED 后的降级与跨页入口', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics');
+  const tabs = page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]');
+  await expect(tabs).toHaveCount(3);
+  expect(await tabs.allTextContents()).toEqual(['Dashboard', 'Metric Query', 'Metrics Browser']);
+  // 历史链接不能留下已删除视图的 URL 键
+  await page.goto('/ui/metrics?tab=red');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(page).not.toHaveURL(/tab=/);
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+
+  // Trace 详情的 View Metrics 仍指向有效的面板网格，并可返回
+  await mockTraces(page, []);
+  await page.goto(`/ui/traces?traceID=${TRACE_FIXTURE.traceId}`);
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+  await page.locator('button[title="View Metrics for this Service"]').click();
+  await expect(page).toHaveURL(/service=svc-a/);
+  await expect(page).not.toHaveURL(/tab=red/);
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', /\/ui\/traces/);
 });

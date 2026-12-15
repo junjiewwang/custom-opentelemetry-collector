@@ -4,7 +4,6 @@
  * 功能：
  * - 指标名称查询（支持自定义 metric + 预设面板）
  * - 时间范围选择器
- * - RED Dashboard 面板（Rate / Error / Duration）
  *
  * 架构：页面仅负责编排 hooks 和子组件，业务逻辑和独立组件
  * 分别位于 features/metrics/hooks 和 features/metrics/components。
@@ -14,14 +13,13 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTimeRange } from '@/features/metrics/hooks/useTimeRange';
 import { useMetricQuery } from '@/features/metrics/hooks/useMetricQuery';
-import { useRedPanels } from '@/features/metrics/hooks/useRedPanels';
 import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailability';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
-import { buildDrilldown, toTraces, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
+import { buildDrilldown, currentReferer, DRILLDOWN } from '@/lib/drilldown';import { useUrlState } from '@/hooks/useUrlState';
 import { PageTimeControls } from '@/components/PageTimeControls';
 import AppFilterSelect from '@/components/AppFilterSelect';
 import { useAppFilter } from '@/hooks/useAppFilter';
@@ -34,24 +32,22 @@ import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
-import RedDashboard from '@/features/metrics/components/RedDashboard';
 import { Tabs } from '@/components/ui/tabs';
 import { PanelCard } from '@/components/ui/panel-card';
 
-type TabType = 'dashboard' | 'query' | 'red' | 'browser';
+type TabType = 'dashboard' | 'query' | 'browser';
 
 export default function MetricsPage() {
   // -- Routing -----------------------------------------------------------
   const navigate = useNavigate();
   const { searchParams, patch } = useUrlState();
-  const urlService = searchParams.get('service') ?? undefined;
   const urlTab = searchParams.get('tab');
   // 全站共享的单选应用筛选：页头操作区统一，且指标查询按同一 app_id 过滤。
   const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
 
   // -- Tab & Time Range --------------------------------------------------
   const [activeTab, setActiveTab] = useState<TabType>(
-    urlTab === 'red' ? 'red' : urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
+    urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
   const { timeRange, setTimeRange, getParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '1h',
   );
@@ -109,9 +105,6 @@ export default function MetricsPage() {
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
     activeTab === 'query' && available === true);
 
-  // -- RED Dashboard -----------------------------------------------------
-  const redPanels = useRedPanels(getParams, activeTab, urlService, appId);
-
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
     activeTab === 'dashboard' && available === true, timeRange, filterKey);
@@ -129,10 +122,9 @@ export default function MetricsPage() {
     if (id === appId) return;
     selectApp(id, { app_id: id, service: null });
     metricQuery.reset();
-    redPanels.setRedService('');
     setService('');
     defaultQueryRef.current = false;
-  }, [appId, selectApp, metricQuery, redPanels]);
+  }, [appId, selectApp, metricQuery]);
 
   // 页面进入即带默认查询条件。候选指标按名称排序时第一个往往是高基数指标
   // （如 flag 有上百条序列），首屏会变成一团曲线；优先用 collector 自身的
@@ -150,26 +142,20 @@ export default function MetricsPage() {
     if (activeTab === 'query' && metricQuery.metricInput.trim()) {
       metricQuery.executeQuery();
     }
-    if (activeTab === 'red' && redPanels.redService) {
-      redPanels.loadPanels();
-    }
     if (activeTab === 'dashboard') {
       metricPanels.refresh();
     }
-  }, [activeTab, metricQuery.metricInput, metricQuery.executeQuery, redPanels.redService, redPanels.loadPanels, metricPanels.refresh]);
+  }, [activeTab, metricQuery.metricInput, metricQuery.executeQuery, metricPanels.refresh]);
 
   const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshCallback);
 
-  // -- RED → Trace click-through ----------------------------------------
+  /** 面板数据点 ±5 分钟窗口下钻到 Traces。 */
   const handleTraceClick = useCallback(
-    (params: { service: string; time: number; panelId: string }) => {
-      // Navigate to traces with a ±5min window around the clicked data point
-      const start = params.time - 5 * 60 * 1000;
-      const end = params.time + 5 * 60 * 1000;
+    ({ service: targetService, time }: { service: string; time: number }) => {
       navigate(buildDrilldown('/traces', {
-        [DRILLDOWN.service]: params.service,
-        [DRILLDOWN.start]: start,
-        [DRILLDOWN.end]: end,
+        [DRILLDOWN.service]: targetService,
+        [DRILLDOWN.start]: time - 5 * 60 * 1000,
+        [DRILLDOWN.end]: time + 5 * 60 * 1000,
       }, currentReferer()));
     },
     [navigate],
@@ -177,8 +163,12 @@ export default function MetricsPage() {
 
   // -- Apply URL tab on mount (once) -------------------------------------
   useEffect(() => {
-    setActiveTab(urlTab === 'red' ? 'red' : urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
-  }, [urlTab]);
+    const next = urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard';
+    setActiveTab(next);
+    // 已移除视图（如历史链接 tab=red）降级到 Dashboard 时，顺手清掉失效的 tab 键，
+    // 避免 URL 上留下一个与页面不符的视图状态。
+    if (urlTab && next === 'dashboard') patch({ tab: null });
+  }, [urlTab, patch]);
 
   // 后退/前进时 URL 才是事实源：把视图与时间范围同步回界面状态。
   // effect 只由 URL 变化触发；若把 timeRange 放进依赖，主动改范围时 URL 尚未更新，
@@ -297,7 +287,6 @@ export default function MetricsPage() {
             items={[
               { id: 'dashboard', label: 'Dashboard', icon: 'fas fa-th-large' },
               { id: 'query', label: 'Metric Query', icon: 'fas fa-terminal' },
-              { id: 'red', label: 'RED Dashboard', icon: 'fas fa-tachometer-alt' },
               { id: 'browser', label: 'Metrics Browser', icon: 'fas fa-grip-vertical' },
             ]}
             value={activeTab}
@@ -330,9 +319,7 @@ export default function MetricsPage() {
             <MetricDashboard
               panelsState={metricPanels}
               metricNames={metricNames}
-              onChartClick={({ time }) => handleTraceClick({
-                service: service || redPanels.redService, time, panelId: 'dashboard',
-              })}
+              onChartClick={({ time }) => handleTraceClick({ service, time })}
             />
           )}
 
@@ -343,21 +330,14 @@ export default function MetricsPage() {
             </div>
           )}
 
-          {/* 左筛选栏 + 右结果区（旧视图保留，Dashboard 是全宽网格） */}
-          {(activeTab === 'query' || activeTab === 'red') && <div className="flex flex-col lg:flex-row items-start gap-6">
+          {/* 左筛选栏 + 右结果区（仅 Query 视图；Dashboard 是全宽网格） */}
+          {activeTab === 'query' && <div className="flex flex-col lg:flex-row items-start gap-6">
             <MetricFacetSidebar
-              view={activeTab}
               metricNames={metricNames}
               selectedMetric={metricQuery.metricInput}
               onPickMetric={name => {
                 if (name) void metricQuery.selectMetric(name);
                 else metricQuery.setMetricInput('');
-              }}
-              services={redPanels.services}
-              selectedService={redPanels.redService}
-              onPickService={name => {
-                redPanels.setRedService(name);
-                patch({ service: name || null });
               }}
             />
 
@@ -436,16 +416,6 @@ export default function MetricsPage() {
                 </>
               )}
 
-              {activeTab === 'red' && (
-                <RedDashboard
-                  red={redPanels}
-                  hideServiceSelector
-                  onViewTraces={() =>
-                    navigate(toTraces({ service: redPanels.redService, lookback: timeRange }, currentReferer()))
-                  }
-                  onTraceClick={handleTraceClick}
-                />
-              )}
             </div>
           </div>}
         </>

@@ -373,7 +373,7 @@ export default function DashboardPage() {
               </button>
               <button onClick={() => navigate('/metrics')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">
                 <i className="fas fa-chart-line w-4 text-center" />
-                <span>Metrics — RED Dashboard</span>
+                <span>Metrics — 面板网格</span>
                 <i className="fas fa-chevron-right text-[10px] ml-auto text-ink-faint" />
               </button>
               <button onClick={() => navigate('/services')} className="w-full flex items-center gap-2 text-xs text-ink-soft hover:text-primary-600 transition-colors">

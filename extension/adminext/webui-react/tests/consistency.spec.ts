@@ -98,14 +98,14 @@ test('跨信号下钻：RED 携带的 start/end 决定 Traces 查询窗口', asy
   });
   const end = Date.now();
   const start = end - 10 * 60 * 1000;
-  await page.goto(`/ui/traces?service=svc-a&start=${start}&end=${end}&referer=${encodeURIComponent('/metrics?tab=red')}`);
+  await page.goto(`/ui/traces?service=svc-a&start=${start}&end=${end}&referer=${encodeURIComponent('/metrics?tab=query')}`);
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(0);
   const query = new URLSearchParams(searches.at(-1));
   expect(Number(query.get('start'))).toBe(start);
   expect(Number(query.get('end'))).toBe(end);
   expect(Number(query.get('end')) - Number(query.get('start'))).toBe(10 * 60 * 1000);
   await expect(page.locator('[data-slot="time-range-control"]')).not.toContainText('近 1 小时');
-  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/metrics?tab=red');
+  await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', '/ui/metrics?tab=query');
 });
 
 /** 亮暗双主题 × 关键页面：无水平溢出、无页面异常、request id 格式稳定。 */

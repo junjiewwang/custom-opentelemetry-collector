@@ -13,7 +13,7 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { copyText } from '@/utils/clipboard';
 import { useNavigate } from 'react-router-dom';
-import { toMetricsRED, toTraces, currentReferer } from '@/lib/drilldown';
+import { toMetrics, toTraces, currentReferer } from '@/lib/drilldown';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { TraceMinimap } from '@/features/traces/TraceMinimap';
 import {
@@ -355,9 +355,9 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
             )}
             {rootServiceName && (
               <button
-                onClick={() => navigate(toMetricsRED(rootServiceName, currentReferer()))}
+                onClick={() => navigate(toMetrics(rootServiceName, currentReferer()))}
                 className="px-3 py-2 text-xs bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-xl transition flex items-center gap-1.5 shadow-sm"
-                title="View RED metrics for this Service"
+                title="View Metrics for this Service"
               >
                 <i className="fas fa-chart-line" />
                 View Metrics

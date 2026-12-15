@@ -124,7 +124,7 @@ export default function TracesPage() {
   const [tagsInput, setTagsInput] = useState('');
   // 「生效条件」只回显上一次查询成功的高级条件；输入草稿不算生效。
   const [appliedAdvanced, setAppliedAdvanced] = useState({ tags: '', minDuration: '', maxDuration: '' });
-  // range 精确到自定义范围，优先于 RED 图表点下钻的 start/end，再优先于下钻 lookback。
+  // range 精确到自定义范围，优先于图表点下钻的 start/end，再优先于下钻 lookback。
   const { timeRange, setTimeRange, params: timeParams } = useTimeRange(
     searchParams.get(DRILLDOWN.range)
       || customRangeFromParams(searchParams)

@@ -115,20 +115,3 @@ export interface ChartSeries {
   labels: Record<string, string>;
   data: { time: number; value: number }[];
 }
-
-/** Metric panel definition (for RED dashboard etc.) */
-export interface MetricPanel {
-  id: string;
-  title: string;
-  description: string;
-  /** Metric name to query */
-  metric: string;
-  /** Service filter */
-  service?: string;
-  /** Additional label filters */
-  labels?: Record<string, string>;
-  /** Chart type */
-  chartType?: 'line' | 'area';
-  /** Y axis unit */
-  unit?: 'percent' | 'seconds' | 'bytes' | 'ops' | 'none';
-}

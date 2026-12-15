@@ -4167,3 +4167,63 @@ RED 视图本次没有渲染出卡片（数据/门控原因），不能下结论
 - RED 视图本次没有卡片可观测，失败态/重试未改；Instances 的 Task Detail 抽屉也仍未
   逐页实测（用的是共享 `DetailDrawer`，理论上已覆盖）。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十四批：移除 RED Dashboard 视图并严苛复核残留
+
+### 起因
+
+用户明确要求「RED 页面去除，继续严苛」：删掉 Metrics 的 RED Dashboard 视图，
+再按严苛用户标准检查删除本身有没有留下死代码、坏链接、失效 URL 键或回归。
+
+### 改动（净删除 428 行 / 新增 78 行）
+
+- 删除 `features/metrics/components/RedDashboard.tsx`、
+  `features/metrics/hooks/useRedPanels.ts`、`utils/metric.ts` 的 `RED_PANELS`
+  与 `types/metric.ts` 的 `MetricPanel` 定义。
+- `MetricsPage` 收敛为 3 个视图（`dashboard|query|browser`）：去掉 tab 项、
+  `useRedPanels`、自动刷新的 red 分支、`changeApp` 里的 redService 清理、
+  RED 渲染块与「RED → Trace」注释；左栏仅在 Query 视图出现；
+  Dashboard 面板点下钻简化为 `handleTraceClick({ service, time })`。
+- `MetricFacetSidebar` 收窄为 Query 专用（去掉 `view`/Service 维度分支）；
+  `lib/drilldown.ts` 的 `toMetricsRED` 改为 `toMetrics(service)`，
+  指向面板网格 `/metrics?service=...`；`TraceDetail` 的 "View Metrics" 按钮
+  与 DashboardPage 的「Metrics — 面板网格」文案、TracesPage 注释同步。
+- 测试同步：tab 数 4→3、`tab=red` 深链断言改为 `tab=browser`、
+  三段式布局用例去掉 RED 段并改测「切 Browser 后左栏不残留」、
+  `consistency.spec.ts` 的 referer 改为 `/ui/metrics?tab=query`。
+
+### 严苛复核发现并修掉的一处残留
+
+删除后首轮审计显示：`?tab=red` 会正确降级到 Dashboard（3 个 tab、无 RED 文案、
+无 console error），但 **URL 仍挂着 `tab=red`**，分享出去会误导。
+在 URL tab 同步 effect 里，当 `urlTab` 降级到 dashboard 时 `patch({ tab: null })`
+清掉失效键。其余复核项都正常：三个视图 URL/左栏/后退前进一致、
+bundle 里无 `RED Dashboard`/`RED_PANELS`/`toMetricsRED`/`redService` 残留、
+View Metrics 落到 `?service=customcol` 且 referer 返回链接可用、两档窄屏无溢出。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **94/94 通过**（93 + 新增「移除 RED 后的降级与跨页入口」护栏；既有标签样式、tab 切换、三段式布局、consistency 用例全部同步后通过） |
+| 真实页面护栏 | **13/13**：只剩 3 个视图且无 RED 文案、切 Query/Browser 的 URL 与左栏一致、后退还原 Query、`tab=red` 降级且 URL 清干净、View Metrics 落面板网格且 referer 可用、bundle 无 RED 残留、1024/640 窄屏三视图无溢出、0 console error |
+| 回归护栏 | 遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（`git diff --check` 曾报 `types/metric.ts` 尾部空行，已修） |
+| 负向验证 | 临时去掉失效 tab 键的清理，严格重建 + 重新部署后：护栏 **L6 精确失败**（URL 残留 `tab=red`），新增 e2e 在 `not.toHaveURL(/tab=/)` 处精确失败；恢复后 13/13 + 94/94 |
+
+过程如实记录：一次 `npm run build` 因 shell 目录跳到仓库根而报 ENOENT、改动没编译，
+随后的部署与审计仍是旧镜像；重新在 webui-react 目录严格构建部署后才得到 `tab=red`
+清理生效的证据。临时护栏的「Dashboard 入口文案」在页面当前状态不渲染，改为
+「渲染时才校验」后 13/13，属验证脚本可发现性假设，不是产品缺陷。
+
+### 本批边界（如实记录）
+
+- 历史文档批次中关于 RED 面板的记录保留不动，本批只记移除与复核。
+- DashboardPage 的「Metrics — 面板网格」入口在当前页面状态下未渲染，本批只核对
+  源码文案与 `navigate('/metrics')` 目标，未实测点击；`View Metrics` 入口已实测。
+- `DRILLDOWN.tab` 常量仍被 OpsConfig 域切换与 Metrics 视图切换使用，未删；
+  `toTraces` 仍被 TraceDetail 使用，未删。
+- `service` 状态仍从 URL `service` 初始化并作为 Dashboard 面板的 Service 变量；
+  `toMetrics` 复用这一点预填变量，`buildDrilldown` 的 referer 语义未改。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

@@ -17,7 +17,7 @@ export const DRILLDOWN = {
   traceID: 'traceID',
   service: 'service',
   lookback: 'lookback',
-  /** RED 图表点下钻携带的绝对起止时间（Unix ms） */
+  /** 图表点下钻携带的绝对起止时间（Unix ms） */
   start: 'start',
   end: 'end',
   /** 精确到预设或 custom_<start>_<end> 的时间范围，刷新后优先于 lookback */
@@ -50,7 +50,7 @@ export function buildDrilldown(path: string, params: DrilldownParams = {}, from?
   return qs ? `${path}?${qs}` : path;
 }
 
-/** RED 图表点下钻的 start/end 转成与 useTimeRange 一致的 custom 范围编码。 */
+/** 图表点下钻的 start/end 转成与 useTimeRange 一致的 custom 范围编码。 */
 export function customRangeFromParams(params: URLSearchParams): string | null {
   const start = Number(params.get(DRILLDOWN.start));
   const end = Number(params.get(DRILLDOWN.end));
@@ -74,9 +74,9 @@ export const toTraceDetail = (traceID: string, from?: string | null) =>
 export const toTraces = (opts: { service?: string; lookback?: string }, from?: string | null) =>
   buildDrilldown('/traces', { [DRILLDOWN.service]: opts.service, [DRILLDOWN.lookback]: opts.lookback }, from);
 
-/** Trace 详情 → RED 指标面板。 */
-export const toMetricsRED = (service: string, from?: string | null) =>
-  buildDrilldown('/metrics', { [DRILLDOWN.tab]: 'red', [DRILLDOWN.service]: service }, from);
+/** Trace 详情 → Metrics 面板网格，按 service 预填变量。 */
+export const toMetrics = (service: string, from?: string | null) =>
+  buildDrilldown('/metrics', { [DRILLDOWN.service]: service }, from);
 
 /** 服务列表 → 动态增强工作台。 */
 export const toInstrumentation = (appID: string, serviceName: string, from?: string | null) =>
