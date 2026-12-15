@@ -2923,7 +2923,8 @@ test('遗漏处一致性：App 抽屉、窄屏页头与预览卡失败态', asyn
   await page.keyboard.press('Enter');
   const dialog = page.locator('[role="dialog"][aria-modal="true"]');
   await expect(dialog).toBeVisible();
-  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')),
+    { timeout: 5_000 }).toBe(true);
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
@@ -3087,4 +3088,50 @@ test('偏好跨标签、侧栏小字与深色图表配色', async ({ page, conte
     return n;
   });
   expect(bright).toBeGreaterThan(20);
+});
+
+test('图表 tooltip 转义后端序列名且主题可当场切换', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.addInitScript(() => { (window as unknown as { __xss: string[] }).__xss = []; });
+  const payload = '<img src=x onerror="window.__xss.push(\'XSS-FIRED\')">';
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [
+        { metric: 'go_goroutines', labels: { __name__: 'go_goroutines', job: 'vm-self', evil: payload },
+          values: [{ timeUnixMilli: String(now - 120000), value: 1 }, { timeUnixMilli: String(now - 60000), value: 2 }, { timeUnixMilli: String(now), value: 3 }] },
+        { metric: 'other', labels: { __name__: 'other' },
+          values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 6 }] },
+      ] }) });
+  });
+  await page.goto('/ui/metrics?tab=query');
+  const canvas = page.locator('[data-slot="panel-card"] canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 10_000 });
+  const box = await canvas.boundingBox();
+  if (box) {
+    for (const f of [0.4, 0.5, 0.6]) {
+      await page.mouse.move(box.x + box.width * f, box.y + box.height * 0.5);
+      await page.waitForTimeout(300);
+    }
+  }
+  expect(await page.evaluate(() => (window as unknown as { __xss: string[] }).__xss)).toEqual([]);
+  expect(await page.locator('img[src="x"]').count()).toBe(0);
+  await expect(page.locator('[data-slot="chart-legend-stats"] .truncate').first()).toContainText('<img');
+
+  // 主题切换当场重建图表 option（不刷新页面）
+  const brightPixels = () => page.evaluate(() => {
+    const c = document.querySelector('[data-slot="panel-card"] canvas')!;
+    const im = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < im.length; i += 4 * 37) {
+      if (im[i + 3] < 10) continue;
+      if ((im[i] * 0.2126 + im[i + 1] * 0.7152 + im[i + 2] * 0.0722) / 255 > 0.85) n++;
+    }
+    return n;
+  });
+  const before = await brightPixels();
+  await page.getByRole('button', { name: /Toggle theme|Switch to dark|Switch to light/ }).first().click();
+  await expect(page.locator('html.dark')).toBeVisible();
+  await expect.poll(() => brightPixels(), { timeout: 5_000 }).toBeGreaterThan(before + 10);
 });

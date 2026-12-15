@@ -43,6 +43,18 @@ function chartAxisStyles(dark: boolean) {
   };
 }
 
+/** tooltip 用 HTML formatter，后端返回的序列名必须先转义。 */
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** inline style 里的颜色只接受已知格式，避免从数据注入 CSS。 */
+function safeColor(color: unknown): string {
+  const c = String(color ?? '');
+  return /^#[0-9a-fA-F]{3,8}$|^rgba?\([0-9.,%\s]+\)$/.test(c) ? c : '#5470c6';
+}
+
 /** Tooltip / legend / zoom colors follow the shell theme, not a fixed light palette. */
 function chartTextColors(dark: boolean) {
   return {
@@ -120,9 +132,9 @@ export function buildTimeSeriesOption(params: {
       for (const p of items) {
         const val = yAxisFormatter(p.value[1]);
         html += `<div style="display:flex;align-items:center;gap:6px;margin:2px 0;font-size:12px">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color};flex-shrink:0"></span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px">${p.seriesName}</span>
-          <span style="font-weight:600;font-variant-numeric:tabular-nums">${val}</span>
+          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${safeColor(p.color)};flex-shrink:0"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px">${escapeHtml(String(p.seriesName ?? ''))}</span>
+          <span style="font-weight:600;font-variant-numeric:tabular-nums">${escapeHtml(String(val))}</span>
         </div>`;
       }
       return html;

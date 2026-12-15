@@ -4335,3 +4335,63 @@ p1 切换后 p2 的下拉值与 `app_id` 都跟着变）；面板徽标/Stat 小
 - 图表主题取自 `useThemeContext`，组件必须处在 `ThemeProvider` 内（当前所有页面满足）；
   未做 ECharts 实例级的主题热切换，只让 option 随主题重建。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十七批：严苛复核与图表 tooltip 的安全修复
+
+### 起因
+
+先复核上批"只实现未实测"的边界：主题**当场**切换（而非以 dark 启动）、
+详情布局偏好的跨标签实测、自动刷新与手动查询并发；再往未审处挖：
+自动刷新与单卡重试并发、图表 tooltip 对后端序列名的处理、以及跨页文案清单。
+
+**经得起检查的如实记录**：主题切换当场重绘 canvas（亮像素 0→82→0，可来回切）；
+详情布局 p1 切 bottom 后 p2 的抽屉也变成底部分栏；自动刷新 + 手动 Run/Refresh
+并发 1+3 次请求后 UI 稳定（`Found 1 series`、`aria-busy=0`、无错误）；
+自动刷新 + 单卡重试并发 13 个请求后 12 张预览卡全部恢复、无残留错误卡；
+`Found N series` / `Showing N traces` / `共 N 条日志` 三种说法与各自视图语义一致
+（Traces 是采样上限，详见第 57 批），不算不一致。
+
+挑出的一处真问题（安全）：
+
+| 现象 | 真实证据 |
+|---|---|
+| 图表 tooltip 的 HTML formatter 未转义后端序列名 | 注入 `labels.evil = '<img src=x onerror="window.__xss.push(\'XSS-FIRED\')">'` 后，`seriesName` 变成 `go_goroutines{..., evil="<img ...>"}`；hover 图表时 `window.__xss` 收到 `XSS-FIRED`、DOM 出现 `img[src=x]` —— formatter 直接 `${p.seriesName}` 拼进 HTML；inline style 里的 `${p.color}` 也未校验 |
+
+### 改动
+
+- `chartTheme.ts` 增加局部 `escapeHtml`（`& < > " '`）：tooltip formatter 对
+  `p.seriesName` 与格式化后的值先转义再拼接；增加 `safeColor` 只接受
+  `#hex` / `rgb()/rgba()` 形式的颜色，否则回退到默认色，避免从数据注入 CSS。
+- 新增 e2e 护栏：恶意序列名不执行脚本、不产生 `img[src=x]`、图例统计仍以文本显示
+  原始串，并验证主题切换当场重建图表 option。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **97/97 通过**（96 + 新增 tooltip 转义与主题即时切换护栏） |
+| 真实页面护栏 | **4/4**：主题当场重绘且可切回、详情布局偏好跨标签同步、刷新并发无竞态且关闭后停止、恶意序列名不执行脚本 |
+| 回归护栏 | 偏好/主题 9/9、刷新覆盖 10/10、RED 移除 13/13、遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把 formatter 改回未转义，严格重建 + 重新部署后：护栏 **Q4 精确失败**（`XSS-FIRED` ×3、出现 `img[src=x]`），新增 e2e 在 `expect(__xss).toEqual([])` 处精确失败；恢复后 4/4 + 97/97 |
+
+过程如实记录：一次 `npm run build` 因 shell 目录跳到仓库根报 ENOENT、改动没编译，
+随后部署仍是旧镜像；重新在 webui-react 目录构建部署后才生效。
+负向扰动已部署，但新护栏的 hover 因 mock 只给 2 个数据点没命中 tooltip，
+一度没复现；对齐为 3 个点并在多个 x 位置 hover 后才得到精确失败。
+全套 e2e 里 App 抽屉的焦点断言偶发早于 `requestAnimationFrame`，改为
+`expect.poll` 等待后稳定，属测试时序问题而非产品缺陷。
+另一次诊断发现 `chartTheme.ts` 被 Vite 抽到共享 `TimeSeriesChart-*.js` 动态 chunk，
+仅比对 `index.html` 的入口 assets 不足以证明动态 chunk 已更新，需直接读取该 chunk 内容核对。
+
+### 本批边界（如实记录）
+
+- 只加固了 tooltip formatter 与 inline 颜色；图例统计的序列名走 React 文本节点，
+  本就安全；`escapeHtml` 是 `chartTheme.ts` 的局部函数，未抽成公共工具。
+- ECharts tooltip 仍用 `renderMode: 'html'`（未切换到 `richText`）；axis/dataZoom
+  的 formatter 不接受后端字符串，未加额外转义。
+- `safeColor` 只做格式白名单，不校验颜色是否来自当前色板；阈值线颜色仍由调用方传入。
+- 自动刷新与单卡重试的并发只做了行为复核（13 请求 / 12 卡恢复），未改 `seq` 语义；
+  中英混排文案、`refreshKey` 清空整份缓存等沿用前批边界。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
