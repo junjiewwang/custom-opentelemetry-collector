@@ -3770,8 +3770,26 @@ test('语义色徽标与链接在深浅色下都可读', async ({ page }) => {
     const color = await service.evaluate(e => getComputedStyle(e).color);
     expect(color).toBe(mode === 'dark' ? 'rgb(147, 197, 253)' : 'rgb(29, 78, 216)');
   }
+  // 这里的 traces 徽标断言改用受控夹具，不依赖真实后端当时是否有 customcol 数据
+  const nowNano = Date.now() * 1_000_000;
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"name":"customcol"}]}' });
+    }
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [{ traceId: '33ba5994b83a3a7ef81dc642345e24', spans: [
+          { spanId: 's1', name: 'GET /health', startTimeUnixNano: String(nowNano), endTimeUnixNano: String(nowNano + 1e8), serviceName: 'customcol' },
+          { spanId: 's2', parentSpanId: 's1', name: 'child', startTimeUnixNano: String(nowNano + 2e7), endTimeUnixNano: String(nowNano + 8e7), serviceName: 'customcol' },
+        ] }], total: 1 }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
   await page.goto('/ui/traces?service=customcol');
   const tag = page.locator('span[title*="spans"]').first();
+  // 该分支读真实后端数据，等结果行出现再量徽标，避免数据晚到造成一次性超时
+  await expect.poll(() => tag.count(), { timeout: 15_000 }).toBeGreaterThan(0);
   await expect(tag).toBeVisible();
   const tagRatio = await tag.evaluate(e => {
     const lum = (c: string) => {
@@ -4591,4 +4609,132 @@ test('Instance Tasks 页签小字与状态色可读', async ({ page }) => {
     expect(d.fails).toEqual([]);
     expect(d.sw).toBeLessThanOrEqual(d.iw);
   }
+});
+
+/** Storage 页夹具，可覆盖按天用量/索引列表的畸形响应。 */
+const STORAGE_STATUS = { provider: 'elasticsearch', version: '8.12.1', enabled: true, indices: [] as unknown[] };
+const STORAGE_HEALTH = { healthy: true, latency_ms: 12 };
+const STORAGE_DISK = { totalBytes: 1e12, usedBytes: 4.2e11, availableBytes: 5.8e11 };
+const STORAGE_DAILY = { points: Array.from({ length: 7 }, (_, i) => ({ date: '2026.12.' + (10 + i),
+  bySignal: { traces: 1000 + i, metrics: 500 + i, logs: 2000 + i },
+  byApp: { 'app-1': 1000 + i, 'app-2': 2000 + i } })) };
+async function mockStorage(page: Page, overrides: { daily?: unknown; status?: unknown; disk?: unknown } = {}) {
+  await page.route('**/api/v2/observability/admin/disk-usage**', route =>
+    new URL(route.request().url()).pathname.includes('/daily')
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(overrides.daily ?? STORAGE_DAILY) })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(overrides.disk ?? STORAGE_DISK) }));
+  await page.route('**/api/v2/observability/admin/status**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(overrides.status ?? STORAGE_STATUS) }));
+  await page.route('**/api/v2/observability/admin/health**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_HEALTH) }));
+  await page.route('**/api/v2/apps**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-1","name":"alpha"}],"total":1}' }));
+}
+
+/** 畸形按天用量/索引列表不再整页白屏，非法 JSON 给中文可操作文案。 */
+test('Storage 畸形数据不白屏且错误文案为中文', async ({ page }) => {
+  await signIn(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  let shape: unknown = STORAGE_DAILY;
+  // mockStorage 先注册；Playwright 路由后注册优先，动态 daily 路由放在后面覆盖。
+  await mockStorage(page);
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: typeof shape === 'string' ? shape : JSON.stringify(shape) }));
+  for (const s of [{}, null, [], { points: null }, { points: 'oops' }, { points: {} },
+    { points: [null] }, { points: [{}] }, { points: [{ date: null, bySignal: 'oops', byApp: [] }] }] as unknown[]) {
+    shape = s;
+    await page.goto('/ui/storage');
+    await expect(page.getByRole('button', { name: '刷新' })).toBeVisible({ timeout: 15_000 });
+    expect(await page.locator('body').innerText()).not.toContain('页面加载失败');
+    expect(await page.locator('[role="alert"]').count(), JSON.stringify(s)).toBe(0);
+  }
+  shape = '{not json';
+  await page.goto('/ui/storage');
+  const banner = page.locator('[role="alert"]').filter({ hasText: '按天用量加载失败，请重试' });
+  await expect(banner).toBeVisible({ timeout: 15_000 });
+  expect(await banner.textContent()).not.toMatch(/JSON|Failed to load|ERR_/);
+  await banner.getByRole('button', { name: '关闭' }).click();
+  await expect(banner).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+/** 磁盘接口失败时占位符达 AA，深浅色小字与窄屏几何都不退化。 */
+test('Storage 占位符对比度与深浅色窄屏几何', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await mockStorage(page);
+  let failDisk = true;
+  await page.route('**/api/v2/observability/admin/disk-usage**', route => {
+    if (new URL(route.request().url()).pathname.includes('/daily')) return route.continue();
+    return failDisk
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-disk"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_DISK) });
+  });
+  const contrast = () => page.evaluate(() => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element) => {
+      let n: Element | null = e;
+      while (n) {
+        const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+        n = n.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    return [...document.querySelectorAll('span,button,p,div,td,th')]
+      .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+      .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+        const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+      .filter(r => r < 4.5);
+  });
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/storage');
+    await expect(page.getByRole('button', { name: '刷新' })).toBeVisible({ timeout: 15_000 });
+    expect(await contrast()).toEqual([]);
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(sw).toBeLessThanOrEqual(width);
+  }
+  await page.evaluate(() => localStorage.setItem('userTheme', 'light'));
+  await page.goto('/ui/storage');
+  await expect(page.getByRole('button', { name: '刷新' })).toBeVisible({ timeout: 15_000 });
+  expect(await contrast()).toEqual([]);
+  failDisk = false;
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByText('391.2 GB / 931.3 GB')).toBeVisible({ timeout: 15_000 });
+});
+
+/** 应用筛选/时间范围/刷新与深色错误横幅的既有交互不退化。 */
+test('Storage 筛选交互与深色错误横幅语义令牌', async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+  await mockStorage(page);
+  let dailyCalls = 0, dailyFail = true;
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => {
+    dailyCalls += 1;
+    return dailyFail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-daily"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_DAILY) });
+  });
+  await page.goto('/ui/storage');
+  const banner = page.locator('[role="alert"]').filter({ hasText: 'boom-daily' });
+  await expect(banner).toBeVisible({ timeout: 15_000 });
+  expect(await banner.evaluate(e => getComputedStyle(e).borderColor)).toBe('rgb(153, 27, 27)');
+  expect(await banner.evaluate(e => getComputedStyle(e).color)).toBe('rgb(252, 165, 165)');
+  await banner.getByRole('button', { name: '关闭' }).click();
+
+  const before = dailyCalls;
+  await page.getByRole('button', { name: '14 天' }).click();
+  await expect.poll(() => dailyCalls, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(await page.getByRole('button', { name: '14 天' }).getAttribute('aria-pressed')).toBe('true');
+  await expect(page.getByRole('combobox', { name: 'Filter by app' })).toBeVisible();
+  dailyFail = false;
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
 });

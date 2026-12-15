@@ -6056,3 +6056,86 @@ builder cache 回收 10.1GB；`/data1` 28%（677G 可用），Ingress 200、pod 
 - 共享 `ToastContext` 仍无 `role=alert`/`aria-live`；本批只改 Instances 的中文文案。
 - 其它页面残留的 `text-ink-faint` 沿用既有口径；Tempo 兼容端点、后端参数、
   存储键与 API 契约未动；没有新增功能。
+
+## 第九十批：Storage 页畸形数据不白屏与失败文案/占位符收敛
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"换到 **Storage 管理页**。用
+`/tmp/b95-audit.mjs`、`/tmp/b95-malformed.mjs`、`/tmp/b95-status.mjs`、
+`/tmp/b95-contrast.mjs` 在真实 Ingress 注入 10 组畸形按天用量、5 组畸形状态/索引、
+磁盘接口 500 与合法数据，按 390/768/1600 三档视口、深浅两套主题审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 畸形按天用量**整页白屏** | `{}`/`[]`/`{points:null}`/`{points:"oops"}`/`{points:{}}`/`{points:[null]}` 六组 → `DailyUsageSection` 里 `data.points.length` 抛 `TypeError`，错误边界「页面加载失败」、`bodyLen:55`、canvas 0 |
+| 畸形索引列表同样白屏 | `indices:"oops"`/`[null]`/`[{}]`/`[{name,signal}]` 四组 → `indices.map is not a function` 或 `docsCount.toLocaleString` 抛错；`formatBytes(undefined)` 还会在页面上写 `NaN undefined` |
+| 非法 JSON 暴露解析细节 | `{not json` → 错误横幅「按天用量加载失败：Expected property name or '}' in JSON at position 1 ...」 |
+| 磁盘接口失败时占位符/关闭按钮不达 AA | `—` 占位符 `text-ink-faint` 2.56（暗色 3.07）；共享 `ErrorBanner` 的「关闭」ghost 按钮 `text-ink-muted` 在红底上 4.35（暗色 3.91） |
+| 经得起检查的部分 | 合法数据在三档视口/深浅色均 0 处对比度失败、0 处溢出；概览卡随视口自适应；`[aria-label="Filter by app"]`、3 个 `aria-pressed` 时间范围按钮、深色错误横幅 `danger-800`/`danger-300`、关闭与刷新、后端 500 错误信封可读文案、`Loading...` 加载态均正常 |
+
+### 改动
+
+- `src/pages/StorageAdminPage.tsx`：`loadDailyUsage` 只接受 `Array.isArray(resp.points)`
+  的响应并过滤非对象采样点，`DailyUsageSection` 的 `series` 再加一层形状校验；
+  `loadData` 归一化 `status.indices`/`apps` 数组，索引表用 `Array.isArray` 守卫与
+  `Number(idx.docsCount ?? 0)`；按天用量/存储状态失败只外显后端错误信封的可读
+  `message`，客户端解析/网络异常统一「按天用量加载失败，请重试」/「存储状态加载失败，请重试」；
+  横幅直接渲染最终文案；磁盘占位符 `text-ink-faint`→`text-ink-muted`。
+- `src/types/storage.ts`：`formatBytes` 对非有限/负值返回 `—`，`0` 仍是 `0 B`。
+- `src/components/ui/error-banner.tsx`：关闭按钮 `text-danger-700 dark:text-danger-300`
+  与危险色 hover，跟横幅正文同色且达 AA（共享外壳）。
+- `tests/verify.spec.ts`：新增 3 例（畸形数据不白屏与中文文案、占位符/深浅色窄屏对比度、
+  筛选交互与深色横幅），并把第 81 批语义徽标用例的 traces 分支改为受控夹具，
+  共 140 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 正向 `StorageAdminPage-CZ_7SAit.js` 含「按天用量加载失败，请重试」；扰动版 `StorageAdminPage-zA-OXiPi.js` 为 0 且含 `Failed to load daily storage usage` 1 命中 |
+| Playwright（Ingress） | **140/140 通过**（137 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b95-verify.mjs` | **7/7**：U1 9 组畸形按天数据不白屏 + 非法 JSON 中文文案；U2 5 组畸形索引不白屏/无 NaN；U3 深浅色小字/占位符/关闭按钮达 AA；U4 三档视口深浅色无溢出；U5 后端错误信封仍可读 + 深色横幅令牌 + 关闭/重试；U6 应用筛选/时间范围/刷新；U7 窄屏加载态与合法数据恢复 |
+| 回归护栏（21 个） | 第 61 批 9/9、72 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓懒 chunk 确认扰动上线：
+
+- 护栏 **4/7**：U1 精确复现 6 组 `data.points.length` 白屏（`len:55`、错误边界）；
+  U2 复现 `indices.map is not a function`；U3 复现 `—` 2.56 与「关闭」4.35。
+  U4–U7 是按设计保留的回归检查（几何/错误信封/交互/加载态），通过不算扰动失效。
+- 定向 e2e **2 failed**：畸形数据与占位符对比度两例各红一次；「筛选交互」用例
+  检查的是既有交互与横幅令牌，按预期仍通过。
+- 恢复后：护栏 7/7、21 个回归护栏、Playwright **140/140**、assets 一致、
+  懒 chunk 回到 `StorageAdminPage-CZ_7SAit.js`、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版把通配 `**/disk-usage**` 路由注册在 `/daily` 之后，Playwright 后注册优先，
+  把 disk 对象喂给了按天接口并触发白屏；调整顺序后拿到合法基线。**这次假象反过来
+  暴露了真实缺陷**（畸形响应不设防），随后用 10 组形状矩阵专门验证，不算负向结果。
+- e2e 第一版同样因 `mockStorage` 覆盖动态 daily 路由而没出现期望横幅；把通用 mock
+  放前面、动态路由放后面后 3/3。
+- 全量 e2e 两次被第 81 批「语义色徽标」用例的 traces 分支绊住：它读真实后端
+  `customcol` 数据，单测重跑 1/1 但全量时 `span[title*="spans"]` 15s 内不出现。
+  按环境数据 flake 处理，改为受控 traces 夹具，全量 140/140；未改产品代码。
+- 护栏 U3 一开始把注入 500 的默认 console error 当成失败，过滤预期错误后 7/7。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B，minikube image 0B、
+builder cache 回收 10.11GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 畸形数据一律降级为空/过滤后的序列或空列表，用既有 `No data`/`—` 表达；
+  不猜测后端意图、不插值修复、不发额外请求。
+- 后端错误信封的 `message` 与 503「存储管理不可用」分支不变；`Loading...`
+  沿用图表既有英文加载文案；`TimeSeriesChart` 本身未改。
+- 共享 `ErrorBanner` 只改关闭按钮颜色；其它调用方的横幅正文契约不变。
+- 没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动；没有新增功能。

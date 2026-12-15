@@ -18,7 +18,10 @@ export function ErrorBanner({ children, onDismiss, dismissLabel = '关闭' }: Er
     >
       <span>{children}</span>
       {onDismiss && (
-        <Button variant="ghost" size="sm" onClick={onDismiss}>{dismissLabel}</Button>
+        <Button variant="ghost" size="sm" onClick={onDismiss}
+          className="text-danger-700 hover:bg-danger-100 hover:text-danger-800 dark:text-danger-300 dark:hover:bg-danger-900/40 dark:hover:text-danger-200">
+          {dismissLabel}
+        </Button>
       )}
     </div>
   );

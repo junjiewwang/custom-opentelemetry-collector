@@ -85,10 +85,16 @@ export default function StorageAdminPage() {
       }
 
       // 可选接口失败时仍保留已拿到的数据，但错误必须可见。
-      if (statusRes.status === 'fulfilled') setStatus(statusRes.value);
+      // 索引列表先做形状归一化，畸形响应用空列表表达而非整页白屏。
+      if (statusRes.status === 'fulfilled') {
+        const s = statusRes.value;
+        setStatus(s && typeof s === 'object'
+          ? { ...s, indices: Array.isArray(s.indices) ? s.indices.filter(i => i && typeof i === 'object') : [] }
+          : null);
+      }
       if (healthRes.status === 'fulfilled') setHealth(healthRes.value);
       if (diskRes.status === 'fulfilled') setDiskUsage(diskRes.value);
-      if (appsRes.status === 'fulfilled') setApps(appsRes.value);
+      if (appsRes.status === 'fulfilled') setApps(Array.isArray(appsRes.value) ? appsRes.value : []);
       setAvailable(true);
 
       // allSettled 本身不会 reject，显式把首个失败交给 catch 统一处理，避免静默吞错。
@@ -96,7 +102,7 @@ export default function StorageAdminPage() {
       if (failure?.status === 'rejected') throw failure.reason;
     } catch (err: unknown) {
       const e = err as { message?: string };
-      setError(e.message || 'Failed to load storage status');
+      setError(e.message || '存储状态加载失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -118,10 +124,17 @@ export default function StorageAdminPage() {
         end: end.toISOString(),
         appId: selectedAppId || undefined,
       });
-      setDailyData(resp);
+      // 只有形状合规的按天用量才进入图表，畸形响应用空态表达而非整页白屏。
+      setDailyData(resp && Array.isArray(resp.points)
+        ? { ...resp, points: resp.points.filter(p => p && typeof p === 'object') }
+        : null);
     } catch (err: unknown) {
-      // 可选接口失败也要可见，否则图表长期为空且无任何提示。
-      setDailyError((err as { message?: string }).message || 'Failed to load daily storage usage');
+      // 客户端解析/网络异常与客户端生成的 Request failed 都不把技术细节推给用户。
+      const e = err as { status?: number; message?: string };
+      const readable = typeof e.status === 'number' && e.message && e.message !== 'Request failed';
+      setDailyError(readable && e.message
+        ? `按天用量加载失败：${e.message}`
+        : '按天用量加载失败，请重试');
     } finally {
       setDailyLoading(false);
     }
@@ -206,7 +219,7 @@ export default function StorageAdminPage() {
       {error && <ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner>}
       {dailyError && (
         <ErrorBanner onDismiss={() => setDailyError('')}>
-          按天用量加载失败：{dailyError}
+          {dailyError}
         </ErrorBanner>
       )}
 
@@ -245,7 +258,7 @@ export default function StorageAdminPage() {
               <p className="mt-1.5 text-xs text-ink-muted">可用 {formatBytes(diskUsage.availableBytes)}</p>
             </>
           ) : (
-            <p className="mt-2 text-ink-faint">—</p>
+            <p className="mt-2 text-ink-muted">—</p>
           )}
         </Card>
       </div>
@@ -280,7 +293,7 @@ export default function StorageAdminPage() {
       />
 
       {/* Indices Table */}
-      {status?.indices && status.indices.length > 0 && (
+      {Array.isArray(status?.indices) && status.indices.length > 0 && (
         <Card className="overflow-hidden">
           <CardHeader>
             <CardTitle>索引列表</CardTitle>
@@ -303,7 +316,7 @@ export default function StorageAdminPage() {
                       <td className="px-5 py-2.5 font-mono text-xs text-ink">{idx.name}</td>
                       <td className="px-5 py-2.5"><SignalBadge signal={idx.signal} /></td>
                       <td className="px-5 py-2.5 text-right font-mono text-xs text-ink-soft">
-                        {idx.docsCount.toLocaleString()}
+                        {Number(idx.docsCount ?? 0).toLocaleString()}
                       </td>
                       <td className="px-5 py-2.5 text-right font-mono text-xs text-ink-soft">
                         {formatBytes(idx.sizeBytes)}
@@ -345,17 +358,18 @@ function DailyUsageSection({ data, loading, rangeDays, onRangeChange, appName, a
   }, [apps]);
 
   const series: ChartSeries[] = useMemo(() => {
-    if (!data || data.points.length === 0) return [];
+    if (!data || !Array.isArray(data.points) || data.points.length === 0) return [];
+    const points = data.points.filter(p => p && typeof p === 'object');
 
     if (appName) {
       // Specific App → one line per signal
       const signals = ['trace', 'metric', 'log'];
       return signals
-        .filter(signal => data.points.some(p => (p.bySignal?.[signal] ?? 0) > 0))
+        .filter(signal => points.some(p => (p.bySignal?.[signal] ?? 0) > 0))
         .map(signal => ({
           name: `${appName} - ${signal}`,
           labels: {},
-          data: data.points.map(p => ({
+          data: points.map(p => ({
             time: new Date(p.date).getTime(),
             value: p.bySignal?.[signal] ?? 0,
           })),
@@ -364,11 +378,11 @@ function DailyUsageSection({ data, loading, rangeDays, onRangeChange, appName, a
 
     // All Apps → one line per app (show as "appId (名称)")
     const appIds = new Set<string>();
-    data.points.forEach(p => Object.keys(p.byApp || {}).forEach(id => appIds.add(id)));
+    points.forEach(p => Object.keys(p.byApp || {}).forEach(id => appIds.add(id)));
     return Array.from(appIds).sort().map(appId => ({
       name: appNameMap[appId] ? `${appId} (${appNameMap[appId]})` : appId,
       labels: {},
-      data: data.points.map(p => ({
+      data: points.map(p => ({
         time: new Date(p.date).getTime(),
         value: p.byApp?.[appId] ?? 0,
       })),
