@@ -5516,3 +5516,89 @@ Ingress 200、pod 就绪。
 - 只审计 `metrics/query_range` 的响应形状；其它端点（名称/标签/应用列表等）
   沿用前批边界。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第八十四批：请求超时的中文可操作文案，与网络失败体验一致
+
+### 起因
+
+继续严苛，把"异常数据"换成**异常网络**。先用 `/tmp/b88-audit.mjs` 审计快速交互：
+连续 Run Query、慢请求之后立刻改指标、切 tab 后返回，竞态均由最后一次提交胜出，
+没有发现缺陷。再用 `/tmp/b89-audit.mjs` 向真实 Ingress 页面注入两种网络失败：
+
+| 现象 | 证据 |
+|---|---|
+| 断网（`route.abort('failed')`）已是中文可操作文案 | 「查询结果无法解析，请重试」+「重试查询」，无 `data-request-id`，点重试后 `Found 1 series`（第 83 批的收益） |
+| 真实等待 30s 客户端超时却是英文 | 错误横幅「查询失败**Request timeout**重试查询」，`data-request-id` 为客户端 UUID、`title` 为「请求 ID: …」；中文界面里同一类失败给出两种口径 |
+
+超时路径仍保留排查线索且 `aria-busy` 归零、重试可恢复，问题只在文案不一致。
+
+### 改动
+
+- `src/api/client.ts`：`DEFAULT_TIMEOUT_MS` 触发的 `ApiError` 文案由
+  `Request timeout` 改为 `请求超时，请重试`；其余（`status: 0`、客户端 `requestId`、
+  `data-request-id`/`title`、超时时长）一律不动。
+- `tests/verify.spec.ts`：新增 1 例「网络失败使用中文可操作文案且能重试恢复」
+  （断网注入 → 断言中文文案、无 `Failed to fetch`/`Request timeout`、`aria-busy` 0、
+  重试恢复），共 120 例。30s 真实超时由本批护栏覆盖，不塞进常驻 e2e 拖慢套件。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 部署扰动证据 | `index-Bspn52N6.js`：`请求超时，请重试` 1 命中、`Request timeout` 0 命中；懒 chunk 集合 `MetricsPage-C2xklfjb.js`、`LogsPage-CTL6oPoB.js`、`TracesPage-7QBGsW_R.js` 与本地 `dist/assets` 完全一致 |
+| Playwright（Ingress） | **120/120 通过**（119 + 新增 1 例） |
+| 真实页面护栏 `/tmp/b89-verify.mjs` | **3/3**：P1 断网中文文案 + 重试恢复；P2 真实挂起 35s 触发 30s 客户端超时 → 中文文案、无英文、`aria-busy` 0、`data-request-id`/`title` 仍在、重试后 `Found 1 series`；P3 慢请求竞态由最后一次提交胜出 |
+| 回归护栏（15 个） | 第 72 批 6/6、73 4/4、74 4/4、75 4/4、76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3 均无退化 |
+| Go 测试（12 包 ok、16 行）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把 `src/api/client.ts` 精确退回上一批实现（保留新用例），
+严格重建 + 重新部署，抓入口 chunk 确认扰动上线（`index-Dt-WXmqi.js`：
+`Request timeout` 1 命中、中文 0 命中）：
+
+- 护栏 **2/3**：P2 在文案断言处精确失败，
+  `alerts:["Request timeout","查询失败Request timeout重试查询"]`、无中文超时文案；
+  P1（第 83 批既有行为）与 P3（竞态）按预期仍通过，不算扰动失效。
+- 新增 e2e 用例不覆盖 30s 真实超时，故负向镜像上该用例仍通过；本批的负向证据
+  是护栏 P2，不把"用例没红"写成"用例红了"。
+
+恢复阶段 `make MINIKUBE=1 docker-build` 连续 3 次被 Docker Hub 429 挡住
+（`golang:1.25-bookworm` 的 metadata HEAD），**没有把失败当成通过**：`npm run build`
+重跑成功，随后按内容一致性复用此前已构建且已验证的悬空正向镜像
+`da49cf7e7786`（22:24 构建）——镜像内 Go embed 的二进制中
+`请求超时，请重试` 1 命中 / `Request timeout` 0 命中，入口 `index-Bspn52N6.js`、
+CSS `index-5OmwvrB_.css` 与三个懒 chunk 名同当前 `dist` 逐一对齐；retag 后 pod
+`imageID` 为 `sha256:da49cf7e7786…`，Ingress assets 与 `dist/index.html` 再比对一致。
+即：本批恢复**没有**一次成功的 docker-build，靠的是可核验的镜像内容等价。
+
+恢复后重新验证：护栏 3/3、15 个回归护栏、Playwright **120/120**、入口 chunk
+中文 1 / 英文 0、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 护栏第一版想用 `p.clock.install/fastForward/runFor` 加速 30s 超时，实测无法驱动
+  客户端 `AbortController` 的真实超时（`/tmp/b89-clock.mjs` 无告警）；改为真实
+  `waitForTimeout(32000)`，这是工具口径错误，不算负向验证结果。
+- 检查镜像时先按"dist 作为独立文件"去 `find`，三次返回空；实际是 Go embed 进二进制，
+  改为在二进制里 grep 文案/chunk 名才拿到证据（同样是工具口径错误）。
+- shell 里 `$WEB/dist/ui/assets/*` 在 zsh 下 `no matches found`；产物目录是
+  `dist/assets`，`/ui/assets` 只是 URL 前缀，已改口径。
+- npm/e2e 与 Go/docs 分别锚定 `webui-react` 与仓库根目录，避免目录漂移。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 均 0B；minikube 清掉扰动镜像
+`sha256:391cc47b8558…`，builder cache 回收 **87.19GB**；`/data1` 28%（677G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 只统一文案；超时阈值仍 30s，客户端 `requestId` 与 `data-request-id`/`title`
+  排查线索、错误信封契约、重试动作均未改动。
+- 30s 真实超时只在 `/tmp/b89-verify.mjs` 护栏中验证，常驻 e2e 用断网注入覆盖
+  同类文案，避免每次全量套件多等 32s。
+- 只注入 `metrics/query_range`；其它端点、Tempo 兼容端点、后端查询参数、
+  存储键与 API 契约均未动；本批没有新增功能。

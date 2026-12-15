@@ -222,7 +222,7 @@ class ApiClient {
       return res.json() as Promise<T>;
     } catch (e) {
       if (controller.signal.aborted) {
-        const err: ApiError = { status: 0, message: 'Request timeout', requestId };
+        const err: ApiError = { status: 0, message: '请求超时，请重试', requestId };
         throw err;
       }
       throw e;

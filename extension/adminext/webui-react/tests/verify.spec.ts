@@ -3714,6 +3714,23 @@ test('畸形后端数据不白屏且错误信息不暴露 JS 异常', async ({ p
   await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
 });
 
+test('网络失败使用中文可操作文案且能重试恢复', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let fail = true;
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    fail ? route.abort('failed') : route.continue());
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  const error = page.locator('[data-slot="metric-query-error"]');
+  await expect(error).toContainText('查询结果无法解析，请重试');
+  expect(await error.textContent()).not.toMatch(/Request timeout|Failed to fetch|ERR_FAILED/);
+  await expect(page.locator('[aria-busy]')).toHaveCount(0);
+  fail = false;
+  await page.locator('[data-slot="metric-query-retry"]').click();
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+});
+
 test('语义色徽标与链接在深浅色下都可读', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
