@@ -401,7 +401,7 @@ export default function MetricsPage() {
                       <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-slot="metric-viz-switch">
                         {metricQuery.loading
                           ? <i className="fas fa-sync-alt fa-spin text-xs text-ink-faint" aria-label="更新中" />
-                          : <span className="text-xs text-ink-faint">{metricQuery.chartSeries.length} series</span>}
+                          : <span className="text-xs text-ink-muted">{metricQuery.chartSeries.length} series</span>}
                         {/* Viz 快捷切换只作用于图表；Table 模式下不展示这组无效按钮 */}
                         {queryFormat !== 'table' && (
                           <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5">
@@ -409,7 +409,7 @@ export default function MetricsPage() {
                               <button key={opt.value} type="button" data-viz={opt.value}
                                 aria-pressed={queryViz === opt.value}
                                 onClick={() => setQueryViz(opt.value)}
-                                className={`rounded-md px-2 py-1 text-[11px] ${queryViz === opt.value ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}>
+                                className={`rounded-md px-2 py-1 text-[11px] ${queryViz === opt.value ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
                                 {opt.label}
                               </button>
                             ))}

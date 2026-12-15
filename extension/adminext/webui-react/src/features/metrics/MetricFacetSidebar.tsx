@@ -34,7 +34,7 @@ export function MetricFacetSidebar({
               emptyText="暂无候选指标"
               maxVisible={20}
             />
-            <p className="text-[11px] leading-relaxed text-ink-faint">
+            <p className="text-[11px] leading-relaxed text-ink-muted">
               聚合函数、分组标签与填充策略在上方查询栏设置；指标较多时请用上方搜索框。
             </p>
           </div>

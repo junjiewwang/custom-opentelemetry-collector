@@ -5129,3 +5129,70 @@ Ingress 200、pod 就绪。
   Legend 只验证统计行归零，未覆盖 ECharts 内置图例的所有开关。
 - 自动刷新只测 5s 档 12 秒窗口；其它档位与长时间运行沿用前批边界。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十九批：Query 页窄屏布局与小字对比度的逐像素审计
+
+### 起因
+
+继续严苛，回到用户最在意的"页面布局、样式、交互"：在 390/768/1024/1600 四档视口
+实测 Query 编辑器的几何，并把页面里所有 ≤12px 的小字按 WCAG AA 4.5 逐一算对比度
+（`/tmp/b81-audit.mjs`、`/tmp/b81-detail.mjs`）。
+
+| 现象 | 证据 |
+|---|---|
+| 390px 下 FILL 列越出视口 | 高级行用固定 `w-44` ×2 + `flex-1` + `w-32`，没有换行；FILL 列 `left:395 → right:421`（视口 390），编辑器 `scrollWidth=404 / clientWidth=356` |
+| 7 处 Query 页小字对比度只有 2.56（浅色）/ 3.07（深色） | `WHERE service`、`GROUP BY labels`、`FILL`、`Examples:`、`Options`、模式提示、`3 series` 都是 `text-ink-faint`（`rgb(148,163,184)` / `rgb(100,116,139)`），低于 AA 4.5 |
+| 深色下 Builder/Code 激活态文字几乎看不清 | `text-primary-700` (`rgb(29,78,216)`) on 深色 `bg-surface` (`rgb(30,41,59)`)，对比度仅 **2.18** |
+| 侧栏/其它页面还有低对比小字 | 侧栏 `text-gray-500` on `bg-gray-900` 为 3.67、Traces facet 「显示更多」深色为 3.45 —— **不在本批范围**，如实记录 |
+
+### 改动
+
+- `src/features/metrics/components/MetricQueryPanel.tsx`：高级行改
+  `flex flex-wrap`，四列改 `w-full min-w-0 sm:w-44 / sm:flex-1 / sm:w-32`，
+  390px 纵向堆叠、≥640px 保持原单行布局；所有 `text-ink-faint` 小字改
+  `text-ink-muted`；激活态补 `dark:text-primary-200`。
+- `src/features/metrics/MetricFacetSidebar.tsx`：11px 说明文字同样改 `text-ink-muted`。
+- `src/pages/MetricsPage.tsx`：`N series` 改 `text-ink-muted`，Viz 激活按钮补
+  `dark:text-primary-200`。
+- `tests/verify.spec.ts`：新增 2 例（四档视口几何 + 390px 控件可用、两主题对比度与
+  深色激活态），共 114 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | `MetricsPage-Dr2fpkH7.js` 含 `sm:flex-1` / `text-ink-muted`；扰动后 `MetricsPage-CmVZjXQL.js` 命中 0 次 |
+| Playwright（Ingress） | **114/114 通过**（112 + 新增 2 例；`tests/baseline.ts` 的既有 `rgb(100,116,139)` 基线仍通过） |
+| 真实页面护栏 `/tmp/b81-verify.mjs` | **3/3**：四档视口 `scrollWidth<=clientWidth`、越界元素 0、`doc=vw`、FILL 在视口内；390px 填服务过滤/选 FILL 后 `svc`/`fill` 正常写回；两主题 7 处小字对比度均 ≥4.5（浅色 4.76 / 深色 5.71），深色激活态 `rgb(191,219,254)`、浅色仍是 `rgb(29,78,216)` |
+| 回归护栏 | 第 78 批 3/3、第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把三个源文件精确退回上一批实现（保留新用例），严格重建
++ 重新部署，抓懒 chunk 确认扰动上线（`sm:flex-1` 0 命中）：
+
+- 护栏 **1/3**：I1 精确复现 390px `sw=404/cw=356`、`beyond=3`、FILL `right=421`；
+  I2 精确复现 7 处 2.56 / 3.07 与深色激活态 `rgb(29,78,216)`（2.18）。
+  I1b（390px 控件写回 URL）按预期仍通过，不算扰动失效。
+- 新增 2 例 Playwright **2 failed**：视口几何断言与深色激活态颜色断言精确失败。
+
+恢复后重新验证：护栏 3/3、回归 3/3 + 3/3 + 3/3 + 4/4 + 3/3 + 4/4 + 4/4 + 4/4 + 6/6、
+Playwright **114/114**、assets 一致、懒 chunk 回到 `MetricsPage-Dr2fpkH7.js`。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 33%（630G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 只修 Query 页自身的小字与激活态；侧栏（`text-gray-500` 3.67）、
+  Traces facet「显示更多」深色（3.45）等其它页面/组件未动，留待后续逐处审计。
+- 窄屏只保证不越界与控件可用；390px 下高级行改为纵向堆叠会让编辑器变高，
+  没有做折叠/吸顶，也没有改主行（主行 `flex-1` 原本就能收缩）。
+- 对比度按"最近不透明祖先背景"计算并取 ≥4.5；未覆盖大字号 AA、
+  AAA 或非文本对比度（图标、边框）。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

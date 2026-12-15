@@ -3550,3 +3550,72 @@ test('Format=Table 隐藏不适用的 Legend/Viz 控件，切回图表后保留�
   await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveValue('hidden');
   await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz="bar"]')).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('390px 视口 Query 编辑器不越界且控件仍可用', async ({ page }) => {
+  await signIn(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+    await expect(page.locator('input[aria-label="指标名称"]')).toBeVisible();
+    const geometry = await page.evaluate(() => {
+      const editor = document.querySelector('[data-slot="metric-query-mode"]')?.parentElement;
+      const vw = document.documentElement.clientWidth;
+      const beyond = [...document.querySelectorAll('body *')].filter(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left >= 0 && r.right > vw + 1;
+      }).length;
+      return { sw: editor?.scrollWidth ?? 0, cw: editor?.clientWidth ?? 0, doc: document.documentElement.scrollWidth, vw, beyond };
+    });
+    expect(geometry.sw, `${width}px 编辑器内部横向溢出`).toBeLessThanOrEqual(geometry.cw);
+    expect(geometry.beyond, `${width}px 越出视口的元素`).toBe(0);
+    expect(geometry.doc).toBe(width);
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  await expect(page.locator('[aria-label="填充策略"]')).toBeInViewport();
+  await expect(page.locator('[aria-label="按标签分组"]')).toBeInViewport();
+  await page.locator('[aria-label="服务过滤"]').fill('customcol');
+  await page.locator('input[aria-label="指标名称"]').press('Enter');
+  await expect(page).toHaveURL(/svc=customcol/);
+});
+
+test('Query 页小字对比度与深色激活态达标', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  for (const mode of ['light', 'dark']) {
+    if (mode === 'dark') await page.addInitScript(() => localStorage.setItem('userTheme', 'dark'));
+    await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+    await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible();
+    const ratios = await page.evaluate(() => {
+      const lum = (c: string) => {
+        const [r, g, b] = (c.match(/[\d.]+/g) || ['0', '0', '0']).slice(0, 3).map(Number);
+        const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const bgOf = (e: Element) => {
+        let n: Element | null = e;
+        while (n) {
+          const c = getComputedStyle(n).backgroundColor;
+          if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c;
+          n = n.parentElement;
+        }
+        return 'rgb(255,255,255)';
+      };
+      const texts = ['WHERE service', 'GROUP BY labels', 'FILL', 'Options', 'Examples:', '自有 API 按 metric + labels 查询'];
+      const all = [...document.querySelectorAll('body *')].filter(e => {
+        const s = getComputedStyle(e);
+        return parseFloat(s.fontSize) <= 12 && e.children.length === 0 && e.textContent?.trim();
+      });
+      return texts.map(t => {
+        const e = all.find(x => x.textContent?.trim().startsWith(t));
+        if (!e) return { t, ratio: 0, color: '' };
+        const L1 = lum(bgOf(e)), L2 = lum(getComputedStyle(e).color);
+        return { t, ratio: (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05), color: getComputedStyle(e).color };
+      });
+    });
+    for (const r of ratios) expect(r.ratio, `${mode} 的「${r.t}」对比度`).toBeGreaterThanOrEqual(4.5);
+    const active = page.locator('[data-slot="metric-query-mode"] [aria-pressed="true"]');
+    const color = await active.evaluate(e => getComputedStyle(e).color);
+    expect(color).toBe(mode === 'dark' ? 'rgb(191, 219, 254)' : 'rgb(29, 78, 216)');
+  }
+});

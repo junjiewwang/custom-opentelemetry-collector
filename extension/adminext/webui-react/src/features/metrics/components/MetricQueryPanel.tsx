@@ -140,12 +140,12 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           {(['builder', 'code'] as const).map(v => (
             <button key={v} type="button" data-mode={v} aria-pressed={explore.mode === v}
               onClick={() => switchMode(v)}
-              className={`rounded-md px-3 py-1 text-xs ${explore.mode === v ? 'bg-surface text-primary-700 shadow-sm' : 'text-ink-muted'}`}>
+              className={`rounded-md px-3 py-1 text-xs ${explore.mode === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
               {v === 'builder' ? 'Builder' : 'Code'}
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-ink-faint">自有 API 按 metric + labels 查询，Code 支持等价表达式</span>
+        <span className="text-[11px] text-ink-muted">自有 API 按 metric + labels 查询，Code 支持等价表达式</span>
       </div>
 
 {explore.mode === 'builder' ? (
@@ -193,9 +193,9 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
       </div>
 
       {/* Advanced Row: Service / GroupBy / Fill */}
-      <div className="flex items-end gap-3 mt-3">
-        <div className="w-44">
-          <label className="block text-xs font-medium text-ink-faint mb-1">WHERE service</label>
+      <div className="flex flex-wrap items-end gap-3 mt-3">
+        <div className="w-full min-w-0 sm:w-44">
+          <label className="block text-xs font-medium text-ink-muted mb-1">WHERE service</label>
           <input
             type="text"
             value={serviceFilter}
@@ -207,15 +207,15 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           />
         </div>
 
-        <div className="w-44">
-          <label className="block text-xs font-medium text-ink-faint mb-1">标签过滤 (key:value,...)</label>
+        <div className="w-full min-w-0 sm:w-44">
+          <label className="block text-xs font-medium text-ink-muted mb-1">标签过滤 (key:value,...)</label>
           <input type="text" value={labels} onChange={e => setLabels(e.target.value)}
             aria-label="标签过滤" placeholder="e.g. job:vm-self" data-slot="metric-query-labels"
             className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
         </div>
 
-        <div className="flex-1" ref={dropdownRef}>
-          <label className="block text-xs font-medium text-ink-faint mb-1">GROUP BY labels</label>
+        <div className="w-full min-w-0 sm:flex-1" ref={dropdownRef}>
+          <label className="block text-xs font-medium text-ink-muted mb-1">GROUP BY labels</label>
           <div
             className={`flex items-center flex-wrap gap-1 px-2 py-1.5 border rounded-lg text-sm cursor-text transition-colors ${
               dropdownOpen ? 'ring-2 ring-primary-500 border-primary-500' : 'border-line'
@@ -267,7 +267,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
                     </div>
                   ))
                 ) : (
-                  <div className="px-3 py-2 text-sm text-ink-faint">
+                  <div className="px-3 py-2 text-sm text-ink-muted">
                     {filterText ? 'No matching labels' : 'All labels selected'}
                   </div>
                 )}
@@ -276,8 +276,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           )}
         </div>
 
-        <div className="w-32">
-          <label className="block text-xs font-medium text-ink-faint mb-1">FILL</label>
+        <div className="w-full min-w-0 sm:w-32">
+          <label className="block text-xs font-medium text-ink-muted mb-1">FILL</label>
           <select
             aria-label="填充策略"
             value={fill}
@@ -293,7 +293,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Example Metrics */}
       <div className="mt-3 flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-ink-faint">Examples:</span>
+        <span className="text-xs text-ink-muted">Examples:</span>
         {EXAMPLE_METRICS.map(eq => (
           <button
             key={eq.label}
@@ -308,7 +308,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         </>
       ) : (
         <div>
-          <div className="mb-2 text-xs text-ink-faint">Kick start your query · 支持 [agg(]metric&#123;key="value",...&#125;[)]</div>
+          <div className="mb-2 text-xs text-ink-muted">Kick start your query · 支持 [agg(]metric&#123;key="value",...&#125;[)]</div>
           <div className="flex items-start gap-2">
             <textarea
               value={explore.expr}
@@ -334,7 +334,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐） */}
       <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" data-slot="metric-query-options">
-        <span className="font-medium text-ink-faint">Options</span>
+        <span className="font-medium text-ink-muted">Options</span>
         {/* Legend 只作用于图表统计，Table 模式下不展示这个无效选项 */}
         {explore.format !== 'table' && (
           <label className="flex items-center gap-1.5">Legend:
