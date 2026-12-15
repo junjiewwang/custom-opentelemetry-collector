@@ -3645,6 +3645,39 @@ test('390px 长序列名不撑宽结果卡片', async ({ page }) => {
   await expect(page.locator('[data-slot="chart-legend-stats"] > div')).toHaveCount(1);
 });
 
+test('非法 q 深链不发后端查询也不展示技术错误，合法深链仍查询', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let calls = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    calls++;
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_cpu_count', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  const description = page.locator('[data-slot="panel-card"] p').first();
+
+  await page.goto('/ui/metrics?tab=query&q=' + encodeURIComponent('<img src=x onerror=alert(1)>'));
+  await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible();
+  await expect(description).toContainText('当前链接中的查询无法解析');
+  expect(await page.locator('input[aria-label="指标名称"]').inputValue()).toBe('');
+  expect(calls).toBe(0);
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+
+  await page.goto('/ui/metrics?tab=query&queryMode=code&q=' + encodeURIComponent('sum by (job) (metric-a)'));
+  await expect(page.locator('[data-slot="metric-query-expr"]')).toHaveValue('sum by (job) (metric-a)');
+  await expect(description).toContainText('当前链接中的查询无法解析');
+  expect(calls).toBe(0);
+  await page.locator('[data-slot="metric-query-code-run"]').click();
+  await expect(page.locator('[data-slot="metric-query-code-error"]')).toContainText('只支持');
+  expect(calls).toBe(0);
+
+  await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+});
+
 test('语义色徽标与链接在深浅色下都可读', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1600, height: 1000 });

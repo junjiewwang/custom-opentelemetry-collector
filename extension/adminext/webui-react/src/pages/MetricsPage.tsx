@@ -78,7 +78,10 @@ export default function MetricsPage() {
   // q 是单一事实源：Builder 也用等价表达式承载 labels / aggregation，Code 用原始等价表达式；
   // 解析出的 labels / aggregation 一起作为初值，避免刷新或分享后查询口径变化。
   const parsedQuery = parseExpr(urlQuery);
-  const initialMetric = 'metric' in parsedQuery ? parsedQuery.metric : urlQuery;
+  // 解析失败的 q 不能被当成指标名发给后端：那会把分享链接里的坏值变成一条
+  // 422/500 的技术错误文案。留空口径，让用户在编辑器里修正后再显式运行。
+  const invalidDeepLinkQuery = Boolean(urlQuery) && 'error' in parsedQuery;
+  const initialMetric = 'metric' in parsedQuery ? parsedQuery.metric : '';
   const initialLabels = 'metric' in parsedQuery ? parsedQuery.labels : '';
   const initialAggregation = 'metric' in parsedQuery ? parsedQuery.aggregation : 'avg';
   // Step / Service / GroupBy / Fill 不在表达式语法里，单独落在 URL；非法值按默认处理。
@@ -168,9 +171,11 @@ export default function MetricsPage() {
     if (available !== true || appsLoading || defaultQueryRef.current) return;
     if (activeTab !== 'query' || metricNames.length === 0) return;
     defaultQueryRef.current = true;
+    // 非法深链不做默认查询，也不拿默认指标覆盖 URL 上的坏值
+    if (invalidDeepLinkQuery) return;
     if (metricQuery.metricInput.trim()) { void metricQuery.executeQuery({ silent: true }); return; }
     void metricQuery.selectMetric(metricNames.find(name => name === 'go_goroutines') ?? metricNames[0]!);
-  }, [available, appsLoading, activeTab, metricNames, metricQuery]);
+  }, [available, appsLoading, activeTab, metricNames, metricQuery, invalidDeepLinkQuery]);
 
   // -- Auto Refresh ------------------------------------------------------
   const refreshCallback = useCallback(() => {
@@ -392,7 +397,9 @@ export default function MetricsPage() {
                   )}
                   <PanelCard
                     title="Query Result"
-                    description={metricQuery.loading
+                    description={invalidDeepLinkQuery
+                      ? '当前链接中的查询无法解析，请在上方修正后再运行'
+                      : metricQuery.loading
                       ? '正在按当前条件取数…'
                       : metricQuery.chartSeries.length === 0 && adhocFilters.length > 0
                         ? '当前 Filters 下没有匹配的序列'

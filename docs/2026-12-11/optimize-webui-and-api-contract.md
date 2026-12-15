@@ -5369,3 +5369,76 @@ Ingress 200、pod 就绪。
 - 详情链接 `text-primary-700 dark:text-primary-300` 只改颜色，未动路由与
   `BrowserRouter basename` 逻辑。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第八十二批：非法 q 深链不再把技术错误推给用户
+
+### 起因
+
+继续严苛，先审两个新角度再动手：**键盘焦点**（4 页 × 两主题 × 28 次 Tab，
+`/tmp/b84-audit.mjs`：0 处缺焦点指示、0 报错）与**后退/前进的 URL 状态**
+（`/tmp/b85-audit.mjs`：切视图会卸载对应面板，前进回来从 URL 恢复，`browserLayout=rows`
+等状态与 URL 一致）。两处经得起检查，如实记为"无需改动"。
+
+随后用 13 组非法/极端 URL 参数做真实页面 fuzz（`/tmp/b86-audit.mjs`），
+发现两个真问题：
+
+| 现象 | 证据 |
+|---|---|
+| 非法 `q` 被当成指标名发给后端 | `q=<img src=x onerror=alert(1)>` → 2 次 `query_range` 请求、500、`[role="alert"]` 显示 `vm /api/v1/query_range failed (status 422): ... singleExpr: unexpected token "<"`，输入栏还留着整段注入串（无 XSS、无弹窗，但技术错误直接推给用户） |
+| Code 深链绕过表达式校验 | `queryMode=code&q=sum by (job) (metric-a)`：编辑器明确"只支持 [agg(]metric{...}[)] 形态"，但 `parseExpr` 失败后 `initialMetric` 直接用原始 `urlQuery`，刷新即发 2 次请求并报 422 |
+
+其余 11 组（`format`/`viz`/`tab`/`filters` 注入、500 字符 `svc`、50 项 `by`、
+非法 `fill`/`step`/`range`、`browserLayout`、13 个参数组合）都没有崩溃、
+没有弹窗/`<img>`、没有横向溢出，且合法值仍按白名单还原。
+
+### 改动
+
+- `src/pages/MetricsPage.tsx`：`parseExpr` 失败时 `initialMetric` 置空，
+  并把 `invalidDeepLinkQuery` 传给默认查询 effect——**不发请求、不拿默认指标
+  覆盖坏 URL**；Query Result 描述改为「当前链接中的查询无法解析，请在上方修正后再运行」。
+  Code 编辑器仍回填原始表达式，点 Run 由既有 `codeError` 给语法提示。
+- `tests/verify.spec.ts`：新增 1 例（两种非法 q + 点 Run + 合法 q 回归），
+  共 118 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 build / 镜像 / pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | `MetricsPage-hPfNEGXc.js` 含「当前链接中的查询无法解析」；扰动后 `MetricsPage-Do8hGbzp.js` 命中 0 次 |
+| Playwright（Ingress） | **118/118 通过**（117 + 新增 1 例） |
+| 真实页面护栏 `/tmp/b86-verify.mjs` | **3/3**：L1 两种非法 q 均 0 请求、0 报错、0 弹窗、0 `<img>`、0 `role=alert` 且给出引导；L1b 点 Run 给「只支持」且仍 0 请求；L2 8 组非法/极端参数不崩且按合法值查询（500 字符 `svc` 截到 128、非法 `fill`/`step` 回默认、多参数组合 `step=1m`/`fill=previous` 生效） |
+| 回归护栏 | 第 81 批 4/4、第 80 批 3/3、第 79 批 3/3、第 78 批 3/3、第 77 批 3/3、第 76 批 3/3、第 75 批 4/4、第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（一次 e2e 因 shell 目录漂移报 `ENOENT package.json`，锚定后重跑通过） |
+
+### 负向验证
+
+用 `git show HEAD:<path>` 把 `MetricsPage.tsx` 精确退回上一批实现（保留新用例），
+严格重建 + 重新部署，抓懒 chunk 确认扰动上线（引导文案 0 命中）：
+
+- 护栏 **1/3**：L1 精确复现 2 次请求与
+  `vm /api/v1/query_range failed (status 422)` 技术错误文案、Code 复杂表达式
+  同样发 2 次请求；L1b 复现「只支持」提示之外仍有 2 次请求和 500。
+  L2（其它非法参数）按预期仍通过，不算扰动失效。
+- 新增用例 **1 failed**：在 `metricInput` 应为空处精确失败。
+
+恢复后重新验证：护栏 3/3、全部回归护栏、Playwright **118/118**、assets 一致、
+懒 chunk 回到 `MetricsPage-hPfNEGXc.js`。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 36%（601G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 只让 `q` 解析失败时"不自动查询"；**没有**改写 URL、跳到别页或清空编辑器，
+  用户修正后仍需显式 Run Query，符合既有显式提交语义。
+- `parseExpr` 语法本身未放宽；复杂 MetricsQL 仍按既有契约提示用 Builder，
+  不影响 Tempo 兼容端点。
+- 焦点审计只覆盖 4 个页面各 28 次 Tab；焦点指示的颜色/对比度、
+  焦点陷阱与屏幕阅读器播报沿用前批边界。
+- 后退/前进审计只覆盖 `tab`/`browserLayout`/`browserQ` 等可达路径；
+  未模拟外部 `history.pushState` 注入的任意 URL 状态。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
