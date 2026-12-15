@@ -4445,3 +4445,57 @@ Table 单元格都带完整 `title`、没有"截断却无 title"的元素。50 �
   `escapeHtml` 仍分别是各自文件里的局部函数。
 - 中英混排文案、`refreshKey` 清空整份缓存、自动刷新并发的 `seq` 语义沿用前批边界。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十九批：Metrics Query 的当前指标纳入 URL 状态
+
+### 起因
+
+继续严苛，审三件「同类东西是否一致」：跨页控件样式离群值、多键 URL 的并发操作、
+以及各视图键盘提交行为。
+
+**经得起检查的如实记录**：控件圆角以 8px 为主（`rounded-lg`），4px 是 Options 行
+紧凑 select、0px 是 GROUP BY 内嵌 input，属有意层次而非随机离群；
+多键 URL（`tab/range/filters/viz/format/queryMode/legend`）在加 filter、改时间范围、
+选 facet 的连续操作后所有键都保留，请求参数（labels、start/end、metric）与 URL 一致；
+Logs 的 Enter 提交与行 Space 展开、Traces 的 Enter 提交语句都正常。
+
+挑出的一处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| Metrics Query 的当前查询条件不进 URL，刷新即丢 | 输入 `go_cpu_count` 按 Enter 后 URL 不变、结果正确，刷新后输入框与左栏回到默认 `go_goroutines`；Code 模式填 `avg(go_cpu_count)` 并 Run 后 URL 只有 `queryMode=code`，刷新后表达式清空。全站其它视图的查询条件都写 URL、可分享/刷新还原，此处是「URL 即状态」契约的缺口 |
+
+### 改动
+
+- `useMetricQuery` 增加 `initialMetric`（从 URL 恢复）与 `onCommit`（提交时写回）：
+  `selectMetric` 与 `executeQuery` 都会带上当前指标（override 的 metric 优先），
+  避免 Builder 里 `onChange` 的 setState 时序导致写旧值。
+- `MetricsPage` 读 `q`，用 `parseExpr` 取出指标名作为初值；Code 模式的表达式初值
+  由 `buildExpr` 从该指标重建。默认查询 effect 改为：URL 带指标时按该指标
+  `executeQuery()` 自动查一次（而不是因为已有输入就跳过）；否则仍选低基数默认指标。
+- `changeApp` 的 clear patch 加 `q: null`，切 App 后由默认查询写回 `q=go_goroutines`，
+  不会残留旧 App 的指标；`q` 的写入复用 `useUrlState.patch` 的 replace 语义，不污染历史栈。
+- 新增 e2e 护栏：`q` 深链、刷新还原、Enter 提交写回 URL 并出结果。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **99/99 通过**（98 + 新增「当前指标写回 URL 且刷新还原」护栏；既有 50/51/52 批查询相关用例不受影响） |
+| 真实页面护栏 | **8/8**：Enter 写 `q` 并带条件查询、刷新后指标/筛选/结果还原、深链 `q=...` 自动查询、切 App 后 `q` 回到默认而非旧指标、Code 模式深链重建等价表达式、多键 URL 操作后不丢键、Logs Enter 仍写 URL、0 console error |
+| 回归护栏 | referer 8/8、XSS/主题 4/4、偏好/主题 9/9、刷新覆盖 10/10、RED 移除 13/13、遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时让 `commitQuery` 变成 no-op，严格重建 + 重新部署后：护栏 **S1/S2/S4 精确失败**（URL 无 `q`、刷新回 `go_goroutines`、切 App 后无 `q`），新增 e2e 在 `toHaveURL(/q=go_goroutines/)` 处精确失败；恢复后 8/8 + 99/99 |
+
+### 本批边界（如实记录）
+
+- `q` 只保存**指标名**，不保存 Code 模式的完整表达式；刷新后 Code 表达式由
+  `buildExpr` 重建（`avg` 是默认聚合，故 `go_cpu_count` 与 `avg(go_cpu_count)` 等价），
+  但表达式里的 labels / 非默认 aggregation 不随 URL 还原。
+- `q` 的写入是 replace，不产生浏览器历史项；后退/前进仍按 tab 等导航级键工作。
+- `useMetricQuery` 的 `initialMetric` 只在挂载时生效，运行中 URL 变化（如手工改地址栏）
+  不会反向覆盖输入；与其它页的 URL 初始化语义一致。
+- 控件圆角/字号的多层次设计未改；中英混排文案、`refreshKey` 清缓存、`seq` 语义
+  沿用前批边界。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

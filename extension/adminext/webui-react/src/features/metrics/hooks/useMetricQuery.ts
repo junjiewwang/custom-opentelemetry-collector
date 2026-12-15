@@ -57,8 +57,12 @@ export function useMetricQuery(
   filterKey = '',
   refreshKey = '',
   enabled = true,
+  /** 深链/刷新时从 URL 恢复的当前指标 */
+  initialMetric = '',
+  /** 提交查询时把当前指标写回 URL */
+  onCommit?: (metric: string) => void,
 ): UseMetricQueryReturn {
-  const [metricInput, setMetricInput] = useState('');
+  const [metricInput, setMetricInput] = useState(initialMetric);
   const [serviceFilter, setServiceFilter] = useState('');
   const [labels, setLabels] = useState('');
   const [step, setStep] = useState('');
@@ -136,11 +140,15 @@ export function useMetricQuery(
     if (metric) void runRef.current(metric);
   }, [enabled, appId, filterKey, refreshKey]);
 
-  const executeQuery = useCallback((overrides?: QueryOverrides) => run(metricInput.trim(), overrides), [run, metricInput]);
+  const executeQuery = useCallback((overrides?: QueryOverrides) => {
+    onCommit?.(overrides?.metric ?? metricInput.trim());
+    return run(metricInput.trim(), overrides);
+  }, [run, metricInput, onCommit]);
   const selectMetric = useCallback((name: string) => {
     setMetricInput(name);
+    onCommit?.(name);
     return run(name);
-  }, [run]);
+  }, [run, onCommit]);
   const reset = useCallback(() => {
     seqRef.current += 1;
     setMetricInput('');

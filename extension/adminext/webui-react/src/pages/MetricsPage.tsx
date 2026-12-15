@@ -30,6 +30,7 @@ import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
+import { parseExpr, buildExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
 import { Tabs } from '@/components/ui/tabs';
@@ -73,7 +74,9 @@ export default function MetricsPage() {
   }, [patch]);
   // Grafana Explore 式查询选项（URL 即状态）
   const [queryMode, setQueryModeState] = useState<'builder' | 'code'>(searchParams.get('queryMode') === 'code' ? 'code' : 'builder');
-  const [queryExpr, setQueryExpr] = useState('');
+  const urlQuery = searchParams.get('q') ?? '';
+  const initialMetric = (() => { const parsed = parseExpr(urlQuery); return 'metric' in parsed ? parsed.metric : urlQuery; })();
+  const [queryExpr, setQueryExpr] = useState(queryMode === 'code' ? buildExpr(initialMetric, '', 'avg') : '');
   const [queryLegend, setQueryLegendState] = useState<'verbose' | 'hidden'>(searchParams.get('legend') === 'hidden' ? 'hidden' : 'verbose');
   const [queryFormat, setQueryFormatState] = useState<'timeseries' | 'table'>(searchParams.get('format') === 'table' ? 'table' : 'timeseries');
   const [queryViz, setQueryVizState] = useState<ChartViz>(() => {
@@ -103,8 +106,9 @@ export default function MetricsPage() {
   const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
 
   // -- Metric Query ------------------------------------------------------
+  const commitQuery = useCallback((metric: string) => { patch({ q: metric || null }); }, [patch]);
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
-    activeTab === 'query' && available === true);
+    activeTab === 'query' && available === true, initialMetric, commitQuery);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
@@ -121,7 +125,7 @@ export default function MetricsPage() {
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
   const changeApp = useCallback((id: string) => {
     if (id === appId) return;
-    selectApp(id, { app_id: id, service: null });
+    selectApp(id, { app_id: id, service: null, q: null });
     metricQuery.reset();
     setService('');
     defaultQueryRef.current = false;
@@ -133,8 +137,9 @@ export default function MetricsPage() {
   const defaultQueryRef = useRef(false);
   useEffect(() => {
     if (available !== true || appsLoading || defaultQueryRef.current) return;
-    if (activeTab !== 'query' || metricNames.length === 0 || metricQuery.metricInput.trim()) return;
+    if (activeTab !== 'query' || metricNames.length === 0) return;
     defaultQueryRef.current = true;
+    if (metricQuery.metricInput.trim()) { void metricQuery.executeQuery(); return; }
     void metricQuery.selectMetric(metricNames.find(name => name === 'go_goroutines') ?? metricNames[0]!);
   }, [available, appsLoading, activeTab, metricNames, metricQuery]);
 

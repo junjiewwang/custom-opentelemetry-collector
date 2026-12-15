@@ -3151,3 +3151,35 @@ test('下钻 referer 兼容带 basename 的来源路径且拒绝站外地址', a
   await page.goto('/ui/metrics?referer=' + encodeURIComponent('//evil.example'));
   await expect(back).toHaveCount(0);
 });
+
+test('Metrics Query 的当前指标写回 URL 且刷新还原', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}',
+  }));
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines","metric-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: new URL(route.request().url()).searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=query&q=metric-a');
+  await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('metric-a');
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+  await page.reload();
+  await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('metric-a');
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+
+  const input = page.locator('input[aria-label="指标名称"]');
+  await input.fill('go_goroutines');
+  await input.press('Enter');
+  await expect(page).toHaveURL(/q=go_goroutines/);
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+  await page.reload();
+  await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('go_goroutines');
+});
