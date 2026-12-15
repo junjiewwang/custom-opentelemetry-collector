@@ -63,7 +63,11 @@ export function resolveReferer(params: URLSearchParams | string | null): string 
   const value = typeof params === 'string'
     ? new URLSearchParams(params.replace(/^\?/, '')).get(DRILLDOWN.referer)
     : params?.get(DRILLDOWN.referer);
-  return value && value.startsWith('/') && !value.startsWith('//') ? value : null;
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return null;
+  // 契约值是剥掉 basename 的站内路由（currentReferer 生成）；兼容历史/手工拼接的
+  // /ui/... 形式，避免 <Link> 再加 basename 变成 /ui/ui/... 而落到兜底路由。
+  const route = value === '/ui' ? '/' : value.startsWith('/ui/') ? value.slice(3) : value;
+  return route.startsWith('//') ? null : route;
 }
 
 /** 日志 / 指标 → 直接打开某条 Trace 详情（TracesPage 消费 traceID）。 */

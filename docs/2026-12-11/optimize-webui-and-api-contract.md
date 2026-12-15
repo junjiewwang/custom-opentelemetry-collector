@@ -4395,3 +4395,53 @@ p1 切换后 p2 的下拉值与 `app_id` 都跟着变）；面板徽标/Stat 小
 - 自动刷新与单卡重试的并发只做了行为复核（13 请求 / 12 卡恢复），未改 `seq` 语义；
   中英混排文案、`refreshKey` 清空整份缓存等沿用前批边界。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十八批：下钻 referer 的 basename 规范化
+
+### 起因
+
+继续严苛：先审"还有没有别的 HTML 注入点"、超长文本与长列表键盘边界，
+再挖两个"实际效果"角度——深色 tooltip 的真实对比度与多步下钻 referer 的逐级返回。
+
+**经得起检查的如实记录**：全仓只有两处 `dangerouslySetInnerHTML`
+（`MetricNameCombobox.highlightMatch` 与 `SearchableSelect.highlightText`），两者都先
+`escapeHtml` 再做高亮；往候选搜索框输入 `'"><img ...>` 后无脚本执行、无 `img` 元素、
+无 console error。注入 280 字符的超长指标 label 后，页面无横向溢出、图例统计与
+Table 单元格都带完整 `title`、没有"截断却无 title"的元素。50 行日志按钮全部可聚焦，
+开 5s 自动刷新重绘后焦点仍留在行内。浅/深 tooltip 的实际 computed 对比度
+10.31 / 14.48；多步下钻的 referer 嵌套链也正确。
+
+挑出的一处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| 带 basename 的 referer 生成双前缀返回链接 | `?referer=%2Fui%2Fdashboard` → `referer-back` 的 `href` 是 `/ui/ui/dashboard`；`?referer=%2Fui%2Fmetrics%3Ftab%3Dquery` → `/ui/ui/metrics?tab=query`。`currentReferer()` 生成的是剥掉 `/ui` 的站内路由，但 `resolveReferer` 未兼容历史/手工拼接的 `/ui/...` 形式，`<Link>` 会再加一次 basename；点击看似回到 `/ui/dashboard`，实际是兜底路由跳转，查询参数会丢，复制链接/新标签打开则到错路径 |
+
+### 改动
+
+- `resolveReferer` 在校验「以 `/` 开头且不是 `//`」后，把 `/ui` / `/ui/...` 规范化为
+  站内相对路由，再二次拒绝以 `//` 开头的结果（防开放重定向）；契约值（不带 basename）
+  与站外地址的行为不变。
+- 新增 e2e 护栏：带 basename 的 referer、查询参数保留、契约格式、站外拒绝。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **98/98 通过**（97 + 新增 referer 规范化护栏；既有 `consistency.spec.ts` 的 referer 断言不受影响） |
+| 真实页面护栏 | **8/8**：`/ui/...` referer 的 href 无双 basename、点击落在真实来源页、查询参数保留、契约格式仍正确、站外 referer 不渲染返回链接、浅/深 tooltip 对比度 ≥4.5、0 console error |
+| 回归护栏 | XSS/主题 4/4、偏好/主题 9/9、刷新覆盖 10/10、RED 移除 13/13、遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 临时把 `resolveReferer` 改回直接返回原值，严格重建 + 重新部署后：护栏 **R1/R3 精确失败**（`/ui/ui/dashboard`、`/ui/ui/metrics?tab=query`），新增 e2e 在 `toHaveAttribute('href','/ui/dashboard')` 处精确失败；恢复后 8/8 + 98/98 |
+
+### 本批边界（如实记录）
+
+- 下钻契约仍由 `currentReferer()` 生成**不带 basename** 的站内路由；本批只让
+  `resolveReferer` 兼容带 basename 的旧值，未改 `buildDrilldown` / `currentReferer`。
+- 站外 referer（`//evil.example`）仍不渲染返回链接；`/ui//...` 这类剥完前缀后以
+  `//` 开头的值也会被二次校验拒绝。
+- 两处高亮 `dangerouslySetInnerHTML` 只做了注入复核，未改成 React 节点渲染；
+  `escapeHtml` 仍分别是各自文件里的局部函数。
+- 中英混排文案、`refreshKey` 清空整份缓存、自动刷新并发的 `seq` 语义沿用前批边界。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

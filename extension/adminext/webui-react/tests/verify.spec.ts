@@ -3135,3 +3135,19 @@ test('图表 tooltip 转义后端序列名且主题可当场切换', async ({ pa
   await expect(page.locator('html.dark')).toBeVisible();
   await expect.poll(() => brightPixels(), { timeout: 5_000 }).toBeGreaterThan(before + 10);
 });
+
+test('下钻 referer 兼容带 basename 的来源路径且拒绝站外地址', async ({ page }) => {
+  await signIn(page);
+  const back = page.locator('[data-slot="referer-back"]');
+  await page.goto('/ui/metrics?referer=' + encodeURIComponent('/ui/dashboard'));
+  await expect(back).toHaveAttribute('href', '/ui/dashboard');
+  await back.click();
+  await expect(page).toHaveURL(/\/ui\/dashboard/);
+
+  await page.goto('/ui/traces?service=svc-a&referer=' + encodeURIComponent('/ui/metrics?tab=query'));
+  await expect(back).toHaveAttribute('href', '/ui/metrics?tab=query');
+  await page.goto('/ui/metrics?referer=' + encodeURIComponent('/dashboard'));
+  await expect(back).toHaveAttribute('href', '/ui/dashboard');
+  await page.goto('/ui/metrics?referer=' + encodeURIComponent('//evil.example'));
+  await expect(back).toHaveCount(0);
+});
