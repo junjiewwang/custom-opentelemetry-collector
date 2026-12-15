@@ -93,6 +93,10 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
       triggerRef.current?.focus();
     }
   };
+  const startMs = new Date(draftStart).getTime();
+  const endMs = new Date(draftEnd).getTime();
+  const invalidRange = Boolean(draftStart && draftEnd && Number.isFinite(startMs)
+    && Number.isFinite(endMs) && endMs <= startMs);
 
   return (
     <div className="relative" ref={ref}>
@@ -132,27 +136,38 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
             ))}
           </div>
 
-          <div className="flex gap-2 items-center mb-2">
-            <input
-              type="datetime-local"
-              aria-label="起始时间"
-              value={draftStart}
-              onChange={e => { setDraftStart(e.target.value); setActivePreset(null); }}
-              className="flex-1 px-2 py-1.5 border border-line rounded text-sm"
-            />
-            <span className="text-ink-faint">—</span>
-            <input
-              type="datetime-local"
-              aria-label="结束时间"
-              value={draftEnd}
-              onChange={e => { setDraftEnd(e.target.value); setActivePreset(null); }}
-              className="flex-1 px-2 py-1.5 border border-line rounded text-sm"
-            />
+          <div className="mb-2 space-y-2">
+            <label className="block">
+              <span className="mb-1 block text-xs text-ink-muted">开始</span>
+              <input
+                type="datetime-local"
+                aria-label="起始时间"
+                value={draftStart}
+                onChange={e => { setDraftStart(e.target.value); setActivePreset(null); }}
+                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-ink-muted">结束</span>
+              <input
+                type="datetime-local"
+                aria-label="结束时间"
+                aria-invalid={invalidRange || undefined}
+                aria-describedby={invalidRange ? 'time-range-error' : undefined}
+                value={draftEnd}
+                onChange={e => { setDraftEnd(e.target.value); setActivePreset(null); }}
+                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm"
+              />
+            </label>
           </div>
+          {invalidRange && (
+            <p id="time-range-error" data-slot="time-range-error" role="alert"
+              className="mb-2 text-xs text-danger-600 dark:text-danger-300">结束时间必须晚于起始时间</p>
+          )}
           <button
             type="button"
             onClick={confirm}
-            disabled={!draftStart || !draftEnd}
+            disabled={!draftStart || !draftEnd || invalidRange}
             className="w-full px-3 py-1.5 bg-primary-600 text-white text-sm rounded hover:bg-primary-700 transition-colors disabled:opacity-50"
           >
             确定

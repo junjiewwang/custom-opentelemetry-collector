@@ -3336,3 +3336,49 @@ test('深色主题下 Browser 失败态与重置确认态不再使用浅色红',
   });
   expect(style).toEqual({ bg: 'rgba(127, 29, 29, 0.4)', color: 'rgb(252, 165, 165)', border: 'rgb(153, 27, 27)' });
 });
+
+test('非法自定义范围给出提示、禁用提交且不写回 URL', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics?tab=query');
+  const control = page.locator('[data-slot="time-range-control"]');
+  const rangeBefore = new URL(page.url()).searchParams.get('range');
+  await control.click();
+  const end = page.getByLabel('结束时间');
+  await page.getByLabel('起始时间').fill('2026-12-01T10:00');
+  await end.fill('2026-12-01T09:00');
+  const hint = page.locator('[data-slot="time-range-error"]');
+  await expect(hint).toHaveText('结束时间必须晚于起始时间');
+  await expect(page.getByRole('button', { name: '确定' })).toBeDisabled();
+  await expect(end).toHaveAttribute('aria-invalid', 'true');
+  await expect(end).toHaveAttribute('aria-describedby', 'time-range-error');
+  expect(new URL(page.url()).searchParams.get('range')).toBe(rangeBefore);
+  await end.fill('2026-12-01T11:00');
+  await expect(hint).toHaveCount(0);
+  await page.getByRole('button', { name: '确定' }).click();
+  await expect(page).toHaveURL(/range=custom_\d+_\d+/);
+  await expect(page.locator('#time-range-popover')).toHaveCount(0);
+  await expect(control).toBeFocused();
+});
+
+test('时间选择器内部控件在窄屏与桌面都不溢出下拉', async ({ page }) => {
+  await signIn(page);
+  for (const width of [390, 768, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/ui/metrics?tab=query');
+    await page.locator('[data-slot="time-range-control"]').click();
+    const geometry = await page.locator('#time-range-popover').evaluate(pop => {
+      const r = pop.getBoundingClientRect();
+      const inputs = [...pop.querySelectorAll('input')].map(el => {
+        const b = el.getBoundingClientRect();
+        return { left: b.left, right: b.right };
+      });
+      return { left: r.left, right: r.right, sw: pop.scrollWidth, cw: pop.clientWidth, inputs };
+    });
+    expect(geometry.sw, `${width}px 下拉内部横向溢出`).toBeLessThanOrEqual(geometry.cw);
+    for (const input of geometry.inputs) {
+      expect(input.left).toBeGreaterThanOrEqual(geometry.left);
+      expect(input.right).toBeLessThanOrEqual(geometry.right);
+    }
+  }
+});

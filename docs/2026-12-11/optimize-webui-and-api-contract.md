@@ -4758,3 +4758,82 @@ assets 一致、入口 chunk 回到 `index-DTRIgmEW.js`。
 - 深色红类只覆盖 Metrics 三个视图中发现的这几处；其它页面/其它颜色族
   的硬编码浅色尚未逐处审计。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十四批：时间选择器内部布局与非法范围的沉默失败
+
+### 起因
+
+继续严苛，把上批修好"外框不越界"的时间选择器再往里看一层：下拉**内部**控件是否
+真的放得下、以及用户填了一个非法范围后点了「确定」会发生什么。
+
+浏览器审计（`/tmp/b76-audit.mjs`）的实测结论：
+
+| 现象 | 证据 |
+|---|---|
+| 两个 `datetime-local` 输入框在所有视口都溢出下拉 | `flex-1` 抵不过原生输入框的固有最小宽度：`popover.scrollWidth=508`、`clientWidth=418`（1600px 视口）与 `508/356`（390px）；输入框各 230px，右侧输入框越出边界 |
+| 非法范围点了「确定」没有任何反馈 | `end<start` 与 `end=start` 时按钮仍是 enabled，`confirm()` 静默 return，下拉不收起、URL 不变，用户不知道哪里错了（`disabled` 只判断两个草稿是否为空） |
+| 390px 下预设文字换行 | 预设按钮高 46px（桌面 30px），虽未溢出但挤压了同排密度 |
+
+**经得起检查的如实记录**：从触发按钮按 Tab 会进入下拉第一个预设（"近 5 分钟"），
+键盘顺序原本正确，本批改动后仍保持。
+
+### 改动
+
+- `src/components/TimeRangeControl.tsx`：两个日期输入改为带「开始 / 结束」可见标签的
+  纵向堆叠（`w-full min-w-0`），不再与原生控件固有宽度对抗；删掉中间的「—」分隔符。
+- 新增 `invalidRange` 派生判断（`endMs <= startMs`）：非法时给出
+  `role="alert"`、`data-slot="time-range-error"` 的「结束时间必须晚于起始时间」提示，
+  用语义令牌深色变体；结束输入框补 `aria-invalid` / `aria-describedby`；
+  「确定」在非法时 disabled，**不写回 URL**，合法后提示消失、行为不变。
+- `tests/verify.spec.ts`：新增 2 例（非法范围提示/禁用/不写回 URL、三种视口内部不溢出），
+  共 107 例。
+- 护栏脚本（`/tmp/b75-verify.mjs`）改用 `closest('div.absolute')` 定位下拉，
+  适配新的标签结构；这是测试工具的适配，不算产品行为变化。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 入口 chunk 部署证据 | `index-DjCqJhhk.js` 含「结束时间必须晚于起始时间」；扰动后 `index-DTRIgmEW.js` 命中 0 次 |
+| Playwright（Ingress） | **107/107 通过**（105 + 新增 2 例；Traces/Logs/Metrics 既有自定义范围与预设用例全部通过） |
+| 真实页面护栏 `/tmp/b76-verify.mjs` | **3/3**：两种非法组合都有提示、按钮 disabled、`aria-invalid`/`aria-describedby`、URL 的 `range` 不变，改正后可正常写回并把焦点还给按钮；390/768/1600 `scrollWidth<=clientWidth` 且两个输入框都在下拉边界内；Tab 仍进入预设且深色提示为 `rgb(252,165,165)` |
+| 回归护栏 | 第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+把 `TimeRangeControl` 临时退回本批之前的版本，严格重建 + 重新部署，并抓入口 chunk
+确认扰动上线（提示文案 0 命中）：
+
+- 护栏 **0/3**：X1 `disabled:false`、`invalid:null`、`described:null`、提示为空；
+  X2 三种视口复现 `sw=508`、`inside:false`；X3 深色提示 color 为 `null`。
+- 新增 2 例 Playwright **2 failed**：提示断言与输入框边界断言精确失败。
+
+恢复后重新验证：护栏 3/3、回归 4/4 + 4/4 + 4/4 + 6/6、Playwright **107/107**、
+assets 一致、入口 chunk 回到 `index-DjCqJhhk.js`。
+
+### 如实记录的工具自查
+
+- 新增 e2e 第一版把"URL 完全不变"写成整个 search 相等，实际页面进入时会补
+  `app_id` 与默认 `q`（与范围无关），断言因此误报一次；改为只断言 `range` 不变后
+  107/107。这是测试口径错误，不是产品缺陷，严格重建前的那次失败已如实计入。
+- 上批护栏 `/tmp/b75-verify.mjs` 用 `parentElement.parentElement` 猜下拉容器，
+  新的标签结构让它测到内层 div（宽度 324/386）而报 3/4；改用
+  `closest('div.absolute')` 后 4/4。同样属于工具适配，未改产品代码。
+
+### 运维落实
+
+本批三次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 29%（666G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 纵向堆叠让下拉变高；未做视口高度不足时的滚动/翻转定位，也没改 4 列预设网格
+  （390px 下预设仍会换行到两行，但不溢出）。
+- `invalidRange` 只校验"结束晚于开始"与可解析性；不限制时间跨度、未来时间或
+  与后端允许窗口的一致性（沿用既有 `parseCustomRange`/请求口径）。
+- 错误提示只在下拉打开且草稿非法时存在；关闭即消失，不写 URL / localStorage，
+  不新增请求。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
