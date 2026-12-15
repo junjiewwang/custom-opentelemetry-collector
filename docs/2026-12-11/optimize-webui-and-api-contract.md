@@ -4837,3 +4837,80 @@ Ingress 200、pod 就绪。
 - 错误提示只在下拉打开且草稿非法时存在；关闭即消失，不写 URL / localStorage，
   不新增请求。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十五批：Format=Table 的加载态、空态与高度一致性
+
+### 起因
+
+继续严苛，换一个角度审「控件是否真的生效、两种呈现是否同口径」：先确认
+`Legend` / `Step` / `Format` / `Viz` 四个 Options 控件都各自驱动了真实行为
+（`showLegendStats`、请求 `step`、`QueryResultTable`、`chartType`，没有装饰性控件），
+再对比 `Format=Table` 与图表的加载/空结果表现。
+
+浏览器审计（`/tmp/b77-audit.mjs`、`/tmp/b77-loading.mjs`）的实测结论：
+
+| 现象 | 证据 |
+|---|---|
+| 表格加载中仍展示上一轮旧数值 | 第二次查询延迟 2.2s：图表换成 `Loading...`、canvas 归零，表格仍是 3 行旧数据 `10..22`（`aria-busy=true` 只在卡片上、标题有 spinner，正文无提示）；2.2s 后才跳成 2 行新数据 |
+| 表格空结果只剩一排表头 | `Format=Table` + `{"data":[]}` → 表格文本仅 `Series min max avg last`；图表同一条件下有 `No data` 空状态 |
+| 切 Format 卡片高度跳变 | 1 序列时表格卡片 149px，图表卡片 466px（图表固定 360px 图区 + 图例统计 footer） |
+| 100 序列时页面被表格撑长 | 原 `overflow-x-auto` 只管横向，无纵向滚动与表头吸附 |
+
+### 改动
+
+- `src/features/metrics/components/QueryResultTable.tsx`：与 `TimeSeriesChart` 同口径，
+  加载中返回 `role="status" aria-live="polite"` 的 `Loading...` 空状态，空结果返回
+  `No data` 空状态；数据态固定 360px 高、`overflow-auto` 内部滚动、
+  `thead` 吸附（`sticky top-0 bg-surface`），切 Format 卡片不再大幅跳动。
+- `src/pages/MetricsPage.tsx`：把 `metricQuery.loading` 传给表格。
+- `tests/verify.spec.ts`：新增 2 例（加载中不展示旧数值且空结果给 No data、
+  两种呈现卡片高度一致），共 109 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `make MINIKUBE=1 docker-build`（`Built`）/ pod 重建就绪 / Ingress 200 / `/ui/` assets 与 `dist/index.html` 一致 | 全通过 |
+| 动态懒 chunk 部署证据 | 抓取 `MetricsPage-BI5G-88l.js`：`sticky top-0 bg-surface` 与 `Loading...` 各 1 命中；扰动后 `MetricsPage-BdYYXRT4.js` 均 0 命中 |
+| Playwright（Ingress） | **109/109 通过**（107 + 新增 2 例） |
+| 真实页面护栏 `/tmp/b77-verify.mjs` | **4/4**：表格/图表加载态一致且无旧数值、空结果都 `No data`、卡片高度差 ≤24px（图表多一条图例统计小字）、100 序列 100 行内部滚动且表头 `position:sticky` 吸附、无横向溢出 |
+| 回归护栏 | 第 74 批 3/3、第 73 批 4/4、第 72 批 4/4、第 71 批 4/4、表达式 URL 6/6 均无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+把 `QueryResultTable` 整体退回本批之前的实现并去掉 `loading` 传参，严格重建 +
+重新部署，抓懒 chunk 确认扰动上线（sticky / Loading 均 0 命中）：
+
+- 护栏 **0/4**：Y1 加载中 `loadingText:false` 且 3 行旧数值仍在；Y2 表格
+  `noData:false`（只剩表头）；Y3 卡片高 149px vs 466px；Y4 `scrollTop:0`、
+  `position:static`。
+- 新增 2 例 Playwright **2 failed**：`Loading...`/`No data` 断言与高度断言精确失败。
+
+恢复后重新验证：护栏 4/4、回归 3/3 + 4/4 + 4/4 + 4/4 + 6/6、
+Playwright **109/109**、assets 一致、懒 chunk 回到 `MetricsPage-BI5G-88l.js`。
+
+### 如实记录的自查
+
+- 第一版修完加载/空态后，护栏 Y3 仍报 3/4：数据态表格没有固定高度，
+  卡片 149px vs 图表 466px。补上 360px 高度与内部滚动后为 444px vs 466px，
+  差的 22px 来自图表多一条图例统计 footer——把断言口径改为 ≤24px 并在注释里
+  写明原因，不为了"数字好看"去硬凑高度。
+- 第一版审计把慢查询的开关设成全局，重新查询时反而没延迟，误以为没有加载态；
+  改成按请求阶段控制后才发现表格的旧数值问题。这是审计脚本口径错误，已纠正。
+
+### 运维落实
+
+本批四次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（均为 0B 可回收）：`/data1` 30%（657G 可用），
+Ingress 200、pod 就绪。
+
+### 本批边界（如实记录）
+
+- 表格仍只显示每条序列的 min/max/avg/last 汇总，**没有**逐采样点明细、
+  排序、列宽拖拽或虚拟滚动；100 行用原生滚动 + 吸附表头，未测千行以上。
+- 360px 是沿用图表 `height=360` 的固定值；图表多一条图例统计 footer 的
+  22px 高度差保留，不做魔法数字补偿。
+- `Loading...` / `No data` 文案与图表一致（沿用既有中英混排口径），
+  不新增 URL 参数、存储键或请求。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

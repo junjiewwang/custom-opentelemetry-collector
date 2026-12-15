@@ -3382,3 +3382,52 @@ test('时间选择器内部控件在窄屏与桌面都不溢出下拉', async ({
     }
   }
 });
+
+test('Format=Table 加载中不展示旧数值，空结果给出 No data', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let phase: 'first' | 'second' | 'empty' = 'first';
+  const series = (n: number, base: number) => {
+    const now = Date.now();
+    return { data: Array.from({ length: n }, (_, i) => ({ metric: `metric_${i}`, labels: {},
+      values: [{ timeUnixMilli: String(now - 60_000), value: base + i }, { timeUnixMilli: String(now), value: base + 10 + i }] })) };
+  };
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (phase === 'second') await new Promise(resolve => setTimeout(resolve, 2200));
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify(phase === 'empty' ? series(0, 0) : series(phase === 'second' ? 2 : 3, phase === 'second' ? 500 : 10)) });
+  });
+  await page.goto('/ui/metrics?tab=query&format=table');
+  const table = page.locator('[data-slot="metric-query-table"]');
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  phase = 'second';
+  await page.locator('input[aria-label="指标名称"]').fill('go_cpu_count');
+  await page.locator('input[aria-label="指标名称"]').press('Enter');
+  await expect(table).toContainText('Loading...');
+  await expect(table).toHaveAttribute('role', 'status');
+  await expect(table.locator('tbody tr')).toHaveCount(0);
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await expect(table.locator('tbody tr').first()).toContainText('500');
+  phase = 'empty';
+  await page.reload();
+  await expect(table).toContainText('No data');
+  await expect(table.locator('tbody tr')).toHaveCount(0);
+});
+
+test('Format=Table 与图表呈现的卡片高度一致', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const now = Date.now();
+  await page.route('**/api/v2/observability/metrics/query_range**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) }));
+  const cardHeight = async () => (await page.locator('[data-slot="panel-card"]').last().boundingBox())!.height;
+  await page.goto('/ui/metrics?tab=query&format=table');
+  await expect(page.locator('[data-slot="metric-query-table"] tbody tr')).toHaveCount(1);
+  const tableHeight = await cardHeight();
+  await page.goto('/ui/metrics?tab=query');
+  await expect(page.locator('[data-slot="panel-card"] canvas')).toHaveCount(1);
+  // 图表多一条图例统计 footer，允许这一条小字的高度差
+  expect(Math.abs((await cardHeight()) - tableHeight)).toBeLessThanOrEqual(24);
+});

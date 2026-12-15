@@ -424,7 +424,7 @@ export default function MetricsPage() {
                         />
                       </div>
                     ) : queryFormat === 'table'
-                      ? <QueryResultTable series={metricQuery.chartSeries} />
+                      ? <QueryResultTable series={metricQuery.chartSeries} loading={metricQuery.loading} />
                       : <TimeSeriesChart
                           series={metricQuery.chartSeries}
                           chartType={queryViz}

@@ -1,15 +1,38 @@
 /** Query 视图的 Format=Table：Grafana Explore 的表格呈现（min/max/avg/last）。 */
 import { useMemo } from 'react';
+import EmptyState from '@/components/EmptyState';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import { formatYAxisValue } from '@/utils/metric';
 import type { ChartSeries } from '@/types/metric';
 
-export function QueryResultTable({ series }: { series: ChartSeries[] }) {
+/** 与 TimeSeriesChart 同高，切 Format 时卡片不跳动。 */
+const HEIGHT = 360;
+
+export function QueryResultTable({ series, loading = false }: { series: ChartSeries[]; loading?: boolean }) {
   const stats = useMemo(() => computeSeriesStats(series), [series]);
+
+  // 与图表口径一致：加载中不展示上一轮的旧数值，空结果给出 No data 引导
+  if (loading) {
+    return (
+      <div style={{ height: HEIGHT }} data-slot="metric-query-table" className="bg-canvas rounded-lg"
+        role="status" aria-live="polite">
+        <EmptyState icon="fas fa-spinner fa-spin" iconColor="text-blue-300" iconBg="bg-blue-50"
+          title="Loading..." size="sm" />
+      </div>
+    );
+  }
+  if (stats.length === 0) {
+    return (
+      <div style={{ height: HEIGHT }} data-slot="metric-query-table" className="bg-canvas rounded-lg">
+        <EmptyState icon="fas fa-chart-line" title="No data" size="sm" />
+      </div>
+    );
+  }
+
   return (
-    <div className="overflow-x-auto" data-slot="metric-query-table">
+    <div style={{ height: HEIGHT }} className="overflow-auto bg-canvas rounded-lg" data-slot="metric-query-table">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 bg-surface">
           <tr className="border-b border-line text-ink-muted">
             <th className="px-3 py-2 text-left font-medium">Series</th>
             {(['min', 'max', 'avg', 'last'] as const).map(k => (
