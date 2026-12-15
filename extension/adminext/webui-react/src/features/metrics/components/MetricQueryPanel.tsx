@@ -53,7 +53,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
     aggregation, setAggregation,
     groupBy, setGroupBy,
     fill, setFill,
-    loading, error, executeQuery,
+    loading, error, requestId, executeQuery,
   } = query;
 
   // -- GROUP BY tag multi-select state ---------------------------------
@@ -357,7 +357,9 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Error */}
       {error && (
-        <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert">
+        <div className="mt-4 px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm" role="alert"
+          title={requestId ? `请求 ID: ${requestId}` : undefined}
+          data-request-id={requestId || undefined}>
           <i className="fas fa-exclamation-circle mr-2" />
           {error}
         </div>

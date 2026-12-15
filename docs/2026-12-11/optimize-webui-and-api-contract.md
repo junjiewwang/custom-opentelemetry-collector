@@ -4550,3 +4550,61 @@ Logs 的 Enter 提交与行 Space 展开、Traces 的 Enter 提交语句都正�
   后退/前进仍以 tab 等导航级键为准。
 - 控件多层次圆角、中英混排文案、`refreshKey` 清缓存、`seq` 语义沿用前批边界。
 - 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第七十一批：错误排查线索与既有错误契约的自查
+
+### 起因
+
+继续严苛，审三个没审过的角度：错误信封里的 `request_id` 是否帮得上排查、大数据量下的渲染/统计边界、以及切视图后的键盘焦点去向。
+
+**经得起检查的如实记录**：注入 100 条序列 × 240 个采样点后仍是
+`Found 100 series`、图例统计 8 条 +「还有 92 条序列…」、canvas 1、无横向溢出、
+0 console error（`computeSeriesStats` 的 `Math.min(...values)` 对 240 点安全）；
+切 Dashboard↔Query↔Browser 后焦点都留在被点的 tab 按钮（`aria-selected=true`）。
+
+### 一度误判并纠正
+
+审计发现后端 `500 {"code":"InternalError","error":"vm down","request_id":"req-abc-123"}`
+在页面上只有 `vm down`，我起初判定为「可支持性缺口」，直接把 `请求 ID: req-abc-123`
+写进编辑器 banner 与 Query Result 错误态正文。随后查到既有用例
+「错误契约：body.error 映射为提示文案，code/request_id 不直接展示」
+（`tests/verify.spec.ts:149`）明确断言 `banner.innerText()` 不含 `request_id` ——
+**不直接展示是有意契约**，我的第一版改动违背了它，也把技术细节推给了普通用户。
+
+改为符合契约的形式：
+
+- `useMetricQuery` 保留 `requestId`：catch 时从 `ApiError.requestId` 取，
+  成功与 `reset()` 时清空；`UseMetricQueryReturn` 增加该字段。
+- 编辑器错误 banner 与 Query Result 错误态只增加 `data-request-id` 属性与
+  `title`（hover 可取得排查线索），**正文仍只有用户可读的错误文案**；
+  重试成功后属性与 title 一并消失。
+- 新增 e2e 护栏：属性存在、正文不含 ID、重试后 `[role="alert"]` 归零。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **101/101 通过**（100 + 新增护栏；既有错误契约用例与 `request_id` 新用例同时通过） |
+| 真实页面护栏 | **4/4**：错误态保留 ID 且不写进正文、重试成功后错误与 ID 一起消失、100 序列 × 240 点仍受控、切视图后焦点留在 tab 按钮 |
+| 回归护栏 | 表达式 URL 6/6、指标 URL 8/8、referer 8/8、XSS/主题 4/4 等关键护栏无退化 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中（一次 Go 测试与 assets 检查因 shell 目录漂移报路径错误，回到仓库根重跑后通过） |
+| 负向验证 | 临时让 catch 丢掉 `requestId`，严格重建 + 重新部署后：护栏 **U1 精确失败**（`idAttrs: []`、title 为 null），新增 e2e 在 `toHaveAttribute('data-request-id','req-abc-123')` 处精确失败；恢复后 4/4 + 101/101。 |
+
+### 运维落实（上批承诺）
+
+本批每次构建/部署后都对 host 与 minikube 内两个 docker daemon 顺手执行
+`image prune -f` + `builder prune -f`，不再等磁盘涨到 90%+ 才处理：`/data1` 从
+78%（213G 可用）降到 58%（398G 可用），部署镜像、pod、Ingress 与冒烟用例始终正常。
+
+### 本批边界（如实记录）
+
+- 只在 Metrics Query 的两处错误态保留 `request_id`；其它页面的 `ErrorBanner`
+  仍按既有契约不展示，`code` 也始终不展示。
+- `title`/`data-request-id` 是排查通道，不属于用户可见文案；`requestId` 不进 URL、
+  不写 localStorage、不发额外请求。
+- 大数据量只测到 100 序列 × 240 点；`Math.min(...values)` 极端大数组（十万级点）
+  未做压力测试，也未引入虚拟滚动或采样。
+- `q` 只接受 `parseExpr` 等价形态、控件多层次圆角、中英混排文案、`refreshKey` 清缓存
+  与 `seq` 语义沿用前批边界。
+- 本批没有新增 API、后端查询参数、存储键或后端改动；Tempo 兼容端点未动。

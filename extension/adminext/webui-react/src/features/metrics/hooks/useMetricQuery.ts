@@ -44,6 +44,8 @@ export interface UseMetricQueryReturn {
   chartSeries: ChartSeries[];
   loading: boolean;
   error: string;
+  /** 后端错误信封里的 request_id，便于用户报错时提供排查线索 */
+  requestId: string;
   executeQuery: (overrides?: QueryOverrides) => Promise<void>;
   /** 从左栏 facet 选中指标：写入输入框并用该名称立即查询，避免 setState 时序竞态 */
   selectMetric: (name: string) => Promise<void>;
@@ -78,6 +80,7 @@ export function useMetricQuery(
   const [chartSeries, setChartSeries] = useState<ChartSeries[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [requestId, setRequestId] = useState('');
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
   const metricInputRef = useRef(metricInput);
@@ -122,12 +125,14 @@ export function useMetricQuery(
       const series = seriesToChartSeries(resp);
       if (!mountedRef.current || seq !== seqRef.current) return;
       setChartSeries(series);
+      setRequestId('');
 
       // 空结果由结果区图表自带的 No data 空态表达，不再叠加一条红色错误提示。
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== seqRef.current) return;
-      const apiErr = err as { message?: string };
+      const apiErr = err as { message?: string; requestId?: string };
       setError(apiErr.message ?? 'Query failed');
+      setRequestId(apiErr.requestId ?? '');
       setChartSeries([]);
     } finally {
       if (mountedRef.current && seq === seqRef.current) setLoading(false);
@@ -162,6 +167,7 @@ export function useMetricQuery(
     setLabels('');
     setChartSeries([]);
     setError('');
+    setRequestId('');
     setLoading(false);
   }, []);
 
@@ -183,6 +189,7 @@ export function useMetricQuery(
     chartSeries,
     loading,
     error,
+    requestId,
     executeQuery,
     selectMetric,
     reset,

@@ -406,10 +406,14 @@ export default function MetricsPage() {
                       </div>
                     )}
                     {metricQuery.error ? (
-                      <div style={{ height: 360 }} className="flex items-center justify-center" role="alert" data-slot="metric-query-error">
+                      <div style={{ height: 360 }} className="flex items-center justify-center" role="alert" data-slot="metric-query-error"
+                        title={metricQuery.requestId ? `请求 ID: ${metricQuery.requestId}` : undefined}
+                        data-request-id={metricQuery.requestId || undefined}>
+
                         <EmptyState
                           icon="fas fa-exclamation-circle" iconColor="text-danger-600" iconBg="bg-danger-50"
-                          title="查询失败" description={metricQuery.error} size="sm"
+                          title="查询失败"
+                          description={metricQuery.error} size="sm"
                           action={(
                             <button type="button" data-slot="metric-query-retry"
                               onClick={() => void metricQuery.executeQuery()}

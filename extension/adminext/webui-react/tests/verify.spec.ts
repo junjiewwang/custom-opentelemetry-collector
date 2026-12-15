@@ -3217,3 +3217,29 @@ test('Code 表达式的标签与聚合随 URL 还原', async ({ page }) => {
     { timeout: 10_000 }).toBeGreaterThan(before);
   expect(new URLSearchParams(new URL(page.url()).search).get('q')).toBe(expr);
 });
+
+test('查询失败保留后端 request_id 供排查且不直接展示', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' }));
+  let fail = true;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    if (fail) return route.fulfill({ status: 500, contentType: 'application/json',
+      body: '{"code":"InternalError","error":"vm down","request_id":"req-abc-123"}' });
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
+        values: [{ timeUnixMilli: String(now - 60_000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+  await page.goto('/ui/metrics?tab=query');
+  await expect(page.locator('[data-slot="metric-query-error"]')).toHaveAttribute('data-request-id', 'req-abc-123');
+  await expect(page.locator('[data-slot="metric-query-bar"] [role="alert"]')).toHaveAttribute('data-request-id', 'req-abc-123');
+  await expect(page.locator('[data-slot="metric-query-error"]')).not.toContainText('req-abc-123');
+  fail = false;
+  await page.locator('[data-slot="metric-query-retry"]').click();
+  await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series');
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+});
