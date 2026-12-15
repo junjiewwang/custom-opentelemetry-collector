@@ -4227,3 +4227,57 @@ View Metrics 落到 `?service=customcol` 且 referer 返回链接可用、两档
 - `service` 状态仍从 URL `service` 初始化并作为 Dashboard 面板的 Service 变量；
   `toMetrics` 复用这一点预填变量，`buildDrilldown` 的 referer 语义未改。
 - 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。
+
+## 第六十五批：让"看起来有"的刷新真正生效
+
+### 起因
+
+严苛审计专挑「界面声称有、实际不起作用」的东西：各视图开了 5s 自动刷新后
+是否真的发请求、Dashboard 折叠入口是否可达、面板装饰性小字的对比度、
+以及其它偏好的跨标签同步。
+
+**经得起检查的如实记录**：Dashboard(6 次)/Query(2 次)/Logs(2 次)/Traces(2 次)
+在 11.5s 内都按间隔重取，关掉后请求归零；Dashboard 的「系统信息与快捷入口」
+是 `legacyOpen` 默认收起的旧区块，展开后文案与跳转都正常；跨标签 App 选择的
+审计数据不足以判断同步性，未据此改动。
+
+挑出的两处真问题：
+
+| 现象 | 真实证据 |
+|---|---|
+| Browser 视图的自动/手动刷新完全无效 | 开 5s 自动刷新后 11.5s 内 **0 个请求**（其它视图 2–6 个）；`refreshCallback` 只处理 query/dashboard，没有 browser 分支，而 `PageTimeControls.onRefresh` 也复用该 callback |
+| 面板 10px 小字对比度仍偏低 | `timeseries`/`stat` 徽标与 Stat 的 `last` 用 `text-ink-faint`：浅色 **2.56:1**、深色 **3.07:1**（第 57 批只把信息性小字提到了 muted，面板这几处被归为装饰而漏掉） |
+
+### 改动
+
+- `MetricsPage` 增加 `browserRefreshKey`，`refreshCallback` 在 Browser 视图递增；
+  `MetricsBrowser` 增加 `refreshKey` prop 并传给 `useMetricBrowser`。
+- `useMetricBrowser` 把 `refreshKey` 变化视作「上下文变化」：让当前可见预览的
+  缓存失效、全量重取（复用已有竞态序号与 filter 合并），搜索/排序/加载更多
+  仍走增量补取逻辑。
+- `MetricPanelCard` 的视图徽标与 Stat 的 `last` 改 `text-ink-muted`，
+  浅/深色对比度均 ≥4.5:1。
+- 新增 e2e 护栏：Browser 自动/手动刷新、面板徽标对比度、折叠快捷入口。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 vite build / 镜像重建 / pod 重建就绪 / Ingress `/ui/` 与 `dist/index.html` assets 一致 | 全通过 |
+| Playwright（Ingress） | **95/95 通过**（94 + 新增刷新覆盖护栏） |
+| 真实页面护栏 | **10/10**：Browser 自动刷新发请求（12–24 个/轮）、关闭后归零、手动 Refresh 也重取；Dashboard/Query 自动刷新未回归；浅/深色面板小字 ≥4.5；Dashboard 展开后入口文案与跳转有效；0 console error |
+| 回归护栏 | RED 移除 13/13、遗漏处 9/9、失败降级 9/9、详情视图 10/10、跨标签 7/7、存储与焦点 9/9、故障边界 6/6、严苛细节 10/10、Traces 9/9、Logs 12/12、交互 13/13、数据口径 17/17、预览 11/11、面板编辑 20/20、布局 11/11、条件一致性 6/6、体验 10/10 |
+| Go 测试（12 包）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+| 负向验证 | 第一次扰动直接删掉 browser 分支，被严格 `tsc -b` 以 `TS6133` 拒绝、镜像未更新（**不算负向验证**）；改为让 `setBrowserRefreshKey(0)` 保持计数不变后：护栏 **M1/M3 精确失败**（自动/手动刷新都是 0 请求），新增 e2e 在自动刷新请求数断言处精确失败；恢复后 10/10 + 95/95 |
+
+### 本批边界（如实记录）
+
+- 刷新重取的是**当前可见的全部 12 张预览卡**，不做按卡增量；
+  `refreshKey` 变化被并入 `contextChanged`，会清空整份预览缓存。
+- 侧栏的 `Management`/`Observability` 分组标题与 `v1.0.0 · React` 版本仍是
+  10px 低对比度（3.67 / 2.35），属全局侧栏组件且涉及视觉基线，本批未动。
+- Dashboard 的快捷入口默认收起，只在展开后可点；自动刷新 timer 清理语义
+  （`useAutoRefresh` 用 callback ref 避免重挂）未改。
+- 列设置/详情布局/App 选择/Span 列等其它偏好的跨标签同步仍未做；
+  跨标签面板/列数同步沿用第 60 批边界。
+- 本批没有新增 API、查询参数、URL 状态、存储键或后端改动；Tempo 兼容端点未动。

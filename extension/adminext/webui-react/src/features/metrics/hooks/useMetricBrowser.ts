@@ -42,6 +42,8 @@ export function useMetricBrowser(
   service: string,
   enabled: boolean,
   filterKey = '',
+  /** 自动/手动刷新计数；变化即让当前可见预览失效并重取 */
+  refreshKey = 0,
 ): UseMetricBrowserReturn {
   const [count, setCount] = useState(BROWSER_PAGE_SIZE);
   const [items, setItems] = useState<Record<string, BrowserItem>>({});
@@ -50,6 +52,7 @@ export function useMetricBrowser(
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const contextRef = useRef<{ appId: string; service: string; filterKey: string; params: () => TimeParams } | null>(null);
+  const refreshRef = useRef(refreshKey);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -81,11 +84,13 @@ export function useMetricBrowser(
 
   useEffect(() => {
     if (!enabled) return;
-    // 整页条件（App/Service/Filters/时间窗）变化才让预览缓存失效；
+    // 整页条件（App/Service/Filters/时间窗）或显式刷新才让预览缓存失效；
     // 搜索、排序、加载更多只补取新进入可见集的指标，不重复查已有曲线的指标。
     const prev = contextRef.current;
+    const refreshChanged = refreshRef.current !== refreshKey;
+    refreshRef.current = refreshKey;
     const contextChanged = !prev || prev.appId !== appId || prev.service !== service
-      || prev.filterKey !== filterKey || prev.params !== getTimeParams;
+      || prev.filterKey !== filterKey || prev.params !== getTimeParams || refreshChanged;
     contextRef.current = { appId, service, filterKey, params: getTimeParams };
     const cache = contextChanged ? {} : itemsRef.current;
     const names = visibleKey ? visibleKey.split('|') : [];
@@ -122,7 +127,7 @@ export function useMetricBrowser(
       }
     }));
     return () => { seq.current += 1; };
-  }, [visibleKey, appId, service, getTimeParams, enabled, filterKey]);
+  }, [visibleKey, appId, service, getTimeParams, enabled, filterKey, refreshKey]);
 
   const retry = useCallback((name: string) => {
     const id = ++seq.current;

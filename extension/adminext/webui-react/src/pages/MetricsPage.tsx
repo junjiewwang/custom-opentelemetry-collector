@@ -62,6 +62,7 @@ export default function MetricsPage() {
   const [serviceOptions, setServiceOptions] = useState<string[]>([]);
   // 指标预览网格的搜索与布局也落在 URL，刷新/分享可还原
   const [browserQuery, setBrowserQuery] = useState(searchParams.get('browserQ') ?? '');
+  const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
   const [browserLayout, setBrowserLayout] = useState<'grid' | 'rows'>(searchParams.get('browserLayout') === 'rows' ? 'rows' : 'grid');
   // Grafana 式 ad hoc filter 变量：作用到整页所有查询
   const [adhocFilters, setAdhocFilters] = useState<AdHocFilter[]>(() => decodeFilters(searchParams.get('filters')));
@@ -144,6 +145,9 @@ export default function MetricsPage() {
     }
     if (activeTab === 'dashboard') {
       metricPanels.refresh();
+    }
+    if (activeTab === 'browser') {
+      setBrowserRefreshKey(k => k + 1);
     }
   }, [activeTab, metricQuery.metricInput, metricQuery.executeQuery, metricPanels.refresh]);
 
@@ -310,6 +314,7 @@ export default function MetricsPage() {
               service={service}
               filterKey={filterKey}
               enabled={!appsLoading && available === true}
+              refreshKey={browserRefreshKey}
               onSelect={selectBrowserMetric}
             />
           )}

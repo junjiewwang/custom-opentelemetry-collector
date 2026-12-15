@@ -59,7 +59,7 @@ export function MetricPanelCard({
             <div key={s.name} className="min-w-0 text-center">
               <div className="truncate text-[11px] text-ink-muted" title={s.name}>{s.name}</div>
               <div className="mt-1 text-3xl font-semibold tabular-nums text-ink">{fmt(s.last)}</div>
-              <div className="mt-1 text-[10px] text-ink-faint">last</div>
+              <div className="mt-1 text-[10px] text-ink-muted">last</div>
             </div>
           ))}
         </div>
@@ -118,7 +118,7 @@ export function MetricPanelCard({
           </p>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
-          <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-faint" data-slot="metric-panel-view-label">{view}</span>
+          <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted" data-slot="metric-panel-view-label">{view}</span>
           <button
             type="button"
             data-slot="metric-panel-edit"

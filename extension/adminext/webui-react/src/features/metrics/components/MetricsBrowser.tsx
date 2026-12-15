@@ -23,13 +23,15 @@ export interface MetricsBrowserProps {
   filterKey?: string;
   /** App 与指标后端就绪后才发预览，避免首屏用空 app_id 白查一轮 */
   enabled?: boolean;
+  /** 自动/手动刷新计数 */
+  refreshKey?: number;
   onSelect: (name: string) => void;
 }
 
 export function MetricsBrowser({
-  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, filterKey = '', enabled = true, onSelect,
+  metricNames, query, onQueryChange, layout, onLayoutChange, getTimeParams, appId, service, filterKey = '', enabled = true, refreshKey = 0, onSelect,
 }: MetricsBrowserProps) {
-  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, enabled, filterKey);
+  const browser = useMetricBrowser(metricNames, query, getTimeParams, appId, service, enabled, filterKey, refreshKey);
 
   return (
     <div data-slot="metrics-browser">

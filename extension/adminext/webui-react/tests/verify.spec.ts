@@ -2991,3 +2991,48 @@ test('移除 RED 后的降级与跨页入口', async ({ page }) => {
   await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
   await expect(page.locator('[data-slot="referer-back"]')).toHaveAttribute('href', /\/ui\/traces/);
 });
+
+test('自动刷新覆盖预览视图、面板小字对比度与折叠入口', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let calls = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    calls += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.goto('/ui/metrics?tab=browser');
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThanOrEqual(12);
+  // 5s 自动刷新在 Browser 视图必须真的重取预览
+  const beforeAuto = calls;
+  await page.locator('select[aria-label="自动刷新间隔"]').selectOption('5s');
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThanOrEqual(beforeAuto + 12);
+  await page.locator('select[aria-label="自动刷新间隔"]').selectOption('off');
+  const beforeManual = calls;
+  await page.locator('[aria-label="Refresh"]').click();
+  await expect.poll(() => calls, { timeout: 10_000 }).toBeGreaterThanOrEqual(beforeManual + 12);
+
+  // 面板徽标 / Stat 的 last 属于要读的信息，浅色下对比度不低于 4.5
+  await page.goto('/ui/metrics');
+  await expect(page.locator('[data-slot="metric-panel-view-label"]').first()).toBeVisible({ timeout: 10_000 });
+  const lum = (c: string) => {
+    const [r, g, b] = (c.match(/\d+/g) ?? ['0','0','0']).slice(0, 3).map(Number)
+      .map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = await page.evaluate(() => {
+    const e = document.querySelector('[data-slot="metric-panel-view-label"]')!;
+    let bg = 'rgb(255,255,255)', q = e.parentElement;
+    while (q) { const c = getComputedStyle(q).backgroundColor; if (c && c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } q = q.parentElement; }
+    return { color: getComputedStyle(e).color, bg };
+  });
+  const ratio = (Math.max(lum(contrast.color), lum(contrast.bg)) + 0.05)
+    / (Math.min(lum(contrast.color), lum(contrast.bg)) + 0.05);
+  expect(ratio).toBeGreaterThanOrEqual(4.5);
+
+  // 折叠的「系统信息与快捷入口」展开后仍可跳到面板网格
+  await page.goto('/ui/dashboard');
+  await page.locator('[data-slot="dashboard-legacy-section"] button').first().click();
+  await expect(page.locator('button').filter({ hasText: 'Metrics — 面板网格' })).toBeVisible();
+  await page.locator('button').filter({ hasText: 'Metrics — 面板网格' }).click();
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+});
