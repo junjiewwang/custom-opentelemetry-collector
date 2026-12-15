@@ -19,6 +19,8 @@ import { Tabs } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { cn } from '@/lib/utils';
+import { useDialogKeyboard } from '@/hooks/useDialogKeyboard';
+import { readableError } from '@/utils/readable-error';
 import type { Tenant, TenantAPIKey, TenantObservabilityQueryConfig } from '@/types/api';
 
 type QueryLimitKey = 'query_timeout' | 'max_time_range' | 'metric_series' | 'traces' | 'logs' | 'log_context_lines';
@@ -41,49 +43,6 @@ const emptyQueryValues = (): Record<QueryLimitKey, string> => ({
   query_timeout: '', max_time_range: '', metric_series: '',
   traces: '', logs: '', log_context_lines: '',
 });
-
-/** 后端错误信封里的可读文案才展示；客户端/网络异常统一收敛为可操作文案。 */
-const readableError = (e: unknown, fallback: string): string => {
-  const err = e as { status?: number; message?: string };
-  return typeof err.status === 'number' && err.message && err.message !== 'Request failed'
-    ? err.message
-    : fallback;
-};
-
-/** 模态键盘边界：初始焦点、Tab 循环、Esc 关闭、关闭后归还焦点。 */
-function useDialogKeyboard(open: boolean, onClose: () => void) {
-  const restoreRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    restoreRef.current = document.activeElement as HTMLElement | null;
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
-    const focusables = () => [...(dialog?.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    ) ?? [])].filter(e => !e.hasAttribute('disabled') && e.getBoundingClientRect().width > 0);
-    const raf = requestAnimationFrame(() => (focusables()[0] ?? dialog)?.focus());
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
-      if (e.key !== 'Tab') return;
-      const list = focusables();
-      if (list.length === 0) { e.preventDefault(); dialog?.focus(); return; }
-      const first = list[0]!;
-      const last = list[list.length - 1]!;
-      const active = document.activeElement;
-      if (!dialog?.contains(active)) { e.preventDefault(); first.focus(); }
-      else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener('keydown', handleKey);
-      document.body.style.overflow = previousOverflow;
-      restoreRef.current?.focus();
-    };
-  }, [open, onClose]);
-}
 
 export default function TenantsPage() {
   const { showToast } = useToast();
@@ -120,8 +79,10 @@ export default function TenantsPage() {
   const closeForm = useCallback(() => { setShowCreateModal(false); setEditTenant(null); }, []);
   const closeKeys = useCallback(() => { setKeysTenant(null); setNewPlainKey(null); }, []);
   const formOpen = showCreateModal || !!editTenant;
-  useDialogKeyboard(formOpen, closeForm);
-  useDialogKeyboard(!!keysTenant, closeKeys);
+  const formDialogRef = useRef<HTMLDivElement>(null);
+  const keysDialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeyboard(formOpen, closeForm, formDialogRef);
+  useDialogKeyboard(!!keysTenant, closeKeys, keysDialogRef);
 
   const loadTenants = useCallback(async () => {
     setLoading(true);
@@ -411,6 +372,7 @@ export default function TenantsPage() {
       {formOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
           <Card
+            ref={formDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={editTenant ? 'Edit tenant' : 'New tenant'}
@@ -595,6 +557,7 @@ export default function TenantsPage() {
       {keysTenant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div
+            ref={keysDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={`API keys — ${keysTenant.name}`}

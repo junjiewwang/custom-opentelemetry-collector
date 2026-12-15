@@ -6240,3 +6240,108 @@ builder cache 回收 7.813GB；`/data1` 28%（677G 可用），Ingress 200、pod
   `window.confirm` 文案与页面英文标签保持原样；`Loading tenants…` 只补 `role="status"`。
 - 表格的 `overflow-x-auto` 横向滚动是既有设计，未改列数、未加新列；Tempo 兼容端点未动；
   没有新增功能。
+
+## 第九十二批：Applications 页失败态、表格长值与共享模态键盘边界
+
+### 起因
+
+继续严苛，把"一个页面精细打磨到极致"换到 **Applications 管理页**。用
+`/tmp/b97-audit.mjs`、`/tmp/b97-token.mjs`、`/tmp/b97-long.mjs` 在真实 Ingress 按
+390/768/1600 三档视口、深浅两套主题注入 140 字符级应用名/ID/Token 并审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 列表加载失败被误报成「没有应用」 | `/api/v2/apps` 500（`boom-apps`）→ 技术串直接进 toast、`alerts:[]`、`busy:0`、随后 `No Applications Found` 空态；**没有重试控件**（`.click().catch()` 吞掉缺失定位符，`after.rows:0`） |
+| 超长值让整张表被裁掉且操作列不可达 | 卡片 `overflow-hidden` 但表格 `w:2046`、`cardW:358/736/1304`；首列 `w:1414`，Actions 列 `r:2063`（390/768）或 `2323`（1600）；**没有 `overflow-x-auto` 滚动容器**，长名称无 `truncate`/`title`，任何视口都够不到删除/配置按钮 |
+| 两个自绘模态没有键盘与对话框语义 | 390/1600 打开后 `dialogs:0`、`activeInCard:false`；Tab 前 7 次停在背景，之后才进卡片，再 Tab 到 `BODY`/侧栏；Escape 不关闭（`escapeClosed:false`）；`w-full max-w-md` 在 390 被压到 `w:390,l:0`；`App Name *`/`Description`/`Set Custom Token` 的 `<label>` 无 `htmlFor`，input `labels:0`；`bodyOverflow:visible` |
+| 深浅色小字与硬编码色 | 浅色 12px 应用 ID `text-ink-faint` 2.56、暗色 3.07；Token 模态 `0/64 characters` 同样 faint；图标按钮 `text-ink-faint` + `hover:text-sky-600`/`yellow-500`/`red-500`；`border-gray-100`、`divide-gray-100`、`bg-yellow-100`、`bg-blue-600` 未走语义令牌 |
+| 经得起检查的部分 | 三档视口文档级 `scrollWidth` 均等于视口、0 处越界（长值是被 `overflow-hidden` 静默裁掉，不是没有布局问题）；图标按钮有 `title` 但无 `aria-label`；`AppDetailDrawer` 自带 `role="dialog"`、Esc 与焦点陷阱；后端错误信封的可读 `message` 应保留 |
+
+### 改动
+
+- 把第 91 批的 `useDialogKeyboard` 与 `readableError` 抽成共享实现：
+  `src/hooks/useDialogKeyboard.ts`（改为按 `RefObject` 精确绑定面板，避免与
+  `AppDetailDrawer` 等其它 `role="dialog"` 串台）、`src/utils/readable-error.ts`；
+  `TenantsPage.tsx` 改为引用同一实现并给两个模态挂 ref，行为不变。
+- `src/pages/AppsPage.tsx`：新增 `loadError`，失败只写「应用列表加载失败，请重试」，
+  复用 `ErrorBanner` 出 `role="alert"` 并配就地「重试」；失败时不渲染
+  `PageStateBoundary`（不再出现 `No Applications Found`）；根容器 `aria-busy`。
+  CRUD/复制失败走 `readableError`，后端信封可读 `message` 保留，网络/解析异常与
+  校验提示统一中文可操作文案。
+- 表格布局：`<table>` 外套 `div.overflow-x-auto`；应用名与 ID 用
+  `max-w-[14rem] truncate` + `title` 保留完整值（Token 列仍只显示 16 位前缀，
+  不把完整密钥写进 title）；不改列数、不新增 API。
+- 两个模态加 `role="dialog" aria-modal="true" aria-label` + `tabIndex={-1}`、
+  `ref={createDialogRef/tokenDialogRef}`、外层 `p-4`、卡片
+  `max-h-[88vh] w-full max-w-md overflow-y-auto`；`closeCreate`/`closeToken` 稳定回调
+  统一处理遮罩点击/Cancel/Esc/成功关闭（`closeToken` 顺手清掉遗留的 `tokenApp`）。
+  `<label htmlFor>`/`id` 补齐，原生 input 加 `bg-surface text-ink`，焦点环改
+  `primary-500`；图标按钮补 `aria-label` 与 `focus-visible:ring`。
+- 对比度/令牌：7 处 `text-ink-faint`→`text-ink-muted`、hover 改
+  `primary/warning/danger` 并补暗色变体、`Random`/`Set Token` 按钮改 `warning`/`primary`
+  语义令牌、`border-gray-100`/`divide-gray-100`→`border-line`/`divide-line`。
+- `tests/verify.spec.ts`：新增 3 例（失败态 + 重试恢复、深浅色逐视口对比度与超长值几何、
+  两个模态键盘边界与配置抽屉共存），共 146 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-ByEv9VV3.js` 与 `dist/index.html` 一致且 `cmp` 相同，含「应用创建失败，请重试」/`Create application`/`Manage token —` 各 1；扰动版 `index-Cnh1spMY.js` 三者均 0；恢复后再次 `ENTRY_IDENTICAL` |
+| Playwright（Ingress） | **146/146 通过**（143 + 新增 3 例），含第 91 批 Tenants 三例（共享 hook 抽取后无退化） |
+| 真实页面护栏 `/tmp/b97-verify.mjs` | **37/37**：U1 失败态/重试恢复；U2 深浅色基础页与 Token 模态达 AA；U3 三档视口表格内滚动（`908` vs `356/734`、1600 时 `1302` 无需滚动）、长名称 `224px` 截断且 `title` 124 字符、Actions 列可滚动到达；U4 创建模态语义/焦点/Tab/Esc/滚动归还/label 关联/窄屏 `358,16`；U5 Token 模态同套检查 + 字数提示；U6 抽屉自有焦点与 Esc 不串台；U7 后端错误信封与网络异常中文；U8 图标 `aria-label` 与深色 `border/divider` 语义令牌 |
+| 回归护栏（18 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21（Tenants 共享 hook 后仍全绿） |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+只备份并用 `git show HEAD:<path>` 精确退回 `AppsPage.tsx`（保留共享 hook/util 与 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-Cnh1spMY.js` 上线：
+
+- 护栏 **9/37**：U1 四处（无 `role="alert"`、`No Applications Found`+`boom-apps`、无重试、
+  重试后仍 0 行）；U2 复现浅色 2.564、暗色 3.074，Token 模态各多一处 faint；
+  U3 复现 `scroller:null`、`tableW:2046`、名称 `w:1366` 且无 `title`；U4 五处
+  （`dialogs:0`、无 `htmlFor`/`id`、9 次 Tab 全逃、Esc 后焦点落 `BODY`、无滚动锁）；
+  U5 五处；U6 抽屉关闭后 Token 模态仍无焦点；U7 网络异常英文；U8 图标无 `aria-label`、
+  `border/divider` 仍是 `rgb(243, 244, 246)`。U6 抽屉自有焦点/Esc、U7 后端信封等
+  按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed**：新增三例各红一次（失败态横幅、`2.5640413904962034` 对比度、
+  创建模态 `[role="dialog"]` 不可见）。
+- 恢复后：护栏 37/37、Playwright **146/146**、入口 chunk 回到 `index-ByEv9VV3.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计脚本 F 段用 `getByRole('button',{name:'Manage Token'})` 找不到只有 `title` 的图标按钮，
+  改用 `button[title="Manage Token"]` 才量到 Token 模态；这是工具口径，不是产品结论。
+- 首次量产改动的 Python 替换脚本把 `text-ink-faint` 计数写成 6（实际 7）并提前退出，
+  未写文件；修正计数后重新执行，`✓ built`。没有把未落盘的改动当成已生效。
+- 护栏 U8 第一版量 `tbody` 自身的 `borderColor`，但 `divide-y` 的边框落在第二行起的子元素，
+  拿到默认灰；改成两行夹具量 `tbody tr[1].borderTopColor`，与卡片边框同为
+  `rgb(51, 65, 85)` 才算真验证。两行夹具又让图标数从 4 变 8，同步修正断言，
+  正向 37/37、负向 9/37 都是同一版护栏。
+- 负向扰动时护栏第一版因图标 `aria-label` 缺失而 30s 超时崩掉；给图标定位符加
+  `title` 兜底、把 `dlg.evaluate` 换成 `document.querySelector` 取值、输入框填充加短超时后，
+  负向能跑完 37 项并给出 9/37 的精确分布；改动后正向仍 37/37。
+- 负向 U7 里 `#app-name` 不存在导致填充被跳过，页面显示 `Application name is required`
+  而不是网络异常文案；这是扰动下护栏口径的连带结果，只记为「网络异常英文」未通过，
+  不据此声称产品行为有额外变化。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.814GB；`/data1` 28%（677G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 「重试」复用既有 `loadApps`；共享 hook 只是把第 91 批已验证的键盘口径抽到一处，
+  不改 `DetailDrawer`/`Modal.tsx`，不改任何后端与 API 契约。
+- 超长值只做截断 + `title` 与表格内横向滚动；不新增列、不改 Token 前缀展示口径、
+  不改 `PageStateBoundary` 的 loading/empty 两态契约。
+- 成功提示（`Application created successfully` 等）、`window.confirm` 文案与页面英文标签
+  保持原样；后端错误信封可读 `message` 对 CRUD 照常展示。
+- 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好，本批未动；Tempo 兼容端点未动；
+  没有新增功能。

@@ -4869,3 +4869,118 @@ test('Tenants 模态键盘边界与窄屏几何', async ({ page }) => {
   await expect(dialog).toHaveCount(0);
   await expect(keysTrigger).toBeFocused();
 });
+
+const APPS_OK = { apps: [{ id: 'app-1', name: 'acme', description: 'Primary app',
+  token: 'tk_0123456789abcdef', created_at: '2026-12-01T00:00:00Z', status: 'active' }], total: 1 };
+const APPS_LONG = { apps: [{ id: 'app-1', name: 'app-' + 'A'.repeat(120), description: 'desc',
+  token: 'tk_' + 'B'.repeat(110), created_at: '2026-12-01T00:00:00Z', status: 'active' }], total: 1 };
+
+/** 通用 apps mock 先注册，具体 /api/v2/apps 路由后注册（Playwright 后注册优先）。 */
+async function mockApps(page: Page, body = APPS_OK) {
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname === '/api/v2/apps'
+    ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    : route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+}
+
+/** 列表加载失败是可操作的错误态与就地重试，不是误导性的「没有应用」空态。 */
+test('Applications 列表失败显示友好错误与重试并可恢复', async ({ page }) => {
+  await signIn(page);
+  let fail = true;
+  await mockApps(page);
+  await page.route('**/api/v2/apps', route => fail
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-apps"}' })
+    : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(APPS_OK) }));
+  await page.goto('/ui/apps');
+  const banner = page.locator('[role="alert"]').filter({ hasText: '应用列表加载失败，请重试' });
+  await expect(banner).toBeVisible();
+  expect(await page.locator('body').innerText()).not.toContain('No Applications Found');
+  expect(await page.locator('body').innerText()).not.toContain('boom-apps');
+  expect(await page.locator('[data-slot="page-state-empty"]').count()).toBe(0);
+  fail = false;
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(page.getByText('acme', { exact: true })).toBeVisible();
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+});
+
+/** 深浅色/逐视口的小字对比度与超长值几何不退化。 */
+test('Applications 深浅色对比度与逐视口几何', async ({ page }) => {
+  await signIn(page);
+  await mockApps(page, APPS_LONG);
+  const contrast = () => page.evaluate(() => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element) => {
+      let n: Element | null = e;
+      while (n) {
+        const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+        n = n.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    return [...document.querySelectorAll('span,button,label,p,h3,code,div,td,th')]
+      .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+      .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+        const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+      .filter(r => r < 4.5);
+  });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 768, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/ui/apps');
+      await expect(page.getByRole('button', { name: /Create App/ }).first()).toBeVisible();
+      await expect(page.locator('tbody tr')).toHaveCount(1);
+      expect(await contrast(), `dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 两个模态的初始焦点/Tab/Esc/可访问名/窄屏几何，且不影响既有配置抽屉。 */
+test('Applications 模态键盘边界与配置抽屉共存', async ({ page }) => {
+  await signIn(page);
+  await mockApps(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/ui/apps');
+  const create = page.getByRole('button', { name: /Create App/ }).first();
+  await create.click();
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate(e => e.contains(document.activeElement))).toBe(true);
+  expect(await dialog.getAttribute('aria-label')).toBe('Create application');
+  await expect(page.getByRole('textbox', { name: 'App Name *' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Description' })).toBeVisible();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('Tab');
+    expect(await dialog.evaluate(e => e.contains(document.activeElement)), `Tab ${i}`).toBe(true);
+  }
+  const w = await dialog.evaluate(e => Math.round(e.getBoundingClientRect().width));
+  expect(w).toBeLessThanOrEqual(390 - 32);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(create).toBeFocused();
+
+  const token = page.locator('button[aria-label="Manage Token"]').first();
+  await token.click();
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate(e => e.contains(document.activeElement))).toBe(true);
+  expect(await dialog.getAttribute('aria-label')).toContain('Manage token');
+  await expect(page.getByRole('textbox', { name: 'Set Custom Token' })).toBeVisible();
+  const tw = await dialog.evaluate(e => Math.round(e.getBoundingClientRect().width));
+  expect(tw).toBeLessThanOrEqual(390 - 32);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(token).toBeFocused();
+
+  const configure = page.locator('button[aria-label="Configure"]').first();
+  await configure.click();
+  const drawer = page.locator('[role="dialog"][aria-modal="true"]');
+  await expect(drawer).toBeVisible();
+  await expect.poll(() => drawer.evaluate(e => e.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+});

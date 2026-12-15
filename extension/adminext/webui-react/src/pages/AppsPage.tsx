@@ -5,7 +5,7 @@
  * 包含：应用表格、创建应用模态框、Token 管理模态框。
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import EmptyState from '@/components/EmptyState';
@@ -16,6 +16,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageStateBoundary } from '@/components/ui/page-state-boundary';
 import { TableActionPanel } from '@/components/ui/table-toolbar';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { useDialogKeyboard } from '@/hooks/useDialogKeyboard';
+import { readableError } from '@/utils/readable-error';
 import type { App } from '@/types/api';
 import { copyText } from '@/utils/clipboard';
 
@@ -27,6 +30,7 @@ export default function AppsPage() {
 
   const [apps, setApps] = useState<App[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   // 创建应用模态框
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -44,22 +48,30 @@ export default function AppsPage() {
   const loadApps = useCallback(async () => {
     if (loading) return;
     setLoading(true);
+    setLoadError('');
     try {
       const data = await apiClient.getApps();
       // API 可能返回 {apps: [...]} 或直接返回数组
       setApps(Array.isArray(data) ? data : (data as unknown as { apps: App[] }).apps || []);
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to load apps', 'error');
+    } catch {
+      // 列表加载失败不把后端技术串推给用户，也不落到「没有应用」的误导空态。
+      setLoadError('应用列表加载失败，请重试');
     } finally {
       setLoading(false);
     }
-  }, [loading, showToast]);
+  }, [loading]);
 
   useEffect(() => {
     loadApps();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const closeCreate = useCallback(() => setShowCreateModal(false), []);
+  const closeToken = useCallback(() => { setShowTokenModal(false); setTokenApp(null); setCustomToken(''); }, []);
+  const createDialogRef = useRef<HTMLDivElement>(null);
+  const tokenDialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeyboard(showCreateModal, closeCreate, createDialogRef);
+  useDialogKeyboard(showTokenModal && !!tokenApp, closeToken, tokenDialogRef);
 
   // ========================================================================
   // App CRUD
@@ -67,19 +79,18 @@ export default function AppsPage() {
 
   const createApp = async () => {
     if (!newAppName.trim()) {
-      showToast('Application name is required', 'error');
+      showToast('应用名称不能为空', 'error');
       return;
     }
     try {
       await apiClient.createApp({ name: newAppName.trim(), description: newAppDesc.trim() || undefined });
       showToast('Application created successfully', 'success');
-      setShowCreateModal(false);
+      closeCreate();
       setNewAppName('');
       setNewAppDesc('');
       await loadApps();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to create app', 'error');
+      showToast(readableError(e, '应用创建失败，请重试'), 'error');
     }
   };
 
@@ -90,8 +101,7 @@ export default function AppsPage() {
       showToast('Application deleted successfully', 'success');
       await loadApps();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to delete app', 'error');
+      showToast(readableError(e, '应用删除失败，请重试'), 'error');
     }
   };
 
@@ -110,13 +120,10 @@ export default function AppsPage() {
     try {
       await apiClient.setToken(tokenApp.id, customToken.trim());
       showToast('Token updated successfully', 'success');
-      setShowTokenModal(false);
-      setTokenApp(null);
-      setCustomToken('');
+      closeToken();
       await loadApps();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to set token', 'error');
+      showToast(readableError(e, '自定义 Token 设置失败，请重试'), 'error');
     }
   };
 
@@ -126,13 +133,10 @@ export default function AppsPage() {
     try {
       await apiClient.regenerateToken(tokenApp.id);
       showToast('Token regenerated successfully', 'success');
-      setShowTokenModal(false);
-      setTokenApp(null);
-      setCustomToken('');
+      closeToken();
       await loadApps();
     } catch (e: unknown) {
-      const err = e as { message?: string };
-      showToast(err.message || 'Failed to regenerate token', 'error');
+      showToast(readableError(e, 'Token 重新生成失败，请重试'), 'error');
     }
   };
 
@@ -142,7 +146,7 @@ export default function AppsPage() {
 
   const copyToClipboard = (text: string) => {
     void copyText(text).then((ok) => {
-      showToast(ok ? 'Copied to clipboard' : 'Failed to copy', ok ? 'success' : 'error');
+      showToast(ok ? '已复制到剪贴板' : '复制失败，请重试', ok ? 'success' : 'error');
     });
   };
 
@@ -154,7 +158,7 @@ export default function AppsPage() {
   };
 
   return (
-    <div>
+    <div aria-busy={loading || undefined}>
       {/* Header */}
       <PageHeader
         title="Applications"
@@ -167,12 +171,20 @@ export default function AppsPage() {
         }
       />
 
+      {/* 列表失败是可操作的错误态，不是「没有应用」的误导空态。 */}
+      {loadError && (
+        <div className="mb-3 flex flex-wrap items-center gap-2" data-slot="apps-load-error">
+          <div className="min-w-[12rem] flex-1"><ErrorBanner>{loadError}</ErrorBanner></div>
+          <Button variant="outline" onClick={() => void loadApps()}>重试</Button>
+        </div>
+      )}
+
       {/* Apps Table */}
-      <div className="bg-surface rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+      <div className="bg-surface rounded-xl shadow-sm border border-line overflow-hidden">
         <TableActionPanel
           actions={<span className="text-xs text-ink-muted"><span className="font-bold text-ink">{apps.length}</span> applications</span>}
         />
-        <PageStateBoundary
+        {!loadError && <PageStateBoundary
           loading={loading && apps.length === 0}
           empty={apps.length === 0}
           emptyState={
@@ -189,8 +201,9 @@ export default function AppsPage() {
             />
           }
         >
-          <table className="w-full">
-          <thead className="bg-canvas border-b border-gray-100">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+            <thead className="bg-canvas border-b border-line">
             <tr>
               <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Name</th>
               <th className="px-6 py-4 text-left text-sm font-semibold text-ink-soft">Token</th>
@@ -199,12 +212,12 @@ export default function AppsPage() {
               <th className="px-6 py-4 text-right text-sm font-semibold text-ink-soft">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-line">
             {apps.map((app) => (
               <tr key={app.id} className="hover:bg-canvas transition">
                 <td className="px-6 py-4">
-                  <div className="font-medium text-ink">{app.name}</div>
-                  <div className="text-xs text-ink-faint font-mono">{app.id}</div>
+                  <div className="max-w-[14rem] truncate font-medium text-ink" title={app.name}>{app.name}</div>
+                  <div className="max-w-[14rem] truncate text-xs text-ink-muted font-mono" title={app.id}>{app.id}</div>
                 </td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2">
@@ -214,8 +227,9 @@ export default function AppsPage() {
                     {app.token && (
                       <button
                         onClick={() => copyToClipboard(app.token)}
-                        className="text-ink-faint hover:text-ink"
+                        className="text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                         title="Copy token"
+                        aria-label="Copy token"
                       >
                         <i className="fas fa-copy" />
                       </button>
@@ -230,22 +244,25 @@ export default function AppsPage() {
                   <div className="flex items-center justify-end gap-2">
                     <button
                       onClick={() => setDrawerApp(app)}
-                      className="p-2 text-ink-faint hover:text-sky-600 transition"
+                      className="p-2 text-ink-muted hover:text-primary-600 dark:hover:text-primary-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                       title="Configure"
+                      aria-label="Configure"
                     >
                       <i className="fas fa-cog" />
                     </button>
                     <button
                       onClick={() => openTokenModal(app)}
-                      className="p-2 text-ink-faint hover:text-yellow-500 transition"
+                      className="p-2 text-ink-muted hover:text-warning-600 dark:hover:text-warning-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                       title="Manage Token"
+                      aria-label="Manage Token"
                     >
                       <i className="fas fa-key" />
                     </button>
                     <button
                       onClick={() => deleteApp(app)}
-                      className="p-2 text-ink-faint hover:text-red-500 transition"
+                      className="p-2 text-ink-muted hover:text-danger-600 dark:hover:text-danger-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                       title="Delete"
+                      aria-label="Delete"
                     >
                       <i className="fas fa-trash" />
                     </button>
@@ -254,44 +271,54 @@ export default function AppsPage() {
               </tr>
             ))}
           </tbody>
-          </table>
-        </PageStateBoundary>
+            </table>
+          </div>
+        </PageStateBoundary>}
       </div>
 
       {/* ================================================================== */}
       {/* Create App Modal */}
       {/* ================================================================== */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => setShowCreateModal(false)} />
-          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={closeCreate} />
+          <div
+            ref={createDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create application"
+            tabIndex={-1}
+            className="relative max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-4 shadow-2xl sm:p-6"
+          >
             <h3 className="text-lg font-bold text-ink mb-4">Create Application</h3>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-ink-soft mb-1">App Name *</label>
+                <label htmlFor="app-name" className="block text-sm font-medium text-ink-soft mb-1">App Name *</label>
                 <input
+                  id="app-name"
                   type="text"
                   value={newAppName}
                   onChange={(e) => setNewAppName(e.target.value)}
                   placeholder="my-service"
-                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full bg-surface px-4 py-2 text-ink border border-line rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   onKeyDown={(e) => e.key === 'Enter' && createApp()}
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-ink-soft mb-1">Description</label>
+                <label htmlFor="app-desc" className="block text-sm font-medium text-ink-soft mb-1">Description</label>
                 <input
+                  id="app-desc"
                   type="text"
                   value={newAppDesc}
                   onChange={(e) => setNewAppDesc(e.target.value)}
                   placeholder="Optional description"
-                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full bg-surface px-4 py-2 text-ink border border-line rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                 />
               </div>
             </div>
             <div className="flex gap-3 mt-6">
               <button
-                onClick={() => setShowCreateModal(false)}
+                onClick={closeCreate}
                 className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition"
               >
                 Cancel
@@ -306,9 +333,16 @@ export default function AppsPage() {
       {/* Set Token Modal */}
       {/* ================================================================== */}
       {showTokenModal && tokenApp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => setShowTokenModal(false)} />
-          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={closeToken} />
+          <div
+            ref={tokenDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Manage token — ${tokenApp.name}`}
+            tabIndex={-1}
+            className="relative max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-4 shadow-2xl sm:p-6"
+          >
             <h3 className="text-lg font-bold text-ink mb-1">Manage Token</h3>
             <p className="text-sm text-ink-muted mb-4">{tokenApp.name}</p>
 
@@ -323,8 +357,9 @@ export default function AppsPage() {
                   {tokenApp.token && (
                     <button
                       onClick={() => copyToClipboard(tokenApp.token)}
-                      className="p-2 text-ink-faint hover:text-ink transition"
+                      className="p-2 text-ink-muted hover:text-ink transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                       title="Copy"
+                      aria-label="Copy"
                     >
                       <i className="fas fa-copy" />
                     </button>
@@ -334,16 +369,17 @@ export default function AppsPage() {
 
               {/* 自定义 Token */}
               <div>
-                <label className="block text-sm font-medium text-ink-soft mb-1">Set Custom Token</label>
+                <label htmlFor="custom-token" className="block text-sm font-medium text-ink-soft mb-1">Set Custom Token</label>
                 <input
+                  id="custom-token"
                   type="text"
                   value={customToken}
                   onChange={(e) => setCustomToken(e.target.value)}
                   placeholder="Enter custom token..."
                   maxLength={MAX_TOKEN_LENGTH}
-                  className="w-full px-4 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
+                  className="w-full bg-surface px-4 py-2 text-ink border border-line rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 font-mono text-sm"
                 />
-                <p className="text-xs text-ink-faint mt-1">
+                <p className="text-xs text-ink-muted mt-1">
                   {customToken.length}/{MAX_TOKEN_LENGTH} characters
                 </p>
               </div>
@@ -351,21 +387,21 @@ export default function AppsPage() {
 
             <div className="flex gap-3 mt-6">
               <button
-                onClick={() => setShowTokenModal(false)}
+                onClick={closeToken}
                 className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition"
               >
                 Cancel
               </button>
               <button
                 onClick={regenerateToken}
-                className="px-4 py-2 bg-yellow-100 text-yellow-700 rounded-lg hover:bg-yellow-200 transition text-sm"
+                className="px-4 py-2 bg-warning-100 text-warning-700 hover:bg-warning-200 dark:bg-warning-900/40 dark:text-warning-200 dark:hover:bg-warning-900/60 rounded-lg transition text-sm"
               >
                 <i className="fas fa-random mr-1" /> Random
               </button>
               <button
                 onClick={setCustomTokenForApp}
                 disabled={!customToken.trim()}
-                className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition disabled:opacity-50"
+                className="flex-1 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition disabled:opacity-50"
               >
                 Set Token
               </button>
