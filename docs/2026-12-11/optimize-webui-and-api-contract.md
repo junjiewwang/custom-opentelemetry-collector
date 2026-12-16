@@ -6982,3 +6982,103 @@ builder cache 回收 10.12GB；`/data1` 28%（677G 可用）；Ingress 200、pod
 - 不新增 `role="status"`/`role="alert"`，既有 `ErrorBanner` 的 alert 计数契约不变；
   没有改动任何 API、数据源、后端或 Tempo 兼容端点。
 - 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好；没有新增功能。
+
+## 第一百批：登录页单页精细打磨（可访问名、错误播报、深浅色与窄屏留白）
+
+### 起因
+
+继续严苛，转向所有会话的入口 **LoginPage**（`src/pages/LoginPage.tsx`，
+`ProtectedRoutes` 未认证时条件渲染）。此前九十余批都在已登录外壳内，登录页只在
+「401 自动登出」和「无页面级操作区」的清单里被顺带提及，从未逐视口审计。
+`/tmp/b105-audit.mjs`、`/tmp/b105-extra.mjs` 在真实 Ingress 用未认证上下文
+按深浅色 × 390/1600（另加 320x568、390x420、1600x500 短视口）逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 输入框没有可访问名 | `labels:[{"txt":"API Key","for":null,"control":null},…]`，`input.id:""`、`aria:null`，只有 placeholder；显隐按钮 `aria:null`、`pressed:null`、`text:""` |
+| 小字与图标低于 AA | 页脚 `text-ink-faint` 浅色 **2.56** / 深色 **3.07**；显隐图标同令牌 `rgb(148,163,184)`/`rgb(100,116,139)` |
+| 登录失败不播报且用硬编码色 | `<p class="mt-4 … text-red-500">Invalid API Key</p>`，`role:null`/`aria-live:null`，浅色 **3.76**；输入无 `aria-invalid`/`aria-describedby`，form 无 `aria-busy` |
+| 深色下卡片与背景几乎同色 | 外层 `from-gray-900 to-gray-800` 固定渐变 `rgb(17,24,39)→rgb(31,41,55)`；深色卡片 `rgb(30,41,59)` 恰好等于渐变末端，边界靠阴影硬撑 |
+| 390px 卡片贴边、短视口顶部被裁 | 浅/深色 390px `card:{l:0,r:390}` 无任何留白；扰动版在 390x420 复现 `card.t:-9`（`sh:462`，顶部被 flex 居中推出视口） |
+
+### 改动
+
+- `src/pages/LoginPage.tsx`：API Key 输入补 `id="api-key"` 与 `label htmlFor`，
+  `autoComplete="off"`、`bg-surface text-ink` 语义令牌化；失败时
+  `aria-invalid="true"` + `aria-describedby="login-error"`，错误段落补
+  `id="login-error" role="alert"` 与 `text-danger-700 dark:text-danger-300`。
+- 显隐按钮补 `aria-label="显示 API Key"/"隐藏 API Key"`、`aria-pressed`、
+  `focus-visible:ring-2`、`text-ink-muted` 与图标 `aria-hidden`；form 补
+  `aria-busy`，提交按钮补 `focus-visible` 焦点环（含深色 ring-offset）。
+- 页脚与显隐图标 `text-ink-faint`→`text-ink-muted`（4.76 / 5.71）；
+  Logo 圆底与图标补 `dark:bg-primary-900/40`/`dark:text-primary-200`。
+- 布局：外层 `p-4 sm:p-6` + `dark:from-canvas dark:to-line`，卡片
+  `p-6 sm:p-8`。390px 卡片变为 `l:16,r:374`；深色渐变由
+  `rgb(17,24,39)→rgb(31,41,55)` 变为语义令牌 `rgb(15,23,42)→rgb(51,65,85)`，
+  与 `rgb(30,41,59)` 卡片有明确层次。
+- `tests/verify.spec.ts`：新增 3 例（可访问名与深浅色对比度、失败可播报且显隐切换
+  可恢复、窄屏与短视口几何），共 **170** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据（入口 chunk） | 正向 `index-D6505pld.js` 与 `dist/index.html` 资产清单一致，内容含 `login-error`×2、`aria-pressed`×1、`隐藏 API Key`×1、`dark:from-canvas`×1；扰动版 `index-UgQbWyXB.js` 四者均 0、`text-red-500` 出现；恢复后 `INDEX_MATCH` 且四标记逐一复核 |
+| 生成的 CSS | `dark\:from-canvas` 编译为 `rgb(var(--ui-canvas) / 1)`，确认语义令牌真实生效而非类名摆设 |
+| Playwright（Ingress） | **170/170 通过**（167 + 新增 3 例），恢复后全量再跑仍 170/170；既有「401 自动登出后停在登录页」用例未退化 |
+| 真实页面护栏 `/tmp/b105-verify.mjs` | **53/53**：U1 深浅色 × 390/1600 共 32 项（AA、两个 label 关联、显隐可访问名/按下态/焦点环、输入令牌、渐变令牌、留白、无硬编码、无异常）；U2 浅/深失败态 `role=alert`/`aria-invalid`/`aria-describedby`/`text-danger-700`+`dark:text-danger-300`、浅 6.47 深 7.71；U3 Tab 顺序、ring、`aria-pressed` 双向切换；U4 加载态 `aria-busy`、失败清除、重试成功进入主壳；U5 320x568 / 390x420 / 1600x500 几何与控件可达 |
+| 回归护栏（26 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41 |
+| Go 测试（16 行 ok/no test files、0 fail）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份正向文件后用 `git show HEAD:<path>` 精确退回上一批 `LoginPage.tsx`
+（保留 3 个新用例），严格重建 + 重新部署，抓入口 chunk 确认
+`index-UgQbWyXB.js` 上线、四个新标记归零：
+
+- 护栏 **16/53（37 项失败）**：U1 复现 `bad:[2.56]`/`[3.07]`、
+  `for:null`/`control:null`、显隐 `aria:null`/无 ring、`text-ink-faint` 残留、
+  390px `card:{l:0,r:390}` 与深色渐变未切换；U2 `alert:null`、
+  `bad:[3.76,2.56]`/`[3.89,3.07]`；U3 Tab 首项 `id:""`、按钮 `aria:null`、
+  `ring:none`；U4 `formBusy:null`；U5 320px `l:0` 且 390x420 `card.t:-9`
+  （顶部裁切）。通过的 16 项是浅色渐变基线、1600px 留白、各段「无页面异常」
+  与登录主流程等按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 53/53、Playwright **170/170**、入口 chunk 回到
+  `index-D6505pld.js` 且四标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计脚本里用 `eye.click(); return {...}` 同一个同步 `evaluate` 读结果，得到
+  `type:"password"` 看似切换失效；`/tmp/b105-extra.mjs` 用 Playwright 点击 +
+  等待重渲染确认为 `type:"text"`/`fa-eye-slash`，**不是产品缺陷**，没有据此改代码。
+- 重试恢复用例最初用 `wrong-key` 登录，成功后主壳的其它真实 API 立刻 401 →
+  自动登出回登录页；`/tmp/b105-login-diag.mjs` 抓请求与逐 tick DOM 确认是
+  fixture 的 key 无效，改用既有 `API_KEY` 环境变量；又因页面标题是
+  `<h2>Dashboard Overview</h2>`（`<h1>OTel Admin</h1>` 属于侧栏），
+  把 `h1 filter Dashboard` 换成 `getByRole('heading',{name:'Dashboard Overview'})`。
+- 负向验证第一版护栏因 `mk` 里 `locator('#api-key').waitFor()` 直接超时
+  （0 通过/0 失败），随后把**等待**选择器换成兼容两版的
+  `input[placeholder="Enter your API Key"]`，保留 STATE 里的 `#api-key` 作为
+  检测项，才拿到 16/53 的完整负向明细；没有把工具崩溃写成「负向通过」。
+- 短视口 390x420 的 `card.t:-9` 是在负向护栏里才量到的：正向外层 `p-4`
+  让文档变高（`sh:478`）并可纵向滚动，因此只断言 `t>=0 && sh>=card.b`，
+  不写死「卡片完整落在视口内」。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.824GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `AuthContext` 的登录/登出/角色解析/401 处理、错误文案 `Invalid API Key` 与
+  `Connection failed`、3 处 localStorage 键、登录成功后落点均未改；
+  本批只动未认证时渲染的 `LoginPage`。
+- 深色/浅色主题仍由 `userTheme` 决定，登录页**不新增**主题切换按钮；
+  `autoComplete="off"` 只避免密码管理器误填，不改变认证协议。
+- 没有新增 API、数据源或功能；Tempo 兼容端点、后端与全站应用筛选契约未动；
+  既有 401 自动登出与已登录页面的视觉基线保持原样。

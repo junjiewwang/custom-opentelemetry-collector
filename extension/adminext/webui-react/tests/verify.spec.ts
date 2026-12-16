@@ -5806,3 +5806,124 @@ test('Toast 长文案窄屏换行不溢出', async ({ page }) => {
   expect(d.card?.h).toBeGreaterThan(56);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+const LOGIN_STATE = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  const bad = [...document.querySelectorAll('h1,p,label,span')]
+    .filter(e => (e.textContent || '').trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+  const card = document.querySelector('form')?.parentElement;
+  const r = card?.getBoundingClientRect();
+  const input = document.querySelector('#api-key');
+  const eye = document.querySelector('form button[type="button"]');
+  const labels = [...document.querySelectorAll('label')].map(e => ({ txt: e.textContent?.trim(),
+    for: e.getAttribute('for'), control: (e as HTMLLabelElement).control?.id || null }));
+  return { iw: innerWidth, sw: document.documentElement.scrollWidth, bad,
+    gradient: getComputedStyle(card?.parentElement!).backgroundImage,
+    card: r ? { l: Math.round(r.left), right: Math.round(r.right), t: Math.round(r.top),
+      b: Math.round(r.bottom), w: Math.round(r.width) } : null,
+    input: input ? { id: input.id, type: input.getAttribute('type'), invalid: input.getAttribute('aria-invalid'),
+      describedby: input.getAttribute('aria-describedby'), autoComplete: input.getAttribute('autocomplete') } : null,
+    eye: eye ? { aria: eye.getAttribute('aria-label'), pressed: eye.getAttribute('aria-pressed'),
+      ring: eye.className.includes('focus-visible:ring-2') } : null,
+    labels,
+    alerts: [...document.querySelectorAll('[role="alert"]')].map(e => ({ txt: e.textContent?.trim(),
+      id: e.id, cls: e.className, color: getComputedStyle(e).color })),
+    formBusy: document.querySelector('form')?.getAttribute('aria-busy') };
+};
+
+/** 登录页：可访问名、深浅色小字与令牌化渐变。 */
+test('Login 页表单可访问名与深浅色对比度', async ({ page }) => {
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/dashboard');
+      await expect(page.locator('input[placeholder="Enter your API Key"]')).toBeVisible();
+      const d = await page.evaluate(LOGIN_STATE);
+      expect(d.bad, `bad contrast dark=${dark} width=${width}`).toEqual([]);
+      expect(d.labels[0], 'API Key 标签与输入关联').toMatchObject({ txt: 'API Key', for: 'api-key', control: 'api-key' });
+      expect(d.labels[1], 'Remember 标签与复选框关联').toMatchObject({ for: 'rememberKey', control: 'rememberKey' });
+      expect(d.input).toMatchObject({ type: 'password', invalid: null, describedby: null, autoComplete: 'off' });
+      expect(d.eye, '显隐按钮可访问名与焦点环').toMatchObject({ aria: '显示 API Key', pressed: 'false', ring: true });
+      expect(d.gradient, '深色渐变走语义令牌').toContain(dark ? 'rgb(15, 23, 42)' : 'rgb(17, 24, 39)');
+      expect(d.card?.l).toBeGreaterThanOrEqual(16);
+      expect(d.card?.right).toBeLessThanOrEqual(width - 16);
+      expect(d.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 登录失败可播报、显隐切换与重试恢复。 */
+test('Login 失败态可播报且显隐切换可恢复', async ({ page }) => {
+  for (const dark of [false, true]) {
+    await page.addInitScript(() => { localStorage.removeItem('otel_admin_api_key');
+      localStorage.removeItem('otel_admin_remember_key'); });
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    let fail = true;
+    await page.route('**/api/v2/auth/me', route => route.fulfill({ status: fail ? 401 : 200,
+      contentType: 'application/json',
+      body: fail ? '{"error":"unauthorized"}'
+        : '{"key_type":"super","tenant_id":"","impersonating":false}' }));
+    await page.goto('/ui/dashboard');
+    await page.locator('#api-key').fill(API_KEY);
+    await page.getByRole('button', { name: 'Login' }).click();
+    const alert = page.locator('[role="alert"]');
+    await expect(alert).toHaveText('Invalid API Key');
+    const s = await page.evaluate(LOGIN_STATE);
+    expect(s.input).toMatchObject({ invalid: 'true', describedby: 'login-error' });
+    expect(s.alerts[0]?.id).toBe('login-error');
+    expect(s.alerts[0]?.cls, '错误态用语义色并带深色变体').toContain('dark:text-danger-300');
+    expect(s.bad, `错误态对比度 dark=${dark}`).toEqual([]);
+    await page.getByRole('button', { name: '显示 API Key' }).click();
+    expect((await page.evaluate(LOGIN_STATE)).input?.type).toBe('text');
+    expect((await page.evaluate(LOGIN_STATE)).eye).toMatchObject({ aria: '隐藏 API Key', pressed: 'true' });
+    await page.getByRole('button', { name: '隐藏 API Key' }).click();
+    expect((await page.evaluate(LOGIN_STATE)).input?.type).toBe('password');
+    fail = false;
+    await page.getByRole('button', { name: 'Login' }).click();
+    await expect(page.getByRole('heading', { name: 'Dashboard Overview' })).toBeVisible({ timeout: 10_000 });
+    await expect(alert).toHaveCount(0);
+  }
+});
+
+/** 窄屏与短视口下认证卡片不贴边、不被裁切。 */
+test('Login 窄屏与短视口几何', async ({ page }) => {
+  for (const [width, height] of [[320, 568], [390, 420], [1600, 500]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/ui/dashboard');
+    await expect(page.locator('#api-key')).toBeVisible();
+    const g = await page.evaluate(() => {
+      const card = document.querySelector('form')!.parentElement!;
+      const eye = document.querySelector('form button[type="button"]')!;
+      const submit = document.querySelector('button[type="submit"]')!;
+      const rect = (e: Element) => { const r = e.getBoundingClientRect();
+        return { l: Math.round(r.left), right: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) }; };
+      return { card: rect(card), eye: rect(eye), submit: rect(submit), sw: document.documentElement.scrollWidth,
+        sh: document.documentElement.scrollHeight };
+    });
+    expect(g.card.l, `${width}x${height} 卡片留白`).toBeGreaterThanOrEqual(16);
+    expect(g.card.right, `${width}x${height} 卡片右边界`).toBeLessThanOrEqual(width - 16);
+    expect(g.card.t, `${width}x${height} 顶部不被裁切`).toBeGreaterThanOrEqual(0);
+    expect(g.eye.right, `${width}x${height} 显隐按钮可达`).toBeLessThanOrEqual(g.card.right);
+    expect(g.submit.l).toBeGreaterThanOrEqual(g.card.l);
+    expect(g.submit.right).toBeLessThanOrEqual(g.card.right);
+    expect(g.sw).toBeLessThanOrEqual(width);
+    expect(g.sh).toBeGreaterThanOrEqual(g.card.b);
+  }
+});
