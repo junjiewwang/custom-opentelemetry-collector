@@ -181,7 +181,7 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
   if (!trace.spans || trace.spans.length === 0 || !option) {
     return (
       <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-muted">
           <i className="fas fa-project-diagram text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -194,16 +194,16 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
       {/* 标题 */}
       <div className="flex items-center justify-between mb-3">
         <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-1.5">
-          <i className="fas fa-project-diagram text-indigo-400" />
+          <i className="fas fa-project-diagram text-primary-400 dark:text-primary-300" />
           Service Dependency Graph
         </h4>
-        <span className="text-xs text-ink-faint">
+        <span className="text-xs text-ink-muted">
           {nodes.length} services · {edges.length} dependencies
         </span>
       </div>
 
       {/* ECharts 图 */}
-      <div className="border border-gray-100 rounded-lg overflow-hidden">
+      <div className="border border-line rounded-lg overflow-hidden">
         <ReactECharts
           option={option}
           style={{ height: 420, width: '100%' }}
@@ -221,7 +221,7 @@ export default function TraceGraphView({ trace }: TraceViewProps) {
             />
             <span className="text-ink-muted">
               {node.name}
-              <span className="text-ink-faint ml-1">({node.spanCount})</span>
+              <span className="text-ink-muted ml-1">({node.spanCount})</span>
             </span>
           </span>
         ))}

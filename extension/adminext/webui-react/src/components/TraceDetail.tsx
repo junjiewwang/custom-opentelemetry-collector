@@ -10,7 +10,7 @@
  * - 视图 Tab 切换预留（Timeline / Statistics / Table / Flamegraph / Graph）
  */
 
-import { useState, useMemo, useRef, useCallback, type ReactNode } from 'react';
+import { useState, useMemo, useRef, useCallback, type ReactNode, type KeyboardEvent } from 'react';
 import { copyText } from '@/utils/clipboard';
 import { useNavigate } from 'react-router-dom';
 import { toMetrics, toTraces, currentReferer } from '@/lib/drilldown';
@@ -110,6 +110,25 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
 
   // 视图 Tab 状态
   const [activeTab, setActiveTab] = useState<ViewTab>('timeline');
+
+  // APG tabs：roving tabIndex + 方向键/Home/End 自动激活，与全站页签同一口径。
+  const tabRefs = useRef<Partial<Record<ViewTab, HTMLButtonElement | null>>>({});
+  const handleViewTabKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const index = VIEW_TABS.findIndex(t => t.key === activeTab);
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight': next = (index + 1) % VIEW_TABS.length; break;
+      case 'ArrowLeft': next = (index - 1 + VIEW_TABS.length) % VIEW_TABS.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = VIEW_TABS.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    const item = VIEW_TABS[next];
+    if (!item) return;
+    setActiveTab(item.key);
+    requestAnimationFrame(() => tabRefs.current[item.key]?.focus());
+  }, [activeTab]);
 
   // 树折叠状态：collapsedSpanIDs 里的 span 的子节点不显示
   const [collapsedSpanIDs, setCollapsedSpanIDs] = useState<Set<string>>(new Set());
@@ -386,18 +405,27 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
 
         {/* 工具栏：Tabs + Timeline 搜索 */}
         <div className="px-5 lg:px-6 pb-4 flex items-center justify-between gap-3 flex-wrap">
-          <div className="inline-flex items-center rounded-2xl border border-line bg-canvas/80 p-1 shadow-sm overflow-x-auto">
+          <div className="inline-flex items-center rounded-2xl border border-line bg-canvas/80 p-1 shadow-sm overflow-x-auto"
+            role="tablist" aria-label="Trace 分析视图页签" onKeyDown={handleViewTabKeyDown}>
             {VIEW_TABS.map(tab => (
               <button
                 key={tab.key}
+                type="button"
+                role="tab"
+                id={`trace-view-tab-${tab.key}`}
+                ref={el => { tabRefs.current[tab.key] = el; }}
+                aria-selected={activeTab === tab.key}
+                aria-controls="trace-view-panel"
+                aria-label={tab.label}
+                tabIndex={activeTab === tab.key ? 0 : -1}
                 onClick={() => setActiveTab(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition-all ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                   activeTab === tab.key
-                    ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm ring-1 ring-primary-100'
+                    ? 'bg-surface text-primary-700 dark:bg-primary-900/40 dark:text-primary-200 shadow-sm ring-1 ring-primary-100'
                     : 'text-ink-muted hover:text-ink-soft'
                 }`}
               >
-                <i className={`fas ${tab.icon} text-[11px]`} />
+                <i aria-hidden="true" className={`fas ${tab.icon} text-[11px]`} />
                 {tab.label}
               </button>
             ))}
@@ -457,7 +485,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
 
       {/* Tab 内容区 */}
       {activeTab === 'timeline' ? (
-        <div className="flex-1 min-h-0 p-4 lg:p-5">
+        <div className="flex-1 min-h-0 p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
           <div className="h-full min-h-0 rounded-2xl border border-line bg-surface shadow-sm overflow-hidden flex flex-col">
             {/* 鸟瞰图：点击条目定位到虚拟列表对应 span 并展开详情；窄屏让位给列表本身 */}
             <div className="hidden lg:block">
@@ -533,31 +561,33 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
           </div>
         </div>
       ) : activeTab === 'statistics' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
           <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceStatisticsView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'table' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
           <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceSpanTableView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'flamegraph' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
           <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceFlamegraphView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'graph' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
           <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <TraceGraphView trace={trace} />
           </div>
         </div>
       ) : activeTab === 'json' ? (
-        <TraceJsonView trace={trace} />
+        <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
+          <TraceJsonView trace={trace} />
+        </div>
       ) : null}
     </div>
   );

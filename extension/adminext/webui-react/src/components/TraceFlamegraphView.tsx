@@ -14,7 +14,7 @@
 
 import { useMemo, useState, useRef, useCallback } from 'react';
 import type { OTelTrace, OTelSpan } from '@/types/trace';
-import { buildSpanTree, formatDuration, getServiceColor } from '@/utils/trace';
+import { buildSpanTree, formatDuration, getServiceColor, getServiceTextColor } from '@/utils/trace';
 import type { SpanTreeNode } from '@/types/trace';
 
 interface TraceViewProps {
@@ -156,7 +156,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
   if (!trace.spans || trace.spans.length === 0) {
     return (
       <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-muted">
           <i className="fas fa-fire text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -172,10 +172,10 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-1.5">
-            <i className="fas fa-fire text-orange-400" />
+            <i className="fas fa-fire text-warning-500 dark:text-warning-300" />
             Flamegraph
           </h4>
-          <span className="text-xs text-ink-faint">
+          <span className="text-xs text-ink-muted">
             {trace.spans.length} spans · {formatDuration(traceDurationNano)}
           </span>
         </div>
@@ -187,7 +187,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
           >
             <i className="fas fa-search-minus" />
           </button>
-          <span className="text-xs text-ink-faint w-12 text-center tabular-nums">
+          <span className="text-xs text-ink-muted w-12 text-center tabular-nums">
             {zoom.toFixed(1)}x
           </span>
           <button
@@ -208,7 +208,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
       </div>
 
       {/* 时间轴标尺 */}
-      <div className="flex items-center justify-between text-[10px] text-ink-faint mb-1 px-1">
+      <div className="flex items-center justify-between text-[10px] text-ink-muted mb-1 px-1">
         <span>0</span>
         <span>{formatDuration(traceDurationNano / 4)}</span>
         <span>{formatDuration(traceDurationNano / 2)}</span>
@@ -219,7 +219,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
       {/* 火焰图容器 */}
       <div
         ref={containerRef}
-        className="relative overflow-auto border border-gray-100 rounded-lg bg-canvas/50"
+        className="relative overflow-auto border border-line rounded-lg bg-canvas/50"
         style={{ maxHeight: Math.min(totalHeight + 20, 500) }}
       >
         <div
@@ -233,8 +233,8 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
           {rows.map((row) => (
             <div
               key={row.span.spanId}
-              className={`absolute rounded-sm text-[10px] text-white leading-tight truncate px-1 cursor-pointer transition-opacity hover:opacity-90 flex items-center ${
-                row.hasError ? 'ring-2 ring-red-500 ring-inset' : ''
+              className={`absolute rounded-sm text-[10px] leading-tight truncate px-1 cursor-pointer transition-opacity hover:opacity-90 flex items-center ${
+                row.hasError ? 'ring-2 ring-danger-500 ring-inset' : ''
               }`}
               style={{
                 left: `${row.offsetPercent}%`,
@@ -242,6 +242,7 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
                 top: row.depth * (ROW_HEIGHT + ROW_GAP),
                 height: ROW_HEIGHT,
                 backgroundColor: getServiceColor(row.serviceName),
+                color: getServiceTextColor(row.serviceName),
                 minWidth: 3,
               }}
               onMouseEnter={(e) => handleMouseEnter(row, e)}
@@ -266,12 +267,12 @@ export default function TraceFlamegraphView({ trace }: TraceViewProps) {
             <div className="font-medium">
               {tooltip.serviceName}::{tooltip.operationName}
             </div>
-            <div className="flex items-center gap-3 mt-1 text-ink-faint">
+            <div className="flex items-center gap-3 mt-1 text-gray-300">
               <span>{formatDuration(tooltip.durationNano)}</span>
               {tooltip.hasError ? (
-                <span className="text-red-400 font-semibold">ERROR</span>
+                <span className="text-danger-300 font-semibold">ERROR</span>
               ) : (
-                <span className="text-green-400">OK</span>
+                <span className="text-success-300">OK</span>
               )}
             </div>
           </div>

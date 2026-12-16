@@ -8065,3 +8065,115 @@ builder cache 回收 10.14GB；`/data1` 28%（676G 可用）；Ingress 200、pod
   没有为了凑改动去换色。
 - 其它共享控件（`ui/tabs.tsx`、`ColumnSetting`、`TimeRangeControl` 等）与
   各页面的下拉候选数据/默认第一个 + localStorage 偏好未改。
+
+## 第一百一十一批：Trace 详情分析视图的页签语义、小字与键盘收敛
+
+### 起因
+
+继续严苛，把目光放到 `/ui/traces?traceID=…` 的 Trace 详情抽屉：既有第八十八批用例
+只覆盖默认 Timeline 视图，六个「分析视图页签」及其四个子视图从未逐视口审计。
+`/tmp/b116-audit.mjs` 在真实 Ingress 用 8 span 长名夹具，按深浅色 × 390/1600 ×
+Statistics/Table/Flamegraph/Graph 共 16 态测量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 六个视图页签无 APG 语义 | `tablist:null`、`panel:null`，6 个按钮 `role:null`/`aria-selected:null`/`aria-controls:null`/`tabindex:null`，键盘只能靠 Tab 逐个试；Statistics 内部还有两个无语义维度页签 |
+| 四个视图小字大面积低于 AA | `faint` 计数 Statistics 14 / Table 11 / Flamegraph 3 / Graph 9；低对比元素浅色 18/11/13/9 项、深色 21/14/13/9 项，典型 `text-ink-faint` 2.56（浅）/3.07（深）、`text-[10px] text-ink-faint` 2.45、排序箭头 `text-primary-600` 深色 3.45 |
+| 火焰条白字压在浅服务色上 | `service-name…` 的 `truncate` 文字仅 **1.47**（白字 + `getServiceColor()` 亮色底）；Table 错误行的 `text-ink-soft` 小字 1.36；项目里已有 `getServiceTextColor()` 却只在 TracesPage 服务徽标用了 |
+| 硬编码色与深色串味 | `hard` 计数 27/37/6/11：`bg-red-50/60`、`text-red-600`、`bg-green-100 text-green-700`、`border-gray-50`、`text-orange-400`、`text-indigo-400` 等，深色下没有对应变体 |
+| 表格行/排序头只能鼠标点 | Table 的虚拟行与 `SortHeader` 都是 `div` + `onClick` + `cursor-pointer`，无 `role`/`tabIndex`/键盘处理 |
+
+### 改动
+
+- `components/TraceDetail.tsx`：六个页签容器补
+  `role="tablist" aria-label="Trace 分析视图页签"`，按钮补 `role="tab"`/`id`/
+  `aria-selected`/`aria-controls="trace-view-panel"`/`aria-label`/roving `tabIndex`/
+  focus ring；六个内容分支（含 JSON 外包容器）补 `role="tabpanel"` 与
+  `aria-labelledby`；`useRef` + `onKeyDown` 实现 ArrowRight/ArrowLeft/Home/End
+  自动激活与焦点交接。
+- `TraceStatisticsView.tsx`：`text-ink-faint` → `text-ink-muted`（错误行时长等小字改
+  `text-ink-soft`），`bg-red-50/60`/`text-red-600`/`border-gray-*` 改 danger/line
+  语义族并补深色变体；内部维度按钮补 `role="tablist" 统计维度`、`role="tab"`、
+  `aria-selected`/`tabIndex`/focus ring。
+- `TraceSpanTableView.tsx`：faint/硬编码色收敛到 `ink`/`danger`/`success`/`primary`
+  语义族并补深色变体；虚拟行补 `role="button"`/`tabIndex`/`aria-pressed`/Enter-Space；
+  排序头补 `role="button"`/`aria-label="Sort by …"`/Enter-Space 与 focus ring。
+- `TraceFlamegraphView.tsx`：faint/橙/红/绿 tokens 收敛；火焰条文字改用已有的
+  `getServiceTextColor(serviceName)` 按底色自动选深墨/白字；tooltip 深色面保留
+  `bg-gray-900`/`text-gray-300` 并改 `text-danger-300`/`text-success-300`。
+- `TraceGraphView.tsx`：faint → `text-ink-muted`，图标 `primary`、`border-gray-100` →
+  `border-line`。
+- `tests/verify.spec.ts`：新增 3 例（Trace 分析视图页签语义与键盘边界、
+  Trace 分析视图状态小字与语义色收敛、Trace 分析视图键盘交互回归），共 **203** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向两次、扰动、恢复各一次；扰动与恢复因 Docker Hub 429 改用离线本地 Go 二进制换入镜像，详见工具自查 |
+| 部署扰动证据（入口 + 懒块） | 正向入口 `index-BYuHoMxx.js`（`f8fcd64b…`）+ 懒块 `TracesPage-BY9Vr7hT.js`（`c6259ad9…`，含 `Trace 分析视图页签`×1、`trace-view-panel`×7、`统计维度`×1）；扰动版入口回到 `index-BDe_s7Bi.js`、懒块 `TracesPage-CWu4HTUH.js`（`a606b0c2…`）三个标记均为 0 而 `text-ink-faint`×28；恢复后入口与懒块字节分别与正向完全一致 |
+| 真实页面审计（正向前/后各 16 态、扰动 16 态） | 正向 16 态：`tablist` 存在、6 个 `role=tab` 且恰一个 `tabindex=0`、`tabpanel.aria-labelledby` 随页签变化，`hard=0`/`faint=0`/低对比 0/`sw===iw`/`wide=0`/页面异常 0；火焰条文字对比度另用口径单测为 0 项低于 AA |
+| Playwright（Ingress） | **203/203 通过**（200 + 新增 3 例），恢复后全量再跑仍 203/203；既有 Trace 详情窄屏/底部分栏、第一百一十批下拉等用例未退化 |
+| 真实页面护栏 `/tmp/b116-verify.mjs` | **64/64**：U1 深浅色 × 390/1600 页签 20 项（tablist/tabpanel 关联、roving、几何/AA、→/End/Home 自动激活与焦点）；U2 四种视图 × 四组 44 项（无 faint/硬编码且 AA、条文字对比度、页签关联与几何、Statistics 内嵌维度语义、Table 行/排序头与 Enter 选中） |
+| 回归护栏（37 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（环境数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 5 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口 `index-BDe_s7Bi.js` 与懒块
+`TracesPage-CWu4HTUH.js`，三个新标记为 0、`text-ink-faint`×28：
+
+- 扰动版重跑 16 态审计完整复原起因：`tablist:false`、四个视图 `hard=27/37/6/11`、
+  `faint=14/11/3/9`、低对比浅色 18/11/13/9、深色 21/14/13/9（典型 2.56/3.07、
+  2.45、1.47 等）。
+- 护栏 **0/64（64 项全失败，有 SUMMARY）**：页签语义/键盘、四视图无 faint/硬编码/AA、
+  页签关联、内嵌维度语义、Table 行与排序头、Enter 选中全部不通过；扰动版因无
+  `#trace-view-tab-*` 只能停留在 Timeline，护栏的 U2 视图类断言因此 `hard:2`，
+  真实四视图证据由按按钮文字点击的审计脚本提供，未把两者混为一谈。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- `b82-verify.mjs` 在扰动版同样 2/3，证明其 `/logs` 数据抖动与本批无关。
+- 恢复后：入口/懒块字节与正向 sha256 一致，护栏 **64/64**、Playwright
+  **203/203**、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计与护栏的对比度口径对半透明 `bg-danger-900/30` 按「最近不透明祖先」忽略 alpha，
+  因此错误行上的 `text-ink-muted` 被量到 4.35（浅）/3.91（深）；把这类小字改
+  `text-ink-soft` 后两种口径都达标，未放宽断言。
+- e2e 首轮页签用例在 390px 量到 `r:561`（抽屉 `animate-slide-in-right` 入场中间态），
+  加 `expect.poll` 等几何落定后 3 例全通过，属测试时序，未改产品布局。
+- 护栏首版负向验证在 2 项失败后因缺失 `#trace-view-tab-timeline` 崩溃；把交互步骤
+  加存在性判断后得到完整 0/64 SUMMARY，两个版本都如实记录，未编造通过率。
+- **镜像构建受阻（如实记录）**：扰动/恢复阶段 `make MINIKUBE=1 docker-build` 连续
+  多次因 `golang:1.25-bookworm` 的 Docker Hub `429 Too Many Requests /
+  toomanyrequests: unauthenticated pull rate limit` 失败（含 `COMPOSE_BAKE=false`、
+  `docker pull` 复测都失败）；本地只有 `golang:1.24-bookworm` 而 `go.mod` 要求
+  `go 1.25.0`，不能降版本假装通过。改用等价的离线路径：host Go 1.25.0 以
+  `CGO_ENABLED=0 go build -ldflags="-s -w" -o … ./cmd/customcol` 重新编译（WebUI
+  由 `//go:embed webui-react/dist/*` 嵌入），再用 `FROM custom-otlp-collector:latest-amd64`
+  + `COPY` 换入二进制的本地 Dockerfile `docker build --pull=false` 生成镜像，
+  两次都没有改 Go 源码/依赖/基础镜像版本，也没有把 `Built` 写成成功；入口与懒块
+  sha256、Ingress 取回字节和全部真实页面验证照常做。
+- `b82-verify.mjs` 仍是 `/logs` 数据依赖（0 条日志时
+  `[data-slot="log-severity-count"]` 不渲染）；本轮正向 2/3、扰动版 2/3，按环境
+  抖动记录。`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+- 37 个历史护栏串行超过前台上限，转后台等 `completed` 并核对 37 行后才开始扰动。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 5.612GB；`/data1` 28%（676G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只补视图页签语义/键盘、四个视图的小字与语义色、火焰条文字色、表格行/排序头
+  键盘可达性；没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `getServiceColor`/`getServiceTextColor`/虚拟滚动/排序逻辑/统计口径保持原样。
+- 默认 Timeline 视图（含鸟瞰图、span 树、搜索高亮）与 JSON 视图、详情抽屉/底部分栏
+  布局切换、Trace 比较页 `TraceDiffView` 未改；深色 tooltip 的 `bg-gray-900`+
+  `text-gray-300` 是刻意保留的深色面，不列为 `hard` 缺陷。
+- 既有面板英文文案（By Service/By Operation/Statistics 等）保持原样；共享
+  `ui/tabs.tsx` 与 `DetailDrawer` 未改。

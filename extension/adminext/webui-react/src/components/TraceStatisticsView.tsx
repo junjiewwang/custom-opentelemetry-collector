@@ -157,7 +157,7 @@ export default function TraceStatisticsView({ trace }: TraceViewProps) {
   if (!trace.spans || trace.spans.length === 0) {
     return (
       <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
-        <div className="flex flex-col items-center justify-center py-16 text-ink-faint">
+        <div className="flex flex-col items-center justify-center py-16 text-ink-muted">
           <i className="fas fa-chart-bar text-3xl mb-3" />
           <p className="text-sm">No data</p>
         </div>
@@ -168,7 +168,7 @@ export default function TraceStatisticsView({ trace }: TraceViewProps) {
   return (
     <div className="bg-surface rounded-xl shadow-sm border border-line p-4">
       {/* Tab 切换 */}
-      <div className="flex items-center gap-1 mb-4 border-b border-gray-100 pb-3">
+      <div className="flex items-center gap-1 mb-4 border-b border-line pb-3" role="tablist" aria-label="统计维度">
         <TabButton
           active={activeTab === 'service'}
           label="By Service"
@@ -210,14 +210,18 @@ function TabButton({
 }) {
   return (
     <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      tabIndex={active ? 0 : -1}
       onClick={onClick}
-      className={`flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg transition-colors ${
+      className={`flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
         active
-          ? 'bg-primary-50 text-primary-700 font-medium'
+          ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200 font-medium'
           : 'text-ink-muted hover:text-ink hover:bg-canvas'
       }`}
     >
-      <i className={icon} />
+      <i aria-hidden="true" className={icon} />
       {label}
     </button>
   );
@@ -246,8 +250,8 @@ function ServiceTable({ data }: { data: ServiceStats[] }) {
           {data.map((row) => (
             <tr
               key={row.service}
-              className={`border-b border-gray-50 transition-colors hover:bg-canvas ${
-                row.errorRate > 0 ? 'bg-red-50/60 hover:bg-red-50' : ''
+              className={`border-b border-line transition-colors hover:bg-canvas ${
+                row.errorRate > 0 ? 'bg-danger-50 hover:bg-danger-100 dark:bg-danger-900/30 dark:hover:bg-danger-900/40' : ''
               }`}
             >
               <td className="px-4 py-2.5">
@@ -263,19 +267,19 @@ function ServiceTable({ data }: { data: ServiceStats[] }) {
               <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums font-medium">
                 {formatDuration(Math.round(row.avgDuration))}
               </td>
-              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(row.minDuration)}
               </td>
-              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(row.maxDuration)}
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
+                <span className={row.errorCount > 0 ? 'text-danger-700 dark:text-danger-300 font-semibold' : 'text-ink-muted'}>
                   {row.errorCount}
                 </span>
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorRate > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
+                <span className={row.errorRate > 0 ? 'text-danger-700 dark:text-danger-300 font-semibold' : 'text-ink-muted'}>
                   {(row.errorRate * 100).toFixed(1)}%
                 </span>
               </td>
@@ -310,8 +314,8 @@ function OperationTable({ data }: { data: OperationStats[] }) {
           {data.map((row) => (
             <tr
               key={`${row.service}::${row.operation}`}
-              className={`border-b border-gray-50 transition-colors hover:bg-canvas ${
-                row.errorCount > 0 ? 'bg-red-50/60 hover:bg-red-50' : ''
+              className={`border-b border-line transition-colors hover:bg-canvas ${
+                row.errorCount > 0 ? 'bg-danger-50 hover:bg-danger-100 dark:bg-danger-900/30 dark:hover:bg-danger-900/40' : ''
               }`}
             >
               <td className="px-4 py-2.5">
@@ -328,14 +332,14 @@ function OperationTable({ data }: { data: OperationStats[] }) {
               <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(Math.round(row.avgDuration))}
               </td>
-              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(row.minDuration)}
               </td>
-              <td className="text-right px-4 py-2.5 text-ink-muted tabular-nums">
+              <td className="text-right px-4 py-2.5 text-ink-soft tabular-nums">
                 {formatDuration(row.maxDuration)}
               </td>
               <td className="text-right px-4 py-2.5 tabular-nums">
-                <span className={row.errorCount > 0 ? 'text-red-600 font-semibold' : 'text-ink-faint'}>
+                <span className={row.errorCount > 0 ? 'text-danger-700 dark:text-danger-300 font-semibold' : 'text-ink-muted'}>
                   {row.errorCount}
                 </span>
               </td>

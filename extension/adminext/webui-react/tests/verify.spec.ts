@@ -7271,3 +7271,113 @@ test('共享下拉搜索高亮与实体字符', async ({ page }) => {
     }
   }
 });
+
+/** Trace 详情六个分析视图页签的 APG 语义与键盘边界。 */
+test('Trace 分析视图页签语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      const list = page.locator('[role="tablist"][aria-label="Trace 分析视图页签"]');
+      await expect(list).toBeVisible({ timeout: 15_000 });
+      await expect(list.locator('[role="tab"]')).toHaveCount(6);
+      for (const key of ['timeline','statistics','table','flamegraph','graph','json']) {
+        expect(await page.locator(`#trace-view-tab-${key}`).getAttribute('aria-controls')).toBe('trace-view-panel');
+      }
+      expect(await page.locator('#trace-view-tab-timeline').getAttribute('aria-selected')).toBe('true');
+      expect(await page.locator('#trace-view-tab-timeline').getAttribute('tabindex')).toBe('0');
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('trace-view-tab-timeline');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      // 抽屉有滑入动画，等落定后再量几何，避免把中间态当成溢出。
+      await expect.poll(() => list.evaluate(e => Math.round(e.getBoundingClientRect().right)),
+        { timeout: 10_000 }).toBeLessThanOrEqual(width);
+      const r = await list.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(r.l).toBeGreaterThanOrEqual(0);
+      expect(r.r).toBeLessThanOrEqual(width);
+      await page.locator('#trace-view-tab-timeline').focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('#trace-view-tab-statistics')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#trace-view-tab-statistics')).toBeFocused();
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('trace-view-tab-statistics');
+      await page.keyboard.press('End');
+      await expect(page.locator('#trace-view-tab-json')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#trace-view-tab-json')).toBeFocused();
+      await page.keyboard.press('Home');
+      await expect(page.locator('#trace-view-tab-timeline')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#trace-view-tab-timeline')).toBeFocused();
+    }
+  }
+});
+
+/** 四个分析视图的小字/语义色/火焰条文字色与逐视口几何。 */
+test('Trace 分析视图状态小字与语义色收敛', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      await expect(page.locator('[role="tablist"][aria-label="Trace 分析视图页签"]')).toBeVisible({ timeout: 15_000 });
+      for (const key of ['statistics','table','flamegraph','graph']) {
+        await page.locator(`#trace-view-tab-${key}`).click();
+        expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe(`trace-view-tab-${key}`);
+        expect(await page.locator('[role="dialog"] [class*="text-ink-faint"]').count()).toBe(0);
+        const hard = await page.locator('[role="dialog"]').evaluate(e =>
+          (e.innerHTML.match(/(?:bg|text|border|ring)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow)-\d+/g) || []).length);
+        expect(hard, `${key} hard=${dark} width=${width}`).toBe(0);
+        expect(await page.evaluate(STATE_CONTRAST), `${key} dark=${dark} width=${width}`).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        const bars = await page.locator('[role="tabpanel"] div[style*="background-color"]').evaluateAll(es =>
+          es.filter(e => (e.textContent || '').trim()).map(e => {
+            const lum = (c: string) => { const [r, g, bl] = (c.match(/[\d.]+/g) || ['0']).map(Number);
+              const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+              return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl); };
+            const a = lum(getComputedStyle(e).color), bb = lum(getComputedStyle(e).backgroundColor);
+            return (Math.max(a, bb) + 0.05) / (Math.min(a, bb) + 0.05);
+          }).filter(r => r < 4.5));
+        expect(bars, `${key} bars dark=${dark} width=${width}`).toEqual([]);
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+/** 统计维度页签、排序头与虚拟行的键盘可达性。 */
+test('Trace 分析视图键盘交互回归', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      await expect(page.locator('#trace-view-tab-statistics')).toBeVisible({ timeout: 15_000 });
+      await page.locator('#trace-view-tab-statistics').click();
+      const inner = page.locator('[role="tablist"][aria-label="统计维度"]');
+      await expect(inner).toBeVisible();
+      await expect(inner.locator('[role="tab"]')).toHaveCount(2);
+      expect(await inner.locator('[role="tab"][aria-selected="true"]').count()).toBe(1);
+      await inner.getByRole('tab', { name: /By Operation/ }).click();
+      await expect(inner.getByRole('tab', { name: /By Operation/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('[role="tabpanel"] th').filter({ hasText: 'Operation' })).toBeVisible();
+      await page.locator('#trace-view-tab-table').click();
+      const sort = page.locator('[role="tabpanel"] [role="button"][aria-label="Sort by Duration"]');
+      await expect(sort).toBeVisible();
+      await sort.focus();
+      await page.keyboard.press('Enter');
+      await expect(sort).toBeFocused();
+      const row = page.locator('[role="tabpanel"] [role="button"][aria-pressed]').first();
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} table`).toEqual([]);
+    }
+  }
+});
