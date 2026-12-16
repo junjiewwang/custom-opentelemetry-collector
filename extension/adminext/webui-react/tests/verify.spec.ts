@@ -6297,3 +6297,172 @@ test('Terminal 懒加载回退对比度与消失', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Arthas 诊断终端' })).toBeVisible({ timeout: 12_000 });
   await expect(fallback).toHaveCount(0);
 });
+
+/** 共享 Modal（规则编辑器）：用受控规则打开，避免依赖真实探针数据。 */
+async function mockRuleEditor(page: Page) {
+  await page.addInitScript(() => localStorage.removeItem('otel_admin_selected_app_id'));
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"app_id":"app-1","services":[{"service_name":"svc-1","instance_count":2}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme","service_count":1}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/v2/instrumentation/rules**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/targets')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"targets":[],"total":0}' });
+    if (path.includes('/runtime-snapshot')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify(INSTR_SNAPSHOT) });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rules: [INSTR_RULE], total: 1 }) });
+  });
+}
+
+async function openRuleModal(page: Page) {
+  const trigger = page.getByRole('button', { name: 'New Rule' });
+  await trigger.waitFor({ state: 'visible', timeout: 12_000 });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: /Create Instrumentation Rule|Edit Instrumentation Rule/ });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  return { trigger, dialog };
+}
+
+/** 共享 DetailDrawer（任务详情）受控夹具。 */
+async function mockTaskDrawer(page: Page) {
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.includes('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"app_id":"app-1","services":[{"id":"s1","app_id":"app-1","service_name":"svc-1","description":"","tags":null,"created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-14T00:00:00Z","instance_count":1,"online_count":1}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme"}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ instances: [{ agent_id: 'agent-1',
+      service_name: 'svc-1', hostname: 'host-1', ip: '10.0.0.7', version: '1.2.3',
+      status: { state: 'online' } }] }) }));
+  await page.route('**/api/v2/tasks**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ tasks: [{ task_id: 'task-1234567890abcdef',
+      agent_id: 'agent-1', task_type: 'diagnose', status: 'completed',
+      created_at_millis: Date.now() - 60000, service_name: 'svc-1' }], has_more: false }) }));
+}
+
+/** 共享 Modal 的 dialog 语义、焦点陷阱与深浅色可读性。 */
+test('共享 Modal 语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockRuleEditor(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instrumentation');
+      const { trigger, dialog } = await openRuleModal(page);
+      expect(await dialog.getAttribute('aria-modal')).toBe('true');
+      const labelledby = await dialog.getAttribute('aria-labelledby');
+      expect(labelledby, `dark=${dark} width=${width} 标题关联`).toBeTruthy();
+      expect(await page.locator(`#${labelledby}`).textContent()).toContain('Create Instrumentation Rule');
+      expect(await dialog.locator('[class*="text-ink-faint"]').count()).toBe(0);
+      const bad = await dialog.evaluate(e => {
+        const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+        const lum = (c: number[]) => { const f = (v: number) => { v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!); };
+        const bg = (n: Element): number[] => { let cur: Element | null = n;
+          while (cur) { const raw = getComputedStyle(cur).backgroundColor, c = parse(raw);
+            if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; cur = cur.parentElement; }
+          return [255, 255, 255]; };
+        return [...e.querySelectorAll<HTMLElement>('h3,p,span,div,button,label,input,i')]
+          .filter(x => (x.textContent || '').trim() && x.children.length === 0 && x.getBoundingClientRect().width > 0)
+          .map(x => { const fg = parse(getComputedStyle(x).color); if (!fg) return 10;
+            const [a, b] = [lum(fg), lum(bg(x))].sort((m, n) => n - m); return (a + 0.05) / (b + 0.05); })
+          .filter(r => r < 4.5);
+      });
+      expect(bad, `dark=${dark} width=${width} 低对比`).toEqual([]);
+      const seq: boolean[] = [];
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        seq.push(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')));
+      }
+      expect(seq.every(Boolean), `dark=${dark} width=${width} 焦点逃出`).toBe(true);
+      expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      expect(await page.evaluate(() => document.body.style.overflow)).toBe('');
+    }
+  }
+});
+
+/** 共享 DetailDrawer 的深色边框、小字与焦点契约。 */
+test('共享 DetailDrawer 任务详情深色小字与语义边框', async ({ page }) => {
+  await signIn(page);
+  await mockTaskDrawer(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instances');
+      await page.locator('button').filter({ hasText: /Tasks/ }).last().click();
+      const row = page.locator('div.group').filter({ hasText: /diagnose|task-/ }).first();
+      await row.waitFor({ state: 'visible', timeout: 12_000 });
+      await row.click();
+      const dialog = page.locator('[role="dialog"][aria-modal="true"]');
+      await expect(dialog).toBeVisible();
+      await expect.poll(() => dialog.evaluate(e => e.contains(document.activeElement))).toBe(true);
+      // 抽屉有 250ms 入场动画，等几何稳定再量右边界（与第 87 批口径一致）。
+      await expect.poll(() => dialog.evaluate(e => Math.round(e.getBoundingClientRect().right)))
+        .toBeLessThanOrEqual(width);
+      const g = await dialog.evaluate(e => {
+        const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+        const lum = (c: number[]) => { const f = (v: number) => { v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!); };
+        const bg = (n: Element): number[] => { let cur: Element | null = n;
+          while (cur) { const raw = getComputedStyle(cur).backgroundColor, c = parse(raw);
+            if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; cur = cur.parentElement; }
+          return [255, 255, 255]; };
+        const sub = e.querySelector('p.font-mono');
+        const fg = sub ? parse(getComputedStyle(sub).color) : null;
+        const r = e.getBoundingClientRect();
+        return { faint: e.querySelectorAll('[class*="text-ink-faint"]').length,
+          border: getComputedStyle(e.querySelector('.border-b')!).borderBottomColor,
+          subRatio: fg ? (() => { const [a, b] = [lum(fg), lum(bg(sub!))].sort((m, n) => n - m);
+            return (a + 0.05) / (b + 0.05); })() : 0,
+          closeAria: e.querySelector('button[title="Close"]')?.getAttribute('aria-label'),
+          rect: { l: Math.round(r.left), r: Math.round(r.right) } };
+      });
+      expect(g.faint, `dark=${dark} width=${width}`).toBe(0);
+      expect(g.border).toBe(dark ? 'rgb(51, 65, 85)' : 'rgb(226, 232, 240)');
+      expect(g.subRatio, `dark=${dark} width=${width} 副标题`).toBeGreaterThanOrEqual(4.5);
+      expect(g.closeAria).toBe('Close');
+      expect(g.rect.l).toBeGreaterThanOrEqual(0);
+      expect(g.rect.r).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      expect(await page.evaluate(() => document.body.style.overflow)).toBe('');
+    }
+  }
+});
+
+/** 规则编辑器上下文面板在深浅色都使用可读语义色且不溢出。 */
+test('规则编辑器上下文面板深浅色语义色', async ({ page }) => {
+  await signIn(page);
+  await mockRuleEditor(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instrumentation');
+      const { dialog } = await openRuleModal(page);
+      const panel = dialog.locator('[class*="bg-blue-50/70"]');
+      const s = await panel.evaluate(e => ({ color: getComputedStyle(e).color,
+        bg: getComputedStyle(e).backgroundColor,
+        cls: e.className,
+        sep: [...e.querySelectorAll('span')].map(x => ({ hidden: x.getAttribute('aria-hidden'), color: getComputedStyle(x).color })) }));
+      expect(s.color).toBe(dark ? 'rgb(191, 219, 254)' : 'rgb(29, 78, 216)');
+      expect(s.bg).toBe(dark ? 'rgba(30, 58, 138, 0.3)' : 'rgba(239, 246, 255, 0.7)');
+      expect(s.cls).toContain('dark:bg-primary-900/30');
+      expect(s.sep.some(x => x.hidden === 'true')).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});

@@ -24,8 +24,9 @@
  * </Modal>
  */
 
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogKeyboard } from '@/hooks/useDialogKeyboard';
 
 // ── 类型定义 ──────────────────────────────────────────
 
@@ -61,30 +62,13 @@ export default function Modal({
   children,
 }: ModalProps) {
 
-  // ── Escape 键关闭 ──────────────────────────────────
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
-
-  // ── 打开时禁止 body 滚动 ──────────────────────────
-
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  // 消费方的 onClose 常是内联箭头；用 ref 保持 hook 依赖稳定，避免重复归还焦点。
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const stableClose = useCallback(() => onCloseRef.current(), []);
+  useDialogKeyboard(isOpen, stableClose, dialogRef);
 
   // ── 关闭状态不渲染 ────────────────────────────────
 
@@ -96,9 +80,13 @@ export default function Modal({
 
   return createPortal(
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center transition-all duration-300"
       role="dialog"
       aria-modal="true"
+      aria-labelledby={title ? titleId : undefined}
+      aria-label={title ? undefined : '详情弹窗'}
+      tabIndex={-1}
     >
       {/* 遮罩层 */}
       <div
@@ -116,13 +104,14 @@ export default function Modal({
         {/* 可选标题栏 */}
         {title && (
           <div className="flex items-center justify-between px-6 py-4 border-b border-line flex-shrink-0">
-            <h3 className="text-lg font-bold text-ink truncate">{title}</h3>
+            <h3 id={titleId} className="text-lg font-bold text-ink truncate">{title}</h3>
             <button
               onClick={onClose}
-              className="ml-4 p-2 text-ink-faint hover:text-ink-soft hover:bg-canvas rounded-lg transition flex-shrink-0"
+              aria-label="Close"
+              className="ml-4 p-2 text-ink-muted hover:text-ink-soft hover:bg-canvas rounded-lg transition flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               title="Close"
             >
-              <i className="fas fa-times" />
+              <i aria-hidden="true" className="fas fa-times" />
             </button>
           </div>
         )}

@@ -7365,3 +7365,96 @@ builder cache 回收 19.17GB；`/data1` 28%（677G 可用）；Ingress 200、pod
 - 终端的 VSCode 深色配色体系保留（仍是 `bg-gray-*` 硬编码），只把
   ANSI `brightBlack` 与两处小字/回退色提到 AA；不引入语义令牌重写整套主题。
 - 后端、Tempo 兼容端点、全站应用筛选契约未动；没有新增 API、数据源或功能。
+
+## 第一百零四批：共享 Modal / DetailDrawer 的语义、键盘边界与深色小字收敛
+
+### 起因
+
+继续严苛，审计两个共享覆盖层：**Modal**（`src/components/Modal.tsx`，规则编辑器唯一消费方）
+与 **DetailDrawer**（`src/components/DetailDrawer.tsx`，Traces/Instance Tasks 两处消费方），
+以及编辑器自身的上下文面板。`/tmp/b109-audit.mjs`、`/tmp/b109-modal.mjs`
+在真实 Ingress 用受控实例/规则/任务夹具按深浅色 × 390/1600 打开面板：
+
+| 现象 | 真实证据 |
+|---|---|
+| Modal 没有可访问名与焦点管理 | `role:"dialog" aria-modal:"true"` 但 `labelledby:null`/`label:null`；打开后 `active:{tag:"BUTTON",txt:"New Rule",inDialog:false}`，连续 6 次 Tab 全落在背后的搜索框与 All/Active/Paused/Deleted 按钮；Escape 后焦点仍落在背景 `INPUT` |
+| Modal 关闭图标与编辑器小字低于 AA | 关闭按钮 `text-ink-faint`；上下文面板 `/` 分隔符 `text-blue-300` 仅 **1.66**；深色下该面板仍是浅蓝 `rgba(239,246,255,0.7)` 与 `rgb(29,78,216)`，与深色弹窗不协调 |
+| DetailDrawer 副标题低于 AA | 任务详情副标题 `text-sm text-ink-faint font-mono` 浅色 **2.56** / 深色 **3.07**；关闭按钮同令牌，`text-ink-faint` 命中 2 处 |
+| DetailDrawer 边框在深色仍是浅灰 | 头部/页脚 `border-gray-100` 与信息行 `border-gray-50` 硬编码，四组都量到 `rgb(243,244,246)`，深色下应为 `rgb(51,65,85)` |
+
+### 改动
+
+- `Modal.tsx`：复用第九十六批抽出的 `useDialogKeyboard`（焦点陷阱、初始焦点、Escape、
+  滚动锁、关闭归还焦点），替换原有的两个 `useEffect`；消费方 `onClose` 常是内联箭头，
+  用 `onCloseRef` + `useCallback` 保持 hook 依赖稳定，避免重复归还焦点。
+  补 `useId` 标题 `aria-labelledby`（无标题时 `aria-label="详情弹窗"`）与 `tabIndex={-1}`；
+  关闭按钮 `text-ink-faint`→`text-ink-muted`、`aria-label="Close"`、焦点环、图标 `aria-hidden`。
+- `DetailDrawer.tsx`：副标题/关闭/复制/空值占位 `text-ink-faint`→`text-ink-muted`，
+  `border-gray-100`/`border-gray-50`→`border-line`，关闭与复制按钮补 `aria-label`
+  与 `focus-visible:ring-2`；原有 Escape、Tab 焦点环、退出动画与滚动锁逻辑未改。
+- `InstrumentationRuleEditor.tsx`：上下文面板补 `dark:border-primary-800
+  dark:bg-primary-900/30 dark:text-primary-200`，图标/说明文字/分隔符补深色变体；
+  `/` 改为 `text-blue-700 dark:text-primary-300` 且 `aria-hidden="true"`；
+  错误块改 `danger` 语义色 + 深色变体，页脚分隔线 `border-line`，
+  提交按钮与选中态改 `primary` 语义色（色值与原 `blue` 一致）。
+- `tests/verify.spec.ts`：新增 3 例（Modal 语义与键盘边界、DetailDrawer 任务详情深色
+  小字与语义边框、规则编辑器上下文面板深浅色语义色），共 **182** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向两轮、扰动、恢复各一次） |
+| 部署扰动证据（入口 chunk） | 正向 `index-CsOhWdO1.js` 与 `dist/index.html` 资产清单一致，内容含 `详情弹窗`×1、`text-blue-700 dark:text-primary-300`×1、`text-ink-muted font-mono truncate`×2、`border-gray-100`×1；扰动版 `index-CoGkiQjw.js` 前两项均 0、`border-gray-100`×4、`text-ink-muted font-mono truncate`×1；恢复后 `INDEX_MATCH` 且逐一复核 |
+| Playwright（Ingress） | **182/182 通过**（179 + 新增 3 例），恢复后全量再跑仍 182/182；既有第 61 批详情抽屉键盘、第 87 批 Trace 详情、第 94 批 Instrumentation、第 96 批 ConfirmDialog 契约未退化 |
+| 真实页面护栏 `/tmp/b109-verify.mjs` | **54/54**：U1 深浅色 × 390/1600 Modal 共 32 项（标题关联、0 faint/0 低对比、初始焦点、上下文面板语义色、`/` 分隔 `aria-hidden`、滚动锁、连续 8 次 Tab 不逃、Escape 关闭且焦点/滚动恢复）；U2 深浅色 × 390/1600 Drawer 共 20 项（dialog/几何、语义边框与 `Close`、副标题 4.76/5.71 达 AA、初始焦点/滚动锁、Escape 释放）；U3 空表单 `danger` 错误块与 Cancel 焦点归还 |
+| 回归护栏（30 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后分别用 `git show HEAD:<path>` 精确退回上一批实现
+（保留 3 个新用例），严格重建 + 重新部署，抓入口确认 `index-CoGkiQjw.js` 上线：
+
+- 护栏 **16/54（38 项失败）**：U1 四组复现 `labelledby:null`、`faint:1`、
+  `bad:[1.66]`、初始焦点 `New Rule`/`inDialog:false`、8 次 Tab 全 `false`、
+  深色上下文面板仍浅蓝；U2 复现 `border:rgb(243,244,246)`、副标题 2.56/3.07、
+  `faint:2`；U3 错误块无 `danger` 语义、Cancel 后焦点不归还。通过的 16 项是
+  既有 dialog role/几何、滚动锁释放、部分 Escape 关闭与「无页面异常」等按设计
+  保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 54/54、Playwright **182/182**、入口 `index-CsOhWdO1.js`
+  四个差异标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 编辑器夹具第一版用了臆造的 `rule_name/enabled` 字段，页面落到 `ErrorBoundary`
+  「页面加载失败」；照第九十四批的 `INSTR_RULE`/`INSTR_SNAPSHOT` 形状重建后才打开弹窗。
+  触发按钮在列表非空时是页头 `New Rule`，`Create Rule` 只存在于空态卡片。
+- 抽屉用例第一版在 390px 量到 `rect.r=780`，是 250ms 入场动画的中间态；
+  按第八十七批口径加 `expect.poll` 等右边界稳定再断言，不是产品回归。
+- `DrawerInfoRow` 在仓库内**没有任何消费方**（只有 `DrawerSection` 被 Instance Tasks
+  使用），因此它的 `text-ink-faint`/`border-gray-50`/复制按钮改动会被 tree-shake，
+  不写入部署扰动证据；本批部署标记只取 Modal 与 DetailDrawer 默认头部实际渲染的类名。
+- 恢复阶段第一次用相对路径 `cp` 因 cwd 已在 `webui-react` 而失败，随后
+  `npm run build` 实际仍在扰动版上执行（入口未变）；改用绝对路径恢复三份文件后
+  严格重建，入口回到 `index-CsOhWdO1.js` 且标记复核通过才继续，
+  没有把「DOCKER_OK 但前端未恢复」算作通过。
+- 30 个历史护栏串行超过前台上限，转入后台等 `completed` 通知并核对 30 行
+  SUMMARY 后才开始扰动，未与负向部署交叉。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 12.35GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `useDialogKeyboard`、DetailDrawer 的 Escape/Tab/动画/滚动锁/浮动控件锁、
+  Portal 渲染位置、Modal 的 `size`/`title` API、规则编辑器的表单字段/校验/提交逻辑
+  均未改；只补语义、键盘边界与配色可读性。
+- 编辑器输入框的 `focus:border-blue-400 focus:ring-blue-500/20` 等焦点环仍保留
+  `blue` 强调色（与 `primary` 同色系），本批没有做整页调色板重写。
+- 后端、Tempo 兼容端点、全站应用筛选契约未动；没有新增 API、数据源或功能。

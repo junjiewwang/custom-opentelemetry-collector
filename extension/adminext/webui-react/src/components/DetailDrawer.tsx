@@ -198,21 +198,22 @@ export default function DetailDrawer({
       >
         {/* 头部 */}
         {!hideHeader && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-line flex-shrink-0">
             <div className="min-w-0 flex-1">
               {title && (
                 <h3 className="text-lg font-bold text-ink truncate">{title}</h3>
               )}
               {subtitle && (
-                <p className="text-sm text-ink-faint font-mono truncate mt-0.5">{subtitle}</p>
+                <p className="text-sm text-ink-muted font-mono truncate mt-0.5">{subtitle}</p>
               )}
             </div>
             <button
               onClick={onClose}
-              className="ml-4 p-2 text-ink-faint hover:text-ink hover:bg-canvas rounded-lg transition flex-shrink-0"
+              className="ml-4 p-2 text-ink-muted hover:text-ink hover:bg-canvas rounded-lg transition flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              aria-label="Close"
               title="Close"
             >
-              <i className="fas fa-times" />
+              <i aria-hidden="true" className="fas fa-times" />
             </button>
           </div>
         )}
@@ -224,7 +225,7 @@ export default function DetailDrawer({
 
         {/* 页脚（可选） */}
         {footer && (
-          <div className="flex-shrink-0 px-6 py-4 border-t border-gray-100 bg-canvas">
+          <div className="flex-shrink-0 px-6 py-4 border-t border-line bg-canvas">
             {footer}
           </div>
         )}
@@ -263,18 +264,19 @@ export function DrawerInfoRow({ label, value, mono = false, copyable = false }: 
   };
 
   return (
-    <div className="flex items-start py-2 border-b border-gray-50 last:border-b-0">
+    <div className="flex items-start py-2 border-b border-line last:border-b-0">
       <span className="text-sm text-ink-muted w-36 flex-shrink-0">{label}</span>
       <span className={`text-sm text-ink flex-1 break-all ${mono ? 'font-mono text-xs' : ''}`}>
-        {value || <span className="text-ink-faint">-</span>}
+        {value || <span className="text-ink-muted">-</span>}
       </span>
       {copyable && typeof value === 'string' && value && (
         <button
           onClick={handleCopy}
-          className="ml-2 text-ink-faint hover:text-ink-muted transition flex-shrink-0"
+          className="ml-2 text-ink-muted hover:text-ink transition flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          aria-label="Copy"
           title="Copy"
         >
-          <i className="fas fa-copy text-xs" />
+          <i aria-hidden="true" className="fas fa-copy text-xs" />
         </button>
       )}
     </div>

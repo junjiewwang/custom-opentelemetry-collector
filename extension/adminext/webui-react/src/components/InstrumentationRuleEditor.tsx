@@ -180,20 +180,20 @@ export default function InstrumentationRuleEditor({
       title={mode === 'create' ? 'Create Instrumentation Rule' : 'Edit Instrumentation Rule'}
     >
       <form onSubmit={handleSubmit} className="p-6 space-y-5">
-        <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-sm text-blue-700 flex items-start gap-3">
-          <i className="fas fa-sparkles mt-0.5 text-blue-500" />
+        <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-sm text-blue-700 dark:border-primary-800 dark:bg-primary-900/30 dark:text-primary-200 flex items-start gap-3">
+          <i aria-hidden="true" className="fas fa-sparkles mt-0.5 text-blue-500 dark:text-primary-300" />
           <div>
             <div className="font-semibold">当前上下文</div>
-            <div className="mt-1 text-blue-600/90 break-all">
+            <div className="mt-1 text-blue-600/90 dark:text-primary-200/90 break-all">
               <span className="font-medium">App:</span> {appId || '-'}
-              <span className="mx-2 text-blue-300">/</span>
+              <span aria-hidden="true" className="mx-2 text-blue-700 dark:text-primary-300">/</span>
               <span className="font-medium">Service:</span> {serviceName || '-'}
             </div>
           </div>
         </div>
 
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+          <div className="rounded-lg border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-700 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300">
             {error}
           </div>
         )}
@@ -367,7 +367,7 @@ export default function InstrumentationRuleEditor({
                     <label
                       key={agent.agent_id}
                       className={`rounded-lg border px-3 py-2.5 flex items-start gap-3 cursor-pointer transition ${
-                        checked ? 'border-blue-300 bg-blue-50' : 'border-line bg-surface hover:border-line'
+                        checked ? 'border-primary-300 bg-primary-50 dark:border-primary-700 dark:bg-primary-900/30' : 'border-line bg-surface hover:border-line'
                       }`}
                     >
                       <input
@@ -392,7 +392,7 @@ export default function InstrumentationRuleEditor({
           </div>
         )}
 
-        <div className="flex justify-end gap-3 pt-2 border-t border-gray-100">
+        <div className="flex justify-end gap-3 pt-2 border-t border-line">
           <button
             type="button"
             onClick={onClose}
@@ -403,7 +403,7 @@ export default function InstrumentationRuleEditor({
           <button
             type="submit"
             disabled={submitting}
-            className="px-4 py-2 rounded-lg bg-blue-600 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition"
+            className="px-4 py-2 rounded-lg bg-primary-600 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-60 disabled:cursor-not-allowed transition"
           >
             {submitting ? 'Saving...' : mode === 'create' ? 'Create Rule' : 'Save Changes'}
           </button>
