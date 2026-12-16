@@ -8621,3 +8621,194 @@ test('Services Info 空标签态与保存中语义回归', async ({ page }) => {
     }
   }
 });
+
+/** Metrics 组合框夹具：固定 5 个指标名与 1 序列查询，避免依赖后端数据抖动。 */
+const COMBOBOX_NAMES = ['metric-a', 'metric-b', 'go_goroutines', 'go_cpu_count', 'process_cpu_seconds_total'];
+async function mockMetricCombobox(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ data: COMBOBOX_NAMES }) }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60000), value: 1 }, { timeUnixMilli: String(now), value: 2 }] },
+    ] }) });
+  });
+}
+const METRIC_COMBOBOX_STATE = () => {
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="指标名称"]');
+  const root = input?.parentElement;
+  if (!root) return { none: true };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const list = root.querySelector('ul');
+  const options = list ? [...list.querySelectorAll('li')] : [];
+  const empty = root.querySelector('[data-slot="metric-name-no-results"]');
+  return {
+    hard: [...new Set(root.innerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    sw: document.documentElement.scrollWidth,
+    input: { role: input?.getAttribute('role'), expanded: input?.getAttribute('aria-expanded'),
+      autocomplete: input?.getAttribute('aria-autocomplete'), haspopup: input?.getAttribute('aria-haspopup'),
+      controls: input?.getAttribute('aria-controls'), active: input?.getAttribute('aria-activedescendant'),
+      native: input?.getAttribute('autocomplete'), spell: input?.getAttribute('spellcheck'),
+      ink: input?.className.includes('text-ink') },
+    listbox: list ? { id: list.id, role: list.getAttribute('role'), label: list.getAttribute('aria-label') } : null,
+    options: options.map(e => ({ t: e.textContent?.trim(), id: e.id, role: e.getAttribute('role'),
+      sel: e.getAttribute('aria-selected'), ti: e.getAttribute('tabindex'),
+      cls: e.className, mark: e.querySelector('mark')?.className || null })),
+    empty: empty ? { id: empty.id, role: empty.getAttribute('role'), t: empty.textContent?.trim(),
+      cls: empty.className } : null,
+  };
+};
+const METRIC_COMBOBOX_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const root = document.querySelector('input[aria-label="指标名称"]')?.parentElement;
+  if (!root) return [];
+  return [...root.querySelectorAll('input,li,mark,div,ul,span')]
+    .filter(e => ((e.textContent || '').trim() || e.tagName === 'INPUT') && e.children.length === 0
+      && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+      return +((x + 0.05) / (y + 0.05)).toFixed(2); })
+    .filter(r => r < 4.5);
+};
+
+/** 组合框 APG 语义：展开/控件关联、↓ 高亮、Enter 接受与 Escape 只收下拉。 */
+test('Metrics 指标名称组合框语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      const input = page.getByRole('combobox', { name: '指标名称' });
+      await expect(input).toBeVisible();
+      let s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.input?.role, `dark=${dark} width=${width}`).toBe('combobox');
+      expect(s.input?.autocomplete).toBe('list');
+      expect(s.input?.haspopup).toBe('listbox');
+      expect(s.input?.native).toBe('off');
+      expect(s.input?.spell).toBe('false');
+      expect(s.input?.expanded).toBe('false');
+      expect(s.input?.controls).toBeNull();
+      expect(s.input?.active).toBeNull();
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await input.fill('');
+      await input.click();
+      const listbox = page.getByRole('listbox', { name: '指标名称候选' });
+      await expect(listbox).toBeVisible();
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.options.length).toBe(5);
+      expect(s.options.every(o => o.role === 'option' && o.ti === '-1' && o.id)).toBe(true);
+      expect(s.options.filter(o => o.sel === 'true').length).toBe(1);
+      expect(s.options.find(o => o.sel === 'true')?.id).toBe(s.input?.active);
+      expect(s.input?.controls).toBe(s.listbox?.id);
+      await input.press('ArrowDown');
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.options[1]?.sel).toBe('true');
+      expect(s.options[1]?.id).toBe(s.input?.active);
+      await expect.poll(async () => await page.evaluate(METRIC_COMBOBOX_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await input.press('Enter');
+      await expect(page).toHaveURL(/q=metric-b/);
+      await expect(listbox).toHaveCount(0);
+      await input.click();
+      await input.press('Escape');
+      await expect(input).toHaveAttribute('aria-expanded', 'false');
+      await expect(listbox).toHaveCount(0);
+      await expect(input).toBeFocused();
+    }
+  }
+});
+
+/** 候选匹配高亮与无结果播报：语义色、status 关联和 AA。 */
+test('Metrics 候选高亮语义色与无结果播报', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      const input = page.getByRole('combobox', { name: '指标名称' });
+      await input.fill('metric');
+      await expect(page.getByRole('listbox', { name: '指标名称候选' }).getByRole('option')).toHaveCount(2);
+      let s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.hard, `typing hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.options.every(o => o.mark
+        && /bg-primary-100 text-primary-700 dark:bg-primary-900\/60 dark:text-primary-100/.test(o.mark))).toBe(true);
+      expect(s.options.find(o => o.sel === 'true')?.cls).toContain('dark:bg-primary-900/40');
+      await expect.poll(async () => await page.evaluate(METRIC_COMBOBOX_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await input.fill('zzz-no-such-metric');
+      const status = page.getByRole('status').filter({ hasText: 'No matching metrics' });
+      await expect(status).toBeVisible();
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.hard, `nomatch hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.empty?.role).toBe('status');
+      expect(s.empty?.cls).toContain('text-ink-muted');
+      expect(s.input?.controls).toBe(s.empty?.id);
+      expect(s.input?.active).toBeNull();
+      expect(s.options.length).toBe(0);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(METRIC_COMBOBOX_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await input.fill('');
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.input?.controls).toBe(s.listbox?.id);
+      expect(s.options.length).toBe(5);
+    }
+  }
+});
+
+/** 第二处使用方：面板编辑器里的同名组合框不继承 label 的淡色、选项点选仍生效。 */
+test('Metrics 面板编辑器组合框语义与小字回归', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect.poll(async () => await page.locator('[data-slot="metric-panel"]').count(),
+        { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+      await page.locator('[data-slot="metric-add-panel"]').click();
+      const editor = page.locator('[data-slot="metric-panel-editor"]');
+      await expect(editor).toBeVisible();
+      const input = editor.getByRole('combobox', { name: '指标名称' });
+      let s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.input?.ink, `dark=${dark} width=${width}`).toBe(true);
+      await expect.poll(async () => await page.evaluate(METRIC_COMBOBOX_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await input.click();
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.options.length).toBe(5);
+      expect(s.input?.controls).toBe(s.listbox?.id);
+      expect(s.options[0]?.id).toBe(s.input?.active);
+      expect(s.hard).toEqual([]);
+      await editor.getByRole('option', { name: 'go_cpu_count' }).click();
+      await expect(input).toHaveValue('go_cpu_count');
+      await expect(input).toHaveAttribute('aria-expanded', 'false');
+      s = await page.evaluate(METRIC_COMBOBOX_STATE);
+      expect(s.options.length).toBe(0);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(METRIC_COMBOBOX_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

@@ -4,13 +4,13 @@
  * 功能：
  * - 模糊搜索：输入即实时过滤下拉列表
  * - 键盘导航：↑↓ 移动高亮，Enter 选择，Esc 关闭
- * - 匹配高亮：下拉项中匹配部分用蓝色标注
+ * - 匹配高亮：下拉项中匹配部分用主题强调色标注
  * - 点击外部关闭
  *
  * 替代原生 <datalist>，解决补全体验差的问题。
  */
 
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react';
 
 interface MetricNameComboboxProps {
   value: string;
@@ -24,6 +24,8 @@ interface MetricNameComboboxProps {
   className?: string;
   disabled?: boolean;
   readOnly?: boolean;
+  /** 父组件用 aria-disabled 表达查询中：输入只读且可播报忙碌态 */
+  'aria-disabled'?: boolean;
 }
 
 /** HTML-escapes text and wraps matching substring in a highlight span */
@@ -33,7 +35,7 @@ function highlightMatch(text: string, query: string): string {
   const escapedQuery = escapeHtml(query);
   // Case-insensitive match, preserve original casing in display
   const regex = new RegExp(`(${escapedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-  return escaped.replace(regex, '<mark class="bg-blue-100 text-blue-700 rounded-sm px-0.5">$1</mark>');
+  return escaped.replace(regex, '<mark class="bg-primary-100 text-primary-700 dark:bg-primary-900/60 dark:text-primary-100 rounded-sm px-0.5">$1</mark>');
 }
 
 function escapeHtml(str: string): string {
@@ -50,12 +52,15 @@ export default function MetricNameCombobox({
   className = '',
   disabled = false,
   readOnly = false,
+  'aria-disabled': ariaDisabled,
 }: MetricNameComboboxProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const listboxId = useId();
+  const emptyId = `${listboxId}-empty`;
   // 点候选项时下拉同步消失，浏览器会把同一次鼠标的 click 派发到下层 input；
   // 短暂抑制展开，避免刚选完又弹出一个下拉盖住编辑器。
   const suppressOpenRef = useRef(false);
@@ -66,6 +71,11 @@ export default function MetricNameCombobox({
     const q = value.toLowerCase();
     return names.filter(n => n.toLowerCase().includes(q)).slice(0, 50);
   }, [value, names]);
+
+  // 面板始终与 aria-controls 对应：有候选指 listbox，无候选指常驻的空结果 status。
+  const showNoResults = isOpen && !!value && filtered.length === 0;
+  const popupId = isOpen && filtered.length ? listboxId : (showNoResults ? emptyId : undefined);
+  const activeId = filtered.length ? `${listboxId}-opt-${highlightIndex}` : undefined;
 
   // Reset highlight when filter changes
   useEffect(() => {
@@ -95,6 +105,7 @@ export default function MetricNameCombobox({
   // Keyboard handlers
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
       setIsOpen(true);
       return;
     }
@@ -120,6 +131,9 @@ export default function MetricNameCombobox({
         onSelect?.(isOpen && filtered.length > 0 ? filtered[highlightIndex] : undefined);
         break;
       case 'Escape':
+        // 只收下拉，不让 Escape 同时关掉外层抽屉/弹层。
+        e.preventDefault();
+        e.stopPropagation();
         setIsOpen(false);
         break;
     }
@@ -135,7 +149,7 @@ export default function MetricNameCombobox({
   };
 
   return (
-    <div ref={containerRef} className={`relative ${className}`}>
+    <div ref={containerRef} className={`relative ${className}`} data-slot="metric-name-combobox">
       <input
         ref={inputRef}
         type="text"
@@ -146,28 +160,47 @@ export default function MetricNameCombobox({
         }}
         onClick={() => { if (!suppressOpenRef.current) setIsOpen(true); }}
         onKeyDown={handleKeyDown}
+        role="combobox"
         aria-label="指标名称"
+        aria-expanded={isOpen}
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-controls={popupId}
+        aria-activedescendant={isOpen && filtered.length ? activeId : undefined}
+        aria-disabled={ariaDisabled || undefined}
+        aria-busy={ariaDisabled || undefined}
+        autoComplete="off"
+        spellCheck={false}
         placeholder={placeholder}
         disabled={disabled}
         readOnly={readOnly}
-        className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+        className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono text-ink focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
       />
 
       {/* Dropdown */}
       {isOpen && filtered.length > 0 && (
         <ul
           ref={listRef}
+          id={listboxId}
+          role="listbox"
+          aria-label="指标名称候选"
+          data-slot="metric-name-listbox"
           className="absolute top-full left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg z-50 max-h-60 overflow-y-auto"
         >
           {filtered.map((name, i) => (
             <li
               key={name}
+              id={`${listboxId}-opt-${i}`}
+              role="option"
+              aria-selected={i === highlightIndex}
+              tabIndex={-1}
+              data-slot="metric-name-option"
               onClick={() => handleSelect(name)}
               onMouseEnter={() => setHighlightIndex(i)}
               className={`px-4 py-2 text-sm font-mono cursor-pointer truncate ${
                 i === highlightIndex
-                  ? 'bg-primary-50 text-primary-700'
-                  : 'text-ink-soft hover:bg-canvas'
+                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                  : 'text-ink-soft hover:bg-canvas dark:hover:bg-surface'
               }`}
               // eslint-disable-next-line react/no-danger
               dangerouslySetInnerHTML={{ __html: highlightMatch(name, value) }}
@@ -177,8 +210,9 @@ export default function MetricNameCombobox({
       )}
 
       {/* No results */}
-      {isOpen && value && filtered.length === 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg z-50 p-4 text-center text-sm text-ink-faint">
+      {showNoResults && (
+        <div id={emptyId} role="status" data-slot="metric-name-no-results"
+          className="absolute top-full left-0 right-0 mt-1 bg-surface border border-line rounded-lg shadow-lg z-50 p-4 text-center text-sm text-ink-muted">
           No matching metrics
         </div>
       )}

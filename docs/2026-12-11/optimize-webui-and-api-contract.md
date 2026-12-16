@@ -8864,3 +8864,121 @@ tags-invalid/empty-tags 共 28 态，按视口量计算色、对比度、ARIA、
   以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；本批没有引入新色阶。
 - 88/107 批已收敛的 9–11px 小字与语义色未再改动；本批 28 态的低对比项改动前后都是 0，
   没有把「已经达标」写成修复证据。
+
+## 第一百一十八批：Metrics 指标名称组合框的 APG 语义、匹配高亮与小字收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 `/ui/metrics` 的 Builder 查询栏与面板编辑器共用的
+`src/features/metrics/components/MetricNameCombobox.tsx`（79 批只处理了 Query 页几何与小字，
+110 批收敛的是共享 `SearchableSelect`，这个替代原生 `<datalist>` 的可搜索组合框
+一直没有量过 ARIA/键盘/高亮）。在真实 Ingress 用受控 5 指标名 + 1 序列夹具跑
+`/tmp/b123-audit.mjs`：深浅色 × 390/1600 × idle/open/typing/arrow/nomatch/panel 共 24 态，
+按视口量计算色、对比度、ARIA、焦点与几何。改动前的证据：
+
+- 渲染态 `hard`：候选展开 12 态为 `bg-blue-100`/`text-blue-700`（`highlightMatch`
+  注入 `<mark>` 的硬编码类，深色下也是浅蓝底），无结果 4 态为 `text-ink-faint`；
+  `faint` 同源 1 处。
+- 低对比：无结果态浅色 **2.56**、深色 **3.07**；面板编辑器深色 2 态
+  `input` 继承 `<label class="text-ink-muted">` 的淡色，量到 **4.37**。
+- 输入框只有 `aria-label="指标名称"`，**没有** `role="combobox"`/`aria-expanded`/
+  `aria-autocomplete`/`aria-controls`/`aria-activedescendant`、`autoComplete`/`spellCheck`；
+  `<ul>` 无 `role="listbox"`/`id`/可访问名，`<li onClick>` 无 `role="option"`/
+  `aria-selected`/`id`/`tabIndex`；↑↓ 只改视觉高亮，无 `aria-activedescendant` 联动；
+  Escape 不 `preventDefault`/`stopPropagation`，会连带外层抽屉。
+- 无结果提示是普通 `<div>`，无 `role`/`id`；`aria-disabled` 从 `MetricQueryPanel`
+  以连字符属性传入但组件接口未声明、实际被丢弃，查询中既不播报忙碌也不播报禁用；
+  深色高亮项仍是浅色 `bg-primary-50 text-primary-700`，没有 dark 变体。
+
+### 改动
+
+- `src/features/metrics/components/MetricNameCombobox.tsx`：主输入补 APG combobox 语义
+  （`role`/`expanded`/`autocomplete="list"`/`haspopup`/`controls`/`activedescendant`/
+  `autoComplete`/`spellCheck`），用 `useId` 关联 `role="listbox"` 与
+  `role="option" aria-selected id tabIndex=-1`；无结果面板常驻并按需显示，
+  `aria-controls` 在候选态指 listbox、在空结果态指 `role="status"` 的空面板，
+  不出现悬空引用；Escape 只收下拉，↑↓ 补 `preventDefault`。
+- `<mark>` 高亮改 `primary` 语义族并补 dark 变体，高亮候选项补
+  `dark:bg-primary-900/40 dark:text-primary-200`；无结果改 `text-ink-muted` +
+  `role="status"`；输入补 `text-ink`，不再继承面板 label 的淡色（真实量到 4.37）。
+- 组件接口显式声明连字符属性 `'aria-disabled'`，转发为输入上的
+  `aria-disabled` 与 `aria-busy`，查询中可被辅助技术播报；未改父组件调用。
+- `tests/verify.spec.ts`：新增 3 例（组合框语义与键盘边界、候选高亮与无结果播报、
+  面板编辑器组合框语义与小字回归），共 **224** 例；配套
+  `mockMetricCombobox`/`METRIC_COMBOBOX_STATE`/`METRIC_COMBOBOX_CONTRAST` 独立夹具。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-dxxKf6_U.js`（`ce405f10…`）+ `index-CUZGh8Ix.css`（`e0d151dc…`）、入口 HTML `d893226d…`；组件在懒块 `MetricsPage-B7RDMWE4.js`（`9df1519f…`，含 `metric-name-combobox`/`指标名称候选`/`bg-primary-900/60`），入口与懒块都和 Ingress 取回逐字节 sha256 一致；扰动懒块为 `MetricsPage-BQCAQ5TK.js`（`23525705…`），同样按字节核对；扰动/恢复页面无新增端点 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard` 候选态 2 项/无结果态 1 项→**0**、`faint` 1→**0**、低对比 2.56/3.07/4.37→**0**、`errors=0`、`wide=0`；`role=combobox` 0→1、展开态 `listbox` 1 且 `option` 恰 1 个 `aria-selected=true` 与 `aria-activedescendant` 一致、↓ 后切到次项；无结果态 `role=status` 0→1 且 `aria-controls` 指向它；面板态 5 个 option 且 input 不再继承淡色 |
+| Playwright（Ingress） | **224/224 通过**（221 + 新增 3 例），既有 Builder/Code 切换、面板点选触发查询、URL 状态还原、110 批共享组合框等用例未退化；恢复后全量再跑仍 224/224 |
+| 真实页面护栏 `/tmp/b123-verify.mjs` | **180/180**：深浅色 × 390/1600 × idle/open/typing/arrow/nomatch/escape/panel 共 28 组，每组 3 项基线（令牌/AA、几何、组合框语义）+ 展开/关联面板、候选列表语义、高亮语义色、深色高亮变体、无结果播报、↓ 高亮、Escape 只收下拉、面板 5 候选等状态断言 |
+| 回归护栏（44 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 117 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 117 批字节一致：
+
+- 扰动入口 `index-DzX6VLKh.js`（`eb739a2e…`）+ `index-DkR7phFQ.css`（`68752781…`）、
+  懒块 `MetricsPage-BQCAQ5TK.js`（`23525705…`），与 117 批正向字节完全相同；
+  入口 HTML `c5922ccd…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **50/180（130 FAIL，有完整 SUMMARY）**：`combobox.role=null`、
+  `aria-autocomplete/controls/activedescendant` 全空、`roles.listbox/option/status=0`、
+  `<mark>` 还原 `bg-blue-100 text-blue-700`、无结果 `text-ink-faint`（浅色 2.56、
+  深色 3.07）、面板态 input 继承淡色 4.37；高亮项无 dark 变体、
+  候选无 `id`/`role`/`aria-selected`/`tabIndex=-1`；Escape/↓ 无法与
+  `aria-activedescendant` 联动。50 项 PASS 都是扰动版本来就满足的既有能力
+  （几何、页面异常等），未当作修复证据。
+- 定向 e2e **3 failed**：组合框语义与键盘边界（`combobox` 角色/`listbox` 不存在）、
+  候选高亮与无结果播报（`dark=false width=390` 硬编码类与低对比）、
+  面板编辑器组合框（`fill` 超时/元素缺失）。
+- 恢复后入口/CSS/HTML 与懒块 sha256 全部与正向一致，护栏 **180/180**、
+  Playwright **224/224**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 新增 e2e 首轮 1 passed + 2 failed：第一例没清空 `useUrlState`/可用性带来的
+  预填 `go_goroutines`，展开只见 1 个候选；补 `input.fill('')` 后 5 个候选成立。
+  第二例 `getByRole('option')` 命中了页面 `<select>` 的 34 个原生 `<option>`，
+  改为 `getByRole('listbox', { name: '指标名称候选' }).getByRole('option')` 后 2 个。
+  两处都是工具口径，不是放宽产品断言；修正后定向 3 例与全量都通过。
+- 审计脚本首版把前后结果写进同一 JSON，本批从一开始就支持 `AUDIT_OUT`，
+  改动前 `/tmp/b123-audit.json`、正向后 `/tmp/b123-audit-after.json` 各自保留。
+- 面板态量到的 4.37 不是 `<mark>` 而是输入继承 `<label class="text-ink-muted">`
+  的淡色；用 `/tmp/b123-color.mjs` 单独取计算样式确认
+  `color: rgb(148,163,184)`、`placeholder: 搜索指标...`、父级背景透明后，
+  才在组件输入上补 `text-ink`，没有凭猜测改父组件。
+- 护栏首版即 180/180；负向版护栏与定向 e2e 都完整跑完，无工具超时/无 SUMMARY 的情况。
+  44 个历史护栏串行转后台执行、核对 44 行后才开始扰动；`b82` 本轮 2/3 仍是
+  `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+- 部署字节核对时首次用扰动懒块名向仍为正向的 Ingress 取回，得到 SPA 回退的
+  `index.html`（sha 与入口 HTML 相同）；改为先从 Ingress 正向入口 JS 里解析
+  `MetricsPage-B7RDMWE4.js`，再取懒块，才拿到含新标记的 `9df1519f…`。
+  这个工具口径错误如实记录，未当作部署不一致。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 `MetricNameCombobox` 自身：APG 组合框/候选语义、`useId` 关联、
+  匹配高亮与深色高亮项、无结果播报、输入前景与忙碌态转发、Escape/方向键边界；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，模糊过滤
+  （大小写不敏感、上限 50）、`onSelect`/`onCommit` 时序、点击外部关闭、
+  点选抑制重复展开、Builder/Code 与面板编辑器调用方式保持原样。
+- `highlightMatch` 的 HTML 转义与 `dangerouslySetInnerHTML` 口径未动；既有可访问名
+  `指标名称`、占位符与英文文案、`SearchableSelect`/共享 `ui/*` 组件，以及
+  终端/Sidebar/Sidebar 反色形态仍按既有边界保留；本批没有引入新色阶。
+- 79 批已收敛的 Query 页几何与 9–11px 小字、110 批共享下拉组合框未再改动；
+  本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。
