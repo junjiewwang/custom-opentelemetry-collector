@@ -6862,3 +6862,150 @@ test('Services Config 页签编辑器语义与加载失败态', async ({ page })
     }
   }
 });
+
+/** Instances 详情页夹具：短主机名便于量窄屏头部，叠加可切换的列表失败/真空态。 */
+const DETAIL_INSTANCES = [1, 2, 3].map(i => ({
+  agent_id: 'agent-' + i, app_id: 'app-1', app_name: 'alpha', service_name: 'svc-alpha',
+  hostname: 'host-' + i, ip: '10.0.0.' + i, version: '1.2.3', pid: 1000 + i,
+  start_time: Date.now() - 3600000 * i, registered_at: Date.now() - 7200000 * i,
+  last_heartbeat: Date.now() - 10000 * i, labels: { env: 'prod' },
+  status: { state: i % 2 ? 'online' : 'offline' },
+  ...(i === 1 ? { arthas_tunnel_agent_id: 'tunnel-1', arthas_tunnel_source: 'local',
+    ops_revision_applied: 'rev-7' } : {}),
+}));
+async function mockInstanceDetailState(page: Page, state: { fail?: boolean; empty?: boolean } = {}) {
+  await page.route('**/api/v2/instances**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname !== '/api/v2/instances') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{}' });
+    if (state.fail) return route.fulfill({ status: 500, contentType: 'application/json',
+      body: '{"error":"boom-instances"}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ instances: state.empty ? [] : DETAIL_INSTANCES,
+        total: state.empty ? 0 : DETAIL_INSTANCES.length }) });
+  });
+  await page.route('**/api/v2/apps**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ app_id: 'app-1', services: [
+        { id: 's1', app_id: 'app-1', service_name: 'svc-alpha', instance_count: 2, online_count: 1 },
+      ], total: 1 }) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(INSTANCES_APPS) });
+  });
+  await page.route('**/api/v2/tasks**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"tasks":[],"has_more":false}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+}
+
+/** 详情页签：tablist/tabpanel 关联、roving tabIndex 与方向键/Home/End 自动激活。 */
+test('Instances 详情页签语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockInstanceDetailState(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instances');
+      const list = page.locator('[role="tablist"][aria-label="实例详情页签"]');
+      await expect(list).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('tab')).toHaveCount(2);
+      for (const id of ['overview', 'tasks']) {
+        expect(await page.locator(`#instance-tab-${id}`).getAttribute('aria-controls')).toBe('instance-detail-panel');
+      }
+      expect(await page.locator('#instance-tab-overview').getAttribute('aria-selected')).toBe('true');
+      expect(await page.locator('#instance-tab-overview').getAttribute('tabindex')).toBe('0');
+      expect(await page.locator('#instance-tab-tasks').getAttribute('tabindex')).toBe('-1');
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('instance-tab-overview');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const r = await list.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(r.l).toBeGreaterThanOrEqual(0);
+      expect(r.r).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.locator('#instance-tab-overview').focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('#instance-tab-tasks')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#instance-tab-tasks')).toBeFocused();
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('instance-tab-tasks');
+      await page.keyboard.press('Home');
+      await expect(page.locator('#instance-tab-overview')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#instance-tab-overview')).toBeFocused();
+      await page.keyboard.press('End');
+      await expect(page.locator('#instance-tab-tasks')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#instance-tab-tasks')).toBeFocused();
+    }
+  }
+});
+
+/** 状态筛选语义、窄屏头部几何与 Overview 的 AA 收敛。 */
+test('Instances 状态筛选与窄屏详情头部几何', async ({ page }) => {
+  await signIn(page);
+  await mockInstanceDetailState(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instances');
+      const group = page.locator('[role="group"][aria-label="实例状态筛选"]');
+      await expect(group).toBeVisible({ timeout: 15_000 });
+      await expect(group.locator('button')).toHaveCount(6);
+      await expect(group.locator('button[aria-pressed="true"]')).toHaveCount(1);
+      // 等实例接口落定后再断言计数，避免读到加载中的 0。
+      await expect(group.locator('button').first()).toHaveAttribute('aria-label', 'All: 3');
+      const heading = page.locator('main h3').first();
+      await expect(heading).toHaveText('host-1');
+      const box = await heading.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right), cw: e.clientWidth }; });
+      expect(box.cw).toBeGreaterThanOrEqual(40);
+      expect(box.l).toBeGreaterThanOrEqual(0);
+      expect(box.r).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await page.locator('[role="tabpanel"] [class*="text-ink-faint"]').count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const revision = page.locator('[role="tabpanel"] div').filter({ hasText: /^Ops revision:/ }).first();
+      await expect(revision).toBeVisible();
+      expect(await revision.evaluate(e => getComputedStyle(e).color))
+        .toBe(dark ? 'rgb(203, 213, 225)' : 'rgb(51, 65, 85)');
+      await group.locator('button').nth(3).click();
+      expect(await group.locator('button').nth(3).getAttribute('aria-pressed')).toBe('true');
+      expect(await group.locator('button').nth(3).getAttribute('class')).toContain('dark:text-primary-200');
+      expect(await group.locator('button[aria-pressed="true"]').count()).toBe(1);
+      // 筛选按钮有 150ms transition，等落定后再测对比度。
+      await page.waitForTimeout(350);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} arthas`).toEqual([]);
+    }
+  }
+});
+
+/** 加载失败不伪装成空态，就地重试可恢复；真空态仍保留原引导。 */
+test('Instances 加载失败语义与就地重试', async ({ page }) => {
+  await signIn(page);
+  const state: { fail?: boolean; empty?: boolean } = { fail: true };
+  await mockInstanceDetailState(page, state);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      state.fail = true;
+      state.empty = false;
+      await page.goto('/ui/instances');
+      const banner = page.locator('[data-slot="instances-load-error"] [role="alert"]');
+      await expect(banner).toContainText('实例列表加载失败，请重试');
+      await expect(page.locator('[data-slot="instances-detail-load-error"]')).toBeVisible();
+      expect(await page.locator('main').textContent()).not.toContain('该服务下暂无实例');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} fail`).toEqual([]);
+      state.fail = false;
+      await page.locator('[data-slot="instances-load-error"] button').click();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator('[role="tablist"]')).toBeVisible();
+      // 真空态与失败态必须不同：没有 banner，仍是原有中文空态。
+      state.empty = true;
+      await page.goto('/ui/instances');
+      await expect(banner).toHaveCount(0);
+      // 加载态右栏先显示默认占位，等空态渲染完再对比，避免把时序误判成语义回归。
+      await expect(page.locator('main')).toContainText('该服务下暂无实例');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} empty`).toEqual([]);
+    }
+  }
+});

@@ -10,7 +10,7 @@
  *   - Arthas 终端面板
  */
 
-import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, type KeyboardEvent } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -22,6 +22,7 @@ import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
 import type { Instance, App, AppService } from '@/types/api';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ErrorBanner } from '@/components/ui/error-banner';
 
 // 懒加载终端面板（包含 xterm.js，约 200KB）
 const TerminalPanel = lazy(() => import('@/components/Terminal/TerminalPanel'));
@@ -32,12 +33,17 @@ type StatusFilter = 'all' | 'online' | 'offline' | 'arthas_ready' | 'arthas_not_
 type DetailTab = 'overview' | 'tasks';
 
 const STAT_ITEMS: { label: string; filter: StatusFilter; icon: string; activeColor: string; dotColor: string }[] = [
-  { label: 'All',     filter: 'all',              icon: 'fas fa-layer-group', activeColor: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40',     dotColor: 'bg-gray-400' },
-  { label: 'Online',  filter: 'online',           icon: 'fas fa-circle',      activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40',  dotColor: 'bg-green-500' },
-  { label: 'Offline', filter: 'offline',          icon: 'fas fa-circle',      activeColor: 'text-ink-soft bg-canvas ring-line-strong',    dotColor: 'bg-gray-300' },
-  { label: 'Arthas',  filter: 'arthas_ready',     icon: 'fas fa-bug',         activeColor: 'text-purple-600 bg-purple-50 ring-purple-200', dotColor: 'bg-purple-500' },
-  { label: 'N/A',     filter: 'arthas_not_ready', icon: 'fas fa-unlink',      activeColor: 'text-orange-600 bg-orange-50 ring-orange-200', dotColor: 'bg-orange-400' },
-  { label: 'Local -D', filter: 'local_override',   icon: 'fas fa-file-code',   activeColor: 'text-amber-700 bg-amber-50 ring-amber-200',  dotColor: 'bg-amber-500' },
+  { label: 'All',      filter: 'all',              icon: 'fas fa-layer-group', activeColor: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40 dark:ring-primary-800', dotColor: 'bg-ink-muted' },
+  { label: 'Online',   filter: 'online',           icon: 'fas fa-circle',      activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40 dark:ring-success-800', dotColor: 'bg-success-500' },
+  { label: 'Offline',  filter: 'offline',          icon: 'fas fa-circle',      activeColor: 'text-ink-soft bg-canvas ring-line-strong', dotColor: 'bg-line-strong' },
+  { label: 'Arthas',   filter: 'arthas_ready',     icon: 'fas fa-bug',         activeColor: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40 dark:ring-primary-800', dotColor: 'bg-primary-500' },
+  { label: 'N/A',      filter: 'arthas_not_ready', icon: 'fas fa-unlink',      activeColor: 'text-ink-soft bg-canvas ring-line-strong', dotColor: 'bg-line-strong' },
+  { label: 'Local -D', filter: 'local_override',   icon: 'fas fa-file-code',   activeColor: 'text-warning-700 bg-warning-50 ring-warning-200 dark:text-warning-200 dark:bg-warning-900/30 dark:ring-warning-800', dotColor: 'bg-warning-500' },
+];
+
+const DETAIL_TABS: { id: DetailTab; label: string; icon: string }[] = [
+  { id: 'overview', label: 'Overview', icon: 'fas fa-info-circle' },
+  { id: 'tasks', label: 'Tasks', icon: 'fas fa-tasks' },
 ];
 
 // ── 工具函数 ──────────────────────────────────────────
@@ -103,6 +109,26 @@ export default function InstancesPage() {
   // 选中实例 & Tab
   const [selectedInstance, setSelectedInstance] = useState<Instance | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [loadError, setLoadError] = useState('');
+
+  // APG tabs：roving tabIndex + 方向键/Home/End 自动激活，与 Services 详情页签同一口径。
+  const tabRefs = useRef<Partial<Record<DetailTab, HTMLButtonElement | null>>>({});
+  const handleTabKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const index = DETAIL_TABS.findIndex(t => t.id === activeTab);
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight': next = (index + 1) % DETAIL_TABS.length; break;
+      case 'ArrowLeft': next = (index - 1 + DETAIL_TABS.length) % DETAIL_TABS.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = DETAIL_TABS.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    const item = DETAIL_TABS[next];
+    if (!item) return;
+    setActiveTab(item.id);
+    requestAnimationFrame(() => tabRefs.current[item.id]?.focus());
+  }, [activeTab]);
 
   // 终端面板
   const [terminalInstance, setTerminalInstance] = useState<Instance | null>(null);
@@ -127,6 +153,7 @@ export default function InstancesPage() {
   const loadInstances = useCallback(async (appId?: string, serviceName?: string) => {
     const gen = ++loadGenRef.current;
     setLoading(true);
+    setLoadError('');
     try {
       const instances = await apiClient.getInstances('', {
         status: 'all',
@@ -148,7 +175,7 @@ export default function InstancesPage() {
       });
     } catch (e) {
       if (gen !== loadGenRef.current) return;
-      showToast('实例列表加载失败，请重试', 'error');
+      setLoadError('实例列表加载失败，请重试');
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
     }
@@ -330,16 +357,17 @@ export default function InstancesPage() {
 
   // ── 空状态类型判断 ──────────────────────────────────
 
-  type EmptyReason = 'loading' | 'no_apps' | 'no_services' | 'no_instances' | 'search_empty' | 'has_data';
+  type EmptyReason = 'loading' | 'load_error' | 'no_apps' | 'no_services' | 'no_instances' | 'search_empty' | 'has_data';
 
   const emptyReason: EmptyReason = useMemo(() => {
     if (loading || appsLoading || servicesLoading) return 'loading';
+    if (loadError && instances.length === 0) return 'load_error';
     if (apps.length === 0) return 'no_apps';
     if (selectedAppId && services.length === 0) return 'no_services';
     if (instances.length === 0) return 'no_instances';
     if (filteredInstances.length === 0 && (search || statusFilter !== 'all')) return 'search_empty';
     return 'has_data';
-  }, [loading, appsLoading, servicesLoading, apps.length, selectedAppId, services.length, instances.length, filteredInstances.length, search, statusFilter]);
+  }, [loading, appsLoading, servicesLoading, loadError, apps.length, selectedAppId, services.length, instances.length, filteredInstances.length, search, statusFilter]);
 
   // ── 渲染 ──────────────────────────────────────────
 
@@ -394,6 +422,17 @@ export default function InstancesPage() {
         }
       />
 
+      {/* 加载失败：中文语境可播报 + 就地重试；旧列表仍保留在下方 */}
+      {loadError && (
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-2 pb-2" data-slot="instances-load-error">
+          <div className="min-w-[12rem] flex-1"><ErrorBanner>{loadError}</ErrorBanner></div>
+          <button
+            onClick={refreshCurrentSelection}
+            className="h-9 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink-soft transition hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >重试</button>
+        </div>
+      )}
+
       {/* ═══ 主体：左右两栏 ═══ */}
       <div className="flex-1 flex flex-col gap-2.5 lg:flex-row min-h-0">
         {/* ── 左侧：实例列表面板；窄屏堆叠并限高，让详情仍可读 ── */}
@@ -408,13 +447,13 @@ export default function InstancesPage() {
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search ID, Host, IP..."
                 aria-label="Search instances"
-                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-primary-500/40 focus:border-primary-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
               />
             </div>
           </div>
 
           {/* 状态筛选标签（紧凑单行）- 无数据时淡化 */}
-          <div className={`flex-shrink-0 px-2.5 py-1.5 border-b border-line flex items-center gap-1 transition-opacity duration-300 ${
+          <div role="group" aria-label="实例状态筛选" className={`flex-shrink-0 px-2.5 py-1.5 border-b border-line flex items-center gap-1 transition-opacity duration-300 ${
             instances.length === 0 ? 'opacity-30 pointer-events-none' : 'opacity-100'
           }`}>
             {STAT_ITEMS.map(stat => {
@@ -423,15 +462,18 @@ export default function InstancesPage() {
               return (
                 <button
                   key={stat.filter}
+                  type="button"
                   onClick={() => setStatusFilter(stat.filter)}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
+                  aria-label={`${stat.label}: ${count}`}
+                  aria-pressed={isActive}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                     isActive
                       ? `${stat.activeColor} ring-1`
                       : 'text-ink-muted hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${stat.label}: ${count}`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? stat.dotColor : 'bg-gray-300'}`} />
+                  <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? stat.dotColor : 'bg-line-strong'}`} />
                   <span className="font-bold tabular-nums">{count}</span>
                 </button>
               );
@@ -452,6 +494,15 @@ export default function InstancesPage() {
                   </div>
                 ))}
               </div>
+            ) : emptyReason === 'load_error' ? (
+              <div className="flex flex-col items-center gap-2 px-6 py-12 text-center" role="alert">
+                <i aria-hidden="true" className="fas fa-exclamation-circle text-danger-600 dark:text-danger-300 text-xl" />
+                <p className="text-xs font-semibold text-ink-soft">实例列表加载失败</p>
+                <button onClick={refreshCurrentSelection}
+                  className="text-[10px] font-medium text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                  <i aria-hidden="true" className="fas fa-sync-alt mr-1 text-[8px]" />重试
+                </button>
+              </div>
             ) : emptyReason === 'no_apps' ? (
               <div className="py-12 px-6 text-center content-fade-in">
                 <div className="w-14 h-14 rounded-2xl bg-primary-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
@@ -462,7 +513,7 @@ export default function InstancesPage() {
               </div>
             ) : emptyReason === 'no_services' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-warning-900/30 flex items-center justify-center mx-auto mb-3">
+                <div className="w-14 h-14 rounded-2xl bg-warning-50 dark:bg-warning-900/30 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-sitemap text-warning-500 dark:text-warning-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">该应用下暂无服务</p>
@@ -478,7 +529,7 @@ export default function InstancesPage() {
               </div>
             ) : emptyReason === 'search_empty' ? (
               <div className="py-12 px-6 text-center content-fade-in">
-                <div className="w-14 h-14 rounded-2xl bg-purple-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
+                <div className="w-14 h-14 rounded-2xl bg-primary-50 dark:bg-primary-900/30 flex items-center justify-center mx-auto mb-3">
                   <i className="fas fa-search text-primary-400 dark:text-primary-300 text-xl" />
                 </div>
                 <p className="text-xs font-semibold text-ink-muted mb-1">没有匹配的实例</p>
@@ -524,7 +575,7 @@ export default function InstancesPage() {
                             <i className="fas fa-server" />
                           </div>
                           {!!inst.arthas_tunnel_agent_id && (
-                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-purple-500 rounded-full border border-white" />
+                            <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-primary-500 rounded-full border border-surface" />
                           )}
                         </div>
                         {/* 信息 */}
@@ -564,18 +615,18 @@ export default function InstancesPage() {
               <div className="flex-shrink-0 border-b border-line">
                 {/* 第一行：实例摘要信息 + 操作按钮 */}
                 <div className="px-4 pt-3 pb-0 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:gap-2.5">
                     {/* 状态指示点 */}
                     <div className="relative flex-shrink-0">
                       <div className={`w-2 h-2 rounded-full ${
                         selectedInstance.status?.state === 'online' ? 'bg-success-500' : 'bg-line-strong'
                       }`} />
                       {selectedInstance.status?.state === 'online' && (
-                        <div className="absolute inset-0 rounded-full bg-green-400 animate-ping opacity-40" />
+                        <div aria-hidden="true" className="absolute inset-0 rounded-full bg-success-400 animate-ping opacity-40" />
                       )}
                     </div>
                     {/* 名称 + 标签 */}
-                    <h3 className="text-sm font-bold text-ink truncate">
+                    <h3 className="min-w-0 truncate text-sm font-bold text-ink">
                       {selectedInstance.hostname || selectedInstance.agent_id.substring(0, 16)}
                     </h3>
                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase flex-shrink-0 ${
@@ -586,11 +637,11 @@ export default function InstancesPage() {
                       {selectedInstance.status?.state === 'online' ? 'online' : 'offline'}
                     </span>
                     {!!selectedInstance.arthas_tunnel_agent_id && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-600 flex-shrink-0">arthas</span>
+                      <span className="hidden rounded bg-primary-50 px-1.5 py-0.5 text-[9px] font-bold text-primary-700 dark:bg-primary-900/40 dark:text-primary-200 sm:inline flex-shrink-0">arthas</span>
                     )}
-                    <span className="text-[10px] text-ink-muted flex-shrink-0">v{selectedInstance.version || '?'}</span>
+                    <span className="hidden text-[10px] text-ink-muted flex-shrink-0 sm:inline">v{selectedInstance.version || '?'}</span>
                     {/* Agent ID（可复制） */}
-                    <div className="flex items-center gap-1 overflow-hidden ml-1">
+                    <div className="ml-1 hidden items-center gap-1 overflow-hidden md:flex">
                       <code className="text-[9px] font-mono text-ink-muted truncate">{selectedInstance.agent_id}</code>
                       <button onClick={() => copyToClipboard(selectedInstance.agent_id)} aria-label="Copy agent ID" title="Copy agent ID" className="text-ink-muted hover:text-primary-600 dark:hover:text-primary-200 transition flex-shrink-0">
                         <i className="fas fa-copy text-[8px]" />
@@ -598,14 +649,14 @@ export default function InstancesPage() {
                     </div>
                   </div>
                   {/* 操作按钮 */}
-                  <div className="flex items-center gap-1.5 flex-shrink-0 ml-3">
+                  <div className="ml-2 flex flex-shrink-0 items-center gap-1.5 sm:ml-3">
                     {selectedInstance.status?.state === 'online' && (
                       <button
                         onClick={() => setTerminalInstance(selectedInstance)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition flex items-center gap-1.5 ${
                           !!selectedInstance.arthas_tunnel_agent_id
-                            ? 'bg-purple-600 text-white hover:bg-purple-700 shadow-sm shadow-purple-200'
-                            : 'bg-gray-800 text-white hover:bg-gray-900 shadow-sm'
+                            ? 'bg-primary-600 text-white hover:bg-primary-700 shadow-sm'
+                            : 'border border-line bg-canvas text-ink-soft hover:bg-line-strong shadow-sm'
                         }`}
                         title={!!selectedInstance.arthas_tunnel_agent_id ? 'Connect to Arthas diagnostic console' : 'Arthas tunnel not connected'}
                       >
@@ -625,21 +676,27 @@ export default function InstancesPage() {
                 </div>
 
                 {/* 第二行：Tab 切换 */}
-                <div className="px-4 flex items-center gap-0 mt-1">
-                  {([
-                    { id: 'overview' as DetailTab, label: 'Overview', icon: 'fas fa-info-circle' },
-                    { id: 'tasks' as DetailTab, label: 'Tasks', icon: 'fas fa-tasks' },
-                  ]).map(tab => (
+                <div className="px-4 flex items-center gap-0 mt-1"
+                  role="tablist" aria-label="实例详情页签" onKeyDown={handleTabKeyDown}>
+                  {DETAIL_TABS.map(tab => (
                     <button
                       key={tab.id}
+                      type="button"
+                      role="tab"
+                      id={`instance-tab-${tab.id}`}
+                      ref={el => { tabRefs.current[tab.id] = el; }}
+                      aria-selected={activeTab === tab.id}
+                      aria-controls="instance-detail-panel"
+                      aria-label={tab.label}
+                      tabIndex={activeTab === tab.id ? 0 : -1}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
+                      className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                         activeTab === tab.id
                           ? 'border-primary-600 text-primary-700 dark:border-primary-300 dark:text-primary-200'
                           : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
-                      <i className={`${tab.icon} mr-1 text-[9px]`} />
+                      <i aria-hidden="true" className={`${tab.icon} mr-1 text-[9px]`} />
                       {tab.label}
                     </button>
                   ))}
@@ -647,7 +704,8 @@ export default function InstancesPage() {
               </div>
 
               {/* Tab 内容 */}
-              <div className="flex-1 overflow-y-auto p-4">
+              <div className="flex-1 overflow-y-auto p-4"
+                role="tabpanel" id="instance-detail-panel" aria-labelledby={`instance-tab-${activeTab}`}>
                 {activeTab === 'overview' ? (
                   <OverviewTab instance={selectedInstance} copyToClipboard={copyToClipboard} />
                 ) : (
@@ -663,10 +721,22 @@ export default function InstancesPage() {
           ) : (
             /* 未选中实例的占位 - 根据级联状态显示不同引导 */
             <div className="flex-1 flex items-center justify-center content-fade-in">
-              {emptyReason === 'no_apps' ? (
+              {emptyReason === 'load_error' ? (
+                <div className="max-w-xs text-center" data-slot="instances-detail-load-error">
+                  <div className="w-16 h-16 rounded-2xl bg-danger-50 dark:bg-danger-900/30 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                    <i aria-hidden="true" className="fas fa-exclamation-circle text-danger-600 dark:text-danger-300 text-2xl" />
+                  </div>
+                  <p className="text-sm font-semibold text-ink-soft mb-1">实例列表加载失败</p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">请稍后重试；若持续失败，请检查 Collector 与网络状态。</p>
+                  <button onClick={refreshCurrentSelection}
+                    className="mt-3 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                    <i aria-hidden="true" className="fas fa-sync-alt mr-1 text-[9px]" />重试
+                  </button>
+                </div>
+              ) : emptyReason === 'no_apps' ? (
                 <div className="text-center max-w-xs">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <i className="fas fa-rocket text-blue-400 text-2xl" />
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-50 to-primary-100 dark:from-primary-900/40 dark:to-primary-800/30 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                    <i className="fas fa-rocket text-primary-400 dark:text-primary-300 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">欢迎使用实例管理</p>
                   <p className="text-[11px] text-ink-muted leading-relaxed">当前还没有注册任何应用，请先部署并启动您的服务实例，系统将自动完成注册。</p>
@@ -689,24 +759,24 @@ export default function InstancesPage() {
                 </div>
               ) : emptyReason === 'no_services' ? (
                 <div className="text-center max-w-xs">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <i className="fas fa-sitemap text-amber-400 text-2xl" />
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-warning-50 to-warning-100 dark:from-warning-900/30 dark:to-warning-800/30 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                    <i className="fas fa-sitemap text-warning-400 dark:text-warning-300 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">该应用下暂无服务</p>
                   <p className="text-[11px] text-ink-muted leading-relaxed">应用 <span className="font-semibold text-ink-muted">{apps.find(a => a.id === selectedAppId)?.name || selectedAppId}</span> 下还没有注册任何服务，请尝试选择其他应用或等待服务上线。</p>
                 </div>
               ) : emptyReason === 'no_instances' ? (
                 <div className="text-center max-w-xs">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-green-50 to-emerald-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <i className="fas fa-server text-green-400 text-2xl" />
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-success-50 to-success-100 dark:from-success-900/30 dark:to-success-800/30 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                    <i className="fas fa-server text-success-400 dark:text-success-300 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">该服务下暂无实例</p>
                   <p className="text-[11px] text-ink-muted leading-relaxed">服务 <span className="font-semibold text-ink-muted">{selectedServiceName}</span> 下目前没有在线实例，实例启动后将自动出现在列表中。</p>
                 </div>
               ) : emptyReason === 'search_empty' ? (
                 <div className="text-center max-w-xs">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-50 to-fuchsia-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <i className="fas fa-search text-purple-400 text-2xl" />
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-50 to-primary-100 dark:from-primary-900/40 dark:to-primary-800/30 flex items-center justify-center mx-auto mb-4 shadow-sm">
+                    <i className="fas fa-search text-primary-400 dark:text-primary-300 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">没有匹配的实例</p>
                   <p className="text-[11px] text-ink-muted leading-relaxed">当前筛选条件下没有找到实例，请尝试调整搜索关键词或重置筛选条件。</p>
@@ -770,33 +840,33 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
         <SectionTitle icon="fas fa-bug" title="Arthas Status" />
         <div className={`p-3 rounded-lg border ${
           !!instance.arthas_tunnel_agent_id
-            ? 'bg-purple-50/50 border-purple-200/60'
+            ? 'bg-primary-50 border-primary-100 dark:bg-primary-900/30 dark:border-primary-800'
             : 'bg-canvas border-line'
         }`}>
           <div className="flex items-center gap-2.5">
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-              !!instance.arthas_tunnel_agent_id ? 'bg-purple-100 text-purple-600' : 'bg-canvas text-ink-muted'
+              !!instance.arthas_tunnel_agent_id ? 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200' : 'bg-canvas text-ink-muted'
             }`}>
               <i className="fas fa-bug text-xs" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className={`inline-flex rounded-full h-1.5 w-1.5 ${
-                  !!instance.arthas_tunnel_agent_id ? 'bg-purple-500' : 'bg-gray-300'
+                  !!instance.arthas_tunnel_agent_id ? 'bg-primary-500' : 'bg-line-strong'
                 }`} />
                 <span className={`text-[11px] font-semibold ${
-                  !!instance.arthas_tunnel_agent_id ? 'text-purple-700' : 'text-ink-muted'
+                  !!instance.arthas_tunnel_agent_id ? 'text-primary-700 dark:text-primary-200' : 'text-ink-muted'
                 }`}>
                   {!!instance.arthas_tunnel_agent_id ? 'Tunnel Connected' : 'Tunnel Not Connected'}
                 </span>
                 {instance.arthas_tunnel_source && (
                   <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                     instance.arthas_tunnel_source === 'local'
-                      ? 'bg-amber-100 text-amber-700'
+                      ? 'bg-warning-100 text-warning-700 dark:bg-warning-900/40 dark:text-warning-200'
                       : instance.arthas_tunnel_source === 'ops'
-                        ? 'bg-primary-50 text-primary-700'
+                        ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
                         : instance.arthas_tunnel_source === 'derived'
-                          ? 'bg-success-50 text-success-600'
+                          ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200'
                           : 'bg-canvas text-ink-soft'
                   }`}>
                     {instance.arthas_tunnel_source === 'local' ? 'local -D' : instance.arthas_tunnel_source}
@@ -804,7 +874,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
                 )}
               </div>
               {instance.ops_revision_applied && (
-                <div className="mt-1 text-[10px] text-ink-muted">
+                <div className="mt-1 text-[10px] text-ink-soft">
                   Ops revision: {instance.ops_revision_applied}
                 </div>
               )}
@@ -858,7 +928,7 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
             <div className="flex items-center gap-1.5 mt-1">
               <div className="relative flex h-2 w-2">
                 {instance.status?.state === 'online' && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success-400 opacity-75" />
                 )}
                 <span className={`relative inline-flex rounded-full h-2 w-2 ${
                   instance.status?.state === 'online' ? 'bg-success-500' : 'bg-line-strong'

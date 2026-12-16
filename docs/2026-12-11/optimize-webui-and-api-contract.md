@@ -7752,3 +7752,109 @@ builder cache 回收 10.13GB；`/data1` 28%（676G 可用）；Ingress 200、pod
   `No Instances`/`No matching instances` 等空态文案保持原样。共享
   `ui/input.tsx` 的 placeholder faint、无应用空态的 `from-blue-50 to-indigo-50`
   渐变与本页右侧详情之外的表面仍留待后续批次。
+
+## 第一百零八批：Instances 详情页签/筛选、窄屏头部与失败态精细打磨
+
+### 起因
+
+继续严苛，换到 Instances 单页（左右两栏 + Overview/Tasks 详情）。第八十八批量过
+该页 8–11px 小字，但页签、六个状态筛选、窄屏详情头部与失败态没有逐视口审计。
+`/tmp/b113-audit.mjs` 在真实 Ingress 用受控实例夹具，按深浅色 × 390/1600 ×
+Overview 正常/加载失败/真空态/Tasks 共 16 态测量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 两个页签无 APG 语义 | `tablist:null`、`panel:null`，Overview/Tasks 按钮 `role:null`/`aria-selected:null`/`aria-controls:null`/`tabindex:null` |
+| 六个状态筛选只有数字可访问名 | `aria:null`/`pressed:null`，按钮文本仅 `3`/`2`/`1`…；激活色 `text-purple-600`/`text-orange-600`/`text-amber-700`、圆点 `bg-gray-400`/`bg-green-500` 等，`hard=24`（空态基线 11、Tasks 态 17） |
+| Overview 一处真实低于 AA | `Ops revision: rev-7` 的 `text-[10px] text-ink-muted` 落在 `bg-purple-50/50` 上：浅色 **4.43**、深色 **2.39** |
+| 390px 详情头部把主机名挤没 | `h3` 的 `clientWidth` 在 390px 只有 **7px**（`sw:50`），在 1600px 是 50px；状态点/online/arthas/版本/Agent ID/Arthas 按钮全不收缩 |
+| 加载失败伪装成「无实例」 | `/api/v2/instances` 500 后仅 toast `实例列表加载失败，请重试`，左右两栏都渲染 `该服务下暂无实例`，无就地重试；真空态与失败态页面文本完全一样 |
+
+### 改动
+
+- `pages/InstancesPage.tsx`：抽出 `DETAIL_TABS`，容器补
+  `role="tablist" aria-label="实例详情页签"`，按钮补 `role="tab"`/`id`/`aria-selected`/
+  `aria-controls="instance-detail-panel"`/`aria-label`/roving `tabIndex`/focus ring，
+  内容容器补 `role="tabpanel"`/`aria-labelledby`；`useRef` + `onKeyDown` 实现
+  `ArrowRight`/`ArrowLeft`/`Home`/`End` 自动激活与焦点交接（与第一百零七批同口径）。
+- 六个 `STAT_ITEMS` 收敛到 `primary`/`success`/`warning`/`ink`/`line` 语义族并补深色
+  ring；筛选组补 `role="group" aria-label="实例状态筛选"`，按钮补
+  `aria-label`/`aria-pressed`/focus ring，装饰圆点 `aria-hidden`；搜索框 focus ring
+  改 `primary`。
+- 窄屏头部收敛：次要徽标 `hidden sm:inline`、Agent ID `hidden md:flex`，
+  名称 `min-w-0 truncate`，间距 `gap-1.5 sm:gap-2.5`；Arthas 触发按钮改
+  `bg-primary-600` / 中性边框态（`title` 与既有终端触发契约不变），
+  状态 ping、列表紫点、四组空态渐变与图标全部换语义令牌并装饰化图标。
+- 加载失败新增 `loadError`：页头下 `ErrorBanner` + `重试`（`refreshCurrentSelection`），
+  左栏 `role="alert"` 失败态与右栏 `data-slot="instances-detail-load-error"` 中文引导，
+  `EmptyReason` 加 `'load_error'`；有旧数据时保留列表，无数据时不再画成 `无实例`。
+  Overview 的 Arthas 状态卡换 `primary`/`warning`/`success` 语义族，
+  `Ops revision` 改 `text-ink-soft`。
+- `tests/verify.spec.ts`：新增 `DETAIL_INSTANCES`/`mockInstanceDetailState` 与 3 例
+  （Instances 详情页签语义与键盘边界、Instances 状态筛选与窄屏详情头部几何、
+  Instances 加载失败语义与就地重试），共 **194** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像 `Built` / pod 就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据 | 正向入口 `index-BeLoiCt8.js` 与 Ingress 取回字节 sha256 `23016db5…` 一致，含 `实例详情页签`×1、`instances-detail-load-error`×1；扰动入口 `index-BvYaoY1v.js`（`dd96fd5c…`，即上一批入口）两标记均为 0；InstancesPage 在入口块内，无需额外取懒块 |
+| 真实页面审计（正向前/后各 16 态） | 正向：`tablist.aria-label=实例详情页签`，激活页签 `aria-selected=true`/`tabindex=0`、另一个 `-1`，`tabpanel.aria-labelledby` 随页签变化；六个筛选 `aria-label=All: 3` 等且恰好一个 `aria-pressed=true`；Overview 各态 `hard=0`、低对比 0、`sw===iw`；`h3.clientWidth=50`（390 与 1600 都是 50）；失败态文本为 `实例列表加载失败…` 且不再出现 `该服务下暂无实例`；真空态仍保留原空态。Tasks 态 `hard=2` 属本批边界 |
+| Playwright（Ingress） | **194/194 通过**（191 + 新增 3 例），恢复后全量再跑仍 194/194；第一百零七批 Services 页签、第八十八批 Instances 小字等用例未退化 |
+| 真实页面护栏 `/tmp/b113-verify.mjs` | **49/49**：U1 深浅色 × 390/1600 页签 16 项（ARIA 关联、roving、几何/AA、→/Home 自动激活与焦点）；U2 筛选与窄屏 12 项（六个可访问名、单选 pressed、主机名 cw≥40、`hard=0`/AA、`Ops revision` 语义色、Arthas 筛选深色语义）；U3 失败态 7 项（中文播报、两处重试入口、不伪装空态、重试恢复）；U4 真空态/Tasks 回归 12 项 |
+| 回归护栏（34 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（环境数据抖动）**、83 3/4（单独 4/4）、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 崩溃（单独 6/6）、93 7/7、94 7/7、95 6/7（单独 7/7）、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份本批产品文件后用 `git show HEAD:extension/adminext/webui-react/src/pages/InstancesPage.tsx`
+精确退回上一批实现（保留 3 个新用例），严格重建 + 重新部署，抓到 `index-BvYaoY1v.js`：
+
+- 扰动版重跑 16 态审计复原起因：`hard=24`、无 tablist、`filtersPressed=0`、
+  `Ops revision` 浅色 4.43 / 深色 2.39、390px `h3.clientWidth=7`、
+  失败态仍显示 `该服务下暂无实例`。
+- 护栏 **2 项失败后崩溃**：`tablist:null`/`panel:null`/`tabs:[]` 与
+  `bad:[4.43]`，随后 `#instance-tab-overview` 不存在导致 `locator.focus` 30s 超时，
+  没有 SUMMARY；如实记为崩溃，未编造通过率。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- `b82-verify.mjs` 在扰动版 3/3，证明其 2/3 与本批改动无关。
+- 恢复后：入口字节 sha256 与正向完全一致，护栏 **49/49**、Playwright
+  **194/194**、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- e2e 首轮 191/194：`Traces 筛选栏查询闭环` 报 `app-2` vs `app-3`（单独跑
+  2 passed，工具 flake）；两个新用例分别在加载完成前读到 `All: 0`、在加载态读到
+  默认占位 `选择一个实例`，改用自动等待断言，不是产品回退。第二轮 193/194：
+  `Dashboard 深浅色小字与状态色收敛` 一次 `overview-pill` 不可见、一次
+  `page.goto` 30s 超时，单独连跑 2 次均通过；第三轮全量 194/194。
+- `b82-verify.mjs` 的 `J2` 依赖真实 `/logs` 数据：`共 0 条日志` 时
+  `[data-slot="log-severity-count"]` 不渲染，脚本给出 `ratio:0`；同一正向构建连跑
+  得到 3/3、2/3、2/3，扰动版 3/3，单独复跑 4 个失败护栏后 83/92/95 均满分，
+  按环境数据/时序抖动记录，未据此改产品代码或把首轮写成通过。
+- `b92-verify.mjs` 首轮是 `page.goto` 超时崩溃（无 SUMMARY），`b83`/`b95` 首轮
+  各差 1 项；都单独复跑确认后记账。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制，未顺手改配置；
+  用 `tsc --noEmit` + 严格 build 覆盖类型/编译。
+- 34 个历史护栏串行超过前台上限，转后台等 `completed` 并核对 34 行后才开始扰动，
+  未与负向部署交叉。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.835GB；`/data1` 28%（676G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只补页签语义/键盘、筛选语义与状态色、窄屏头部布局、`Ops revision` 可读性与
+  实例列表失败态；没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  应用/服务级联默认第一个与 localStorage 偏好、generation counter 竞态语义、
+  Arthas 终端与懒加载均未改。
+- `InstanceTasksTab` 的列表/抽屉/创建弹层未改，只回归 Tasks 页签关联与几何；
+  Tasks 态 `hard=2` 的既有硬编码色、任务行键盘可达性与英文操作 toast 留待后续批次。
+  终端 Suspense 兜底的 `bg-gray-900`/`text-gray-300` 是刻意保留的深色终端底色。
+- 应用/服务列表加载失败仍沿用既有 toast；面板英文文案（Overview/Tasks/
+  Basic Information 等）保持原样；共享 `ui/tabs.tsx` 未改。
