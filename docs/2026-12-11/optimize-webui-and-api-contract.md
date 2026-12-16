@@ -8515,3 +8515,107 @@ instance-invalid 共 16 态，按视口量计算色、对比度、ARIA、焦点�
   113 批的 `bg-blue-50/70` 与 `secondary` 色阶刻意保留；`secondary` 未推广到本批。
 - 终端深色面、Sidebar 反色形态、SearchableSelect sidebar variant、TraceDetail 等
   未在近期批次覆盖的深色/反色形态留待后续批次，未在本批顺手改。
+
+## 第一百一十五批：Trace 详情 Timeline 默认视图的状态色、折叠区与键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 `/ui/traces?traceID=…` 详情抽屉的 **Timeline 默认视图**
+（`src/components/TraceDetail.tsx`；111 批只收敛了分析视图页签与其它四个视图，
+Timeline、span 树、详情面板、折叠区/键值表未动，且全仓剩余 32 处硬编码色都在此文件）。
+在真实 Ingress 用受控 8-span fixture（长名、ERROR/OK 状态、200/302/404 状态码、
+布尔值、links/events/resource）跑 `/tmp/b120-audit.mjs`：深浅色 × 390/1600 ×
+base/expanded/collapsed/search 共 16 态，按视口量计算色、对比度、ARIA、焦点与几何。
+改动前的证据：
+
+- 渲染态 `hard=2/4/6/10`：`bg-amber-50`/`bg-yellow-50/70` 搜索聚焦与匹配行、
+  `bg-red-50/30` 错误行、`text-red-500` 错误图标、状态胶囊 `bg-red-100 text-red-700`/
+  `bg-green-100 text-green-700`、`bg-blue-50 text-blue-600 border-blue-200` LINK 徽标、
+  `hover:bg-blue-50/30` 键值行、`border-gray-100` 折叠区分隔线、
+  折叠区 warning 变体的 amber 族、复制按钮的 `text-green-500`。
+- `text-green-600` 属性值（HTTP 200/布尔 true）浅色 **3.3**、深色 **4.44**；
+  `text-primary-500` 的 `Show more` 浅色 **3.52** —— 展开态浅色 3 项、深色 2 项低对比。
+- 折叠区 `<button>` 无 `aria-expanded`/`aria-controls`/焦点环；4 个复制按钮
+  `opacity-0 group-hover:opacity-100`，没有 `focus-visible`，键盘用户看不见也够不着，
+  且无可访问名；键值 `<table>` 无可访问名；装饰图标没有 `aria-hidden`。
+
+### 改动
+
+- `src/components/TraceDetail.tsx`：32 处硬编码状态色全部收敛到
+  warning/danger/success/primary/line 语义族并补 dark 变体（搜索聚焦/匹配/错误行、
+  状态胶囊、LINK 徽标、属性值、复制成功图标、折叠区 warning 变体、键值行 hover、
+  分隔线、`Show more`），错误图标装饰化、行 `aria-label` 追加「（错误 span）」。
+- 折叠区用 `useId` 补 `aria-expanded`/`aria-controls`/`id`、面板
+  `role="region" aria-labelledby` 且**常驻并按需 `hidden`**，避免折叠且无摘要时
+  `aria-controls` 悬空引用；标题按钮补 `focus-visible:ring-inset`。
+- 键值表补 `aria-label="Span 键值明细"`；复制按钮补 `focus-visible:opacity-100`、
+  `focus-visible:ring-primary-500` 与 `aria-label`；装饰图标 `aria-hidden`。
+- `tests/verify.spec.ts`：新增 3 例（Timeline 折叠区与键值表键盘边界、搜索行语义色与
+  页签回归、属性值与状态胶囊语义色回归），共 **215** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向两次、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-TEhR8Sau.js`（`a508f288…`）+ `index-DXjQ583j.css`（`b92c983d…`）与 Ingress 取回字节 sha256 一致；TraceDetail 在主入口，无独立懒块；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 16 态） | 正向 16 态：`hard` 2/4/6/10→**0**、`faint=0`、低对比 3/2/0→**0**、`errors=0`、`wide=0`；展开态 `role=region` 0→**4**、复制按钮 `focus-visible` 0/4→**4/4**、键值表 `aria-label` 到位；搜索态聚焦/匹配/错误行三种计算底色仍可区分 |
+| Playwright（Ingress） | **215/215**（212 + 新增 3 例；首轮全量出现 114 批既有用例 1 次时序 flake，同构建单独复跑通过，恢复后全量再跑以干净结果为准）；既有 111 批页签/四视图、114 批保留策略用例未退化 |
+| 真实页面护栏 `/tmp/b120-verify.mjs` | **156/156**：深浅色 × 390/1600 × base/expanded/collapsed/search/keyboard/view-statistics/view-table 共 28 组，每组 4 项基线（令牌/AA、几何、页签语义、Timeline 行语义）+ 折叠区/键值表断言 + search 状态、view 页签激活、keyboard 复制按钮可见性；Table 视图刻意保留的 `bg-gray-900` tooltip 是已知深色悬浮面，护栏显式白名单 |
+| 回归护栏（41 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 114 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 114 批字节一致：
+
+- 护栏 **120/156（36 FAIL，有完整 SUMMARY）**：base/expanded/collapsed/search 各态
+  `hard` 还原成 `bg-red-50/30`/`bg-amber-50`/`bg-yellow-50/70`/`text-green-600`/
+  `border-gray-100` 等，展开态 `bad:[3.52,3.3,3.3]`；`accordions:[]`、
+  `regions:0`、`copies` 无 `aria-label`/`focus-visible`、`table:null`；
+  keyboard 态复制按钮始终 `opacity:0`。120 项 PASS 都是扰动版本来就满足的既有能力
+  （几何、页签语义、Timeline 行键盘语义、111 批四视图页签等），未当作修复证据。
+- 定向 e2e **3 failed**：折叠区标题不可见、`element(s) not found`（无
+  `aria-expanded[aria-controls]`）、`hard dark=false width=390`，其中前两例有
+  负向版工具超时，如实记录、未掩饰。
+- 恢复后入口/CSS 字节与正向 sha256 一致，护栏 **156/156**、Playwright
+  **215/215**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- `/tmp/b120-audit.mjs` 首版 `STATE` 字符串把 `})()` 写成 `;)()`，
+  `page.evaluate` 报 `SyntaxError: Unexpected token ')'`；修正后 16 态完整跑完。
+- 新增 e2e 首轮把 `button[aria-controls]` 当成折叠区标题，实际首个命中的是 111 批的
+  分析视图页签（`aria-controls="trace-view-panel"`），Enter 不触发折叠；改用
+  `button[aria-expanded][aria-controls]` 后 3 例通过。程序式 `focus()` 不触发
+  `:focus-visible`，且复制按钮有 opacity 过渡，补一次键盘模态按键 + `expect.poll`
+  等落定；搜索态抽屉入场动画中间态会让 `wide=160`，用 `expect.poll` 等几何落定。
+- 护栏正向首版 148/180，**暴露了一个真实产品缺陷**：折叠且无摘要时
+  `aria-controls` 指向不存在的元素。改为常驻隐藏面板后 156/156；其余 31 项失败是
+  工具口径（非 Timeline 模式无 span 行、Table 视图已知深色 tooltip、JSON 视图既有
+  深色代码面不属于本批），逐条收敛口径而不是放宽产品断言，两个版本都记录。
+- 全量 e2e 首轮 214 passed + 1 failed（114 批「保留策略行语义」在 `toHaveCount(3)`
+  与 `RETENTION_STATE` 之间遇到一次骨架重渲染，`rows=0`），同构建单独复跑 1 passed，
+  属既有工具时序 flake，未据此改产品。 41 个历史护栏串行超过前台上限转后台，核对 41 行后才开始扰动；`b82`
+  本轮 2/3 仍是 `/logs` 无日志时计数节点不渲染的既有环境抖动；`b83` 本轮 4/4。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Timeline 默认视图的状态色/小字、折叠区 ARIA、键值表与复制按钮键盘边界；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，span 匹配算法、虚拟滚动、
+  鸟瞰图、搜索高亮逻辑、六视图切换与 111 批页签语义保持原样。
+- 111 批刻意保留的深色 tooltip（`bg-gray-900 text-white`）、JSON 深色代码面板、
+  终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；本批没有引入新色阶，
+  `secondary` 仍只用于 112 批的对比 B 侧。
+- 既有英文文案、可访问名（`Close trace detail`/`Previous match`/`Copy value` 等）与
+  历史护栏、既有 e2e 断言刻意保留，未改 `Modal`/`useDialogKeyboard` 等共享实现。

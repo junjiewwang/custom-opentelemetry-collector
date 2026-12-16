@@ -8057,3 +8057,189 @@ test('Applications 保留策略重置不冒泡且抽屉可访问名回归', asyn
   }
   expect(errors).toEqual([]);
 });
+
+// ============================================================================
+// 第一百一十五批：Trace 详情 Timeline 视图的状态色、折叠区与键盘精细打磨
+// ============================================================================
+
+const TIMELINE_STATE = () => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) return null;
+  const html = d.innerHTML;
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const rows = [...d.querySelectorAll('div[role="button"][aria-expanded]')].map(e => ({
+    aria: e.getAttribute('aria-label'), expanded: e.getAttribute('aria-expanded'),
+    bg: getComputedStyle(e).backgroundColor, ring: e.className.includes('focus-visible:ring-primary-500'),
+  }));
+  const accordions = [...d.querySelectorAll('button[aria-expanded][aria-controls]')].map(e => {
+    const panel = document.getElementById(e.getAttribute('aria-controls') || '');
+    return { t: (e.textContent || '').trim().slice(0, 20), expanded: e.getAttribute('aria-expanded'),
+      id: e.id, controls: e.getAttribute('aria-controls'),
+      panel: panel ? { role: panel.getAttribute('role'), labelled: panel.getAttribute('aria-labelledby') } : null,
+      ring: e.className.includes('focus-visible:ring-primary-500') };
+  });
+  const copies = [...d.querySelectorAll('button[title="Copy value"]')].map(e => ({
+    aria: e.getAttribute('aria-label'), focusVisible: e.className.includes('focus-visible:opacity-100'),
+    ring: e.className.includes('focus-visible:ring-primary-500'), opacity: getComputedStyle(e).opacity }));
+  const pills = [...d.querySelectorAll('span')].filter(e => /^(ERROR|OK|UNSET|LINK)$/.test((e.textContent || '').trim()))
+    .map(e => ({ t: (e.textContent || '').trim(), fg: getComputedStyle(e).color, cls: e.className.slice(0, 120) }));
+  const values = [...d.querySelectorAll('td span span, td span')]
+    .filter(e => /^(true|ERROR|404|302|200|false)$/.test((e.textContent || '').trim()))
+    .map(e => ({ t: (e.textContent || '').trim(), fg: getComputedStyle(e).color, cls: e.className.slice(0, 100) }));
+  const wide = [...d.querySelectorAll('*')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2 && (() => {
+      let n: Element | null = e;
+      while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+      return true;
+    })();
+  }).length;
+  return {
+    sw: document.documentElement.scrollWidth, iw: innerWidth, wide,
+    hard: (html.match(hardRe) || []), faint: d.querySelectorAll('[class*="text-ink-faint"]').length,
+    regions: d.querySelectorAll('[role="region"]').length,
+    rows, accordions, copies, pills, values,
+    table: d.querySelector('table')?.getAttribute('aria-label') ?? null,
+    search: { input: !!d.querySelector('input[placeholder*="Search service"]'),
+      summary: [...d.querySelectorAll('span')].map(e => (e.textContent || '').trim()).find(t => /^\d+\/\d+$/.test(t)) || null },
+    active: { tag: document.activeElement?.tagName, aria: document.activeElement?.getAttribute('aria-label') },
+  };
+};
+
+const TIMELINE_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const d = document.querySelector('[role="dialog"]')!;
+  return [...d.querySelectorAll('span,button,div,p,label,i,h3,h4,td,th,code,b,input')]
+    .filter(e => ((e.textContent || '').trim() || e.tagName === 'INPUT') && e.children.length === 0
+      && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+      return +((x + 0.05) / (y + 0.05)).toFixed(2); }).filter(r => r < 4.5);
+};
+
+/** Timeline 展开态的语义令牌、折叠区 ARIA 与复制控件键盘可达性。 */
+test('Trace 详情 Timeline 折叠区与键值表键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+      await page.locator('[role="dialog"] div[role="button"][aria-expanded]').first().click();
+      await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first()).toBeVisible();
+      let s = await page.evaluate(TIMELINE_STATE);
+      expect(s, `state dark=${dark} width=${width}`).not.toBeNull();
+      expect(s!.sw).toBeLessThanOrEqual(width);
+      expect(s!.wide).toBe(0);
+      expect(s!.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s!.faint).toBe(0);
+      expect(s!.regions).toBeGreaterThanOrEqual(1);
+      expect(s!.table).toBe('Span 键值明细');
+      expect(s!.accordions.length).toBeGreaterThanOrEqual(1);
+      expect(s!.accordions.every(a => a.expanded === 'true' && a.id && a.controls
+        && a.panel?.role === 'region' && a.panel.labelled === a.id && a.ring)).toBe(true);
+      expect(s!.copies.length).toBeGreaterThan(0);
+      expect(s!.copies.every(c => c.aria && c.focusVisible && c.ring)).toBe(true);
+      expect(s!.rows.length).toBe(8);
+      expect(s!.rows.every(r => r.ring && /^service-name-that-is-extremely-long/.test(r.aria || ''))).toBe(true);
+      await expect.poll(async () => await page.evaluate(TIMELINE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const copy = page.locator('[role="dialog"] button[title="Copy value"]').first();
+      await copy.focus();
+      // 程序式 focus 不触发 :focus-visible；补一次键盘操作建立键盘模态，再等 opacity 过渡落定。
+      await page.keyboard.press('Shift');
+      await expect.poll(() => copy.evaluate(e => getComputedStyle(e).opacity), { timeout: 5_000 }).toBe('1');
+      const acc = page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first();
+      await acc.focus();
+      await page.keyboard.press('Enter');
+      s = await page.evaluate(TIMELINE_STATE);
+      expect(s!.accordions[0]?.expanded).toBe('false');
+      expect(s!.regions).toBeGreaterThanOrEqual(1);
+      await expect.poll(async () => await page.evaluate(TIMELINE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 搜索聚焦/匹配/错误行与四种分析视图页签都不残留硬编码状态色。 */
+test('Trace 详情搜索行语义色与页签回归', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+      await page.locator('[role="dialog"] input[placeholder*="Search service"]').fill('svc-operation-');
+      await expect.poll(async () => (await page.evaluate(TIMELINE_STATE))?.search.summary).not.toBe(null);
+      // 抽屉入场动画结束后再量几何，避免把动画中间态当成溢出。
+      await expect.poll(async () => (await page.evaluate(TIMELINE_STATE))?.wide, { timeout: 10_000 }).toBe(0);
+      let s = await page.evaluate(TIMELINE_STATE);
+      expect(s!.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s!.faint).toBe(0);
+      expect(s!.sw).toBeLessThanOrEqual(width);
+      expect(s!.wide).toBe(0);
+      const backgrounds = new Set(s!.rows.map(r => r.bg));
+      expect(backgrounds.size, `row backgrounds dark=${dark} width=${width}`).toBeGreaterThan(1);
+      await expect.poll(async () => await page.evaluate(TIMELINE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      for (const tab of ['Statistics', 'Table', 'Flamegraph']) {
+        await page.locator(`#trace-view-tab-${tab.toLowerCase()}`).click();
+        await expect.poll(async () => (await page.evaluate(TIMELINE_STATE))?.hard.length, { timeout: 5_000 }).toBe(0);
+        s = await page.evaluate(TIMELINE_STATE);
+        expect(s!.sw, `${tab} sw dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
+        expect(s!.wide).toBe(0);
+      }
+    }
+  }
+});
+
+/** 属性值语义色、状态胶囊与 Show more 小字在深浅色都达 AA。 */
+test('Trace 详情属性值与状态胶囊语义色回归', async ({ page }) => {
+  await signIn(page);
+  await mockDetailTrace(page);
+  const now = Date.now() * 1_000_000;
+  const attrs = [
+    { key: 'http.status_code', value: { stringValue: '404' } },
+    { key: 'error', value: { boolValue: true } },
+    { key: 'cache.hit', value: { boolValue: false } },
+    { key: 'long.text', value: { stringValue: 'X'.repeat(180) } },
+  ];
+  const spans = Array.from({ length: 4 }, (_, i) => ({
+    traceId: DETAIL_TRACE_ID, spanId: 'span-' + i, parentSpanId: i === 0 ? '' : 'span-' + (i - 1),
+    name: 'op-' + i, kind: 'SPAN_KIND_INTERNAL',
+    startTimeUnixNano: String(now + i * 1e8), endTimeUnixNano: String(now + (i + 1) * 1e8 + 5e7),
+    serviceName: 'svc-' + i, status: { code: i === 1 ? 'STATUS_CODE_ERROR' : 'STATUS_CODE_OK' },
+    attributes: attrs, links: i === 0 ? [{ traceId: DETAIL_TRACE_ID, spanId: 'span-3', attributes: attrs }] : [],
+  }));
+  const rich = { traceId: DETAIL_TRACE_ID, durationNano: '400000000', spanCount: 4, serviceCount: 4,
+    rootServiceName: spans[0]!.serviceName, rootSpanName: spans[0]!.name, spans };
+  await page.route('**/api/v2/observability/traces/**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rich) }));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.setViewportSize({ width: 1600, height: 950 });
+    await openDetailTrace(page);
+    await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+    await page.locator('[role="dialog"] div[role="button"][aria-expanded]').first().click();
+    await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first()).toBeVisible();
+    const s = await page.evaluate(TIMELINE_STATE);
+    expect(s!.hard, `hard dark=${dark}`).toEqual([]);
+    expect(s!.faint).toBe(0);
+    expect(s!.pills.some(p => /ERROR|OK|LINK/.test(p.t))).toBe(true);
+    expect(s!.pills.every(p => /danger-|success-|primary-|ink-soft|canvas/.test(p.cls))).toBe(true);
+    expect(s!.values.length).toBeGreaterThan(0);
+    expect(s!.values.every(v => /danger-|success-|warning-|ink-muted|break-all/.test(v.cls))).toBe(true);
+    expect(s!.sw).toBeLessThanOrEqual(1600);
+    expect(s!.wide).toBe(0);
+    await expect.poll(async () => await page.evaluate(TIMELINE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+  }
+});

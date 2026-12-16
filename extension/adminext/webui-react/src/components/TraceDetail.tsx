@@ -10,7 +10,7 @@
  * - 视图 Tab 切换预留（Timeline / Statistics / Table / Flamegraph / Graph）
  */
 
-import { useState, useMemo, useRef, useCallback, type ReactNode, type KeyboardEvent } from 'react';
+import { useState, useMemo, useRef, useCallback, useId, type ReactNode, type KeyboardEvent } from 'react';
 import { copyText } from '@/utils/clipboard';
 import { useNavigate } from 'react-router-dom';
 import { toMetrics, toTraces, currentReferer } from '@/lib/drilldown';
@@ -642,11 +642,11 @@ function VirtualSpanRow({
   // 构建行背景色
   let rowBgClass = 'bg-surface';
   if (isFocused) {
-    rowBgClass = 'bg-amber-50 dark:bg-warning-900/30';
+    rowBgClass = 'bg-warning-50 dark:bg-warning-900/30';
   } else if (isMatched) {
-    rowBgClass = 'bg-yellow-50/70 dark:bg-warning-900/20';
+    rowBgClass = 'bg-warning-50/70 dark:bg-warning-900/20';
   } else if (hasError) {
-    rowBgClass = 'bg-red-50/30 dark:bg-danger-900/20';
+    rowBgClass = 'bg-danger-50/30 dark:bg-danger-900/20';
   }
 
   return (
@@ -657,7 +657,7 @@ function VirtualSpanRow({
         role="button"
         tabIndex={0}
         aria-expanded={isDetailExpanded}
-        aria-label={`${span.serviceName} / ${span.name}`}
+        aria-label={`${span.serviceName} / ${span.name}${hasError ? '（错误 span）' : ''}`}
         onClick={() => onToggleDetail(span.spanId)}
         onKeyDown={e => {
           if (e.target !== e.currentTarget) return; // 内部折叠按钮有自己的键盘语义
@@ -697,7 +697,7 @@ function VirtualSpanRow({
             </span>
           </div>
           {hasError && (
-            <i className="fas fa-exclamation-circle text-red-500 text-xs ml-1 flex-shrink-0" />
+            <i aria-hidden="true" className="fas fa-exclamation-circle text-danger-600 dark:text-danger-300 text-xs ml-1 flex-shrink-0" />
           )}
         </div>
 
@@ -786,9 +786,9 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
           <span className="text-ink-muted font-medium">Status:</span>
           <span className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
             span.status.code === 'STATUS_CODE_ERROR'
-              ? 'bg-red-100 text-red-700'
+              ? 'bg-danger-100 text-danger-700 dark:bg-danger-900/40 dark:text-danger-200'
               : span.status.code === 'STATUS_CODE_OK'
-                ? 'bg-green-100 text-green-700'
+                ? 'bg-success-100 text-success-700 dark:bg-success-900/40 dark:text-success-200'
                 : 'bg-canvas text-ink-soft'
           }`}>
             {span.status.code.replace('STATUS_CODE_', '')}
@@ -850,7 +850,7 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
             <div className="space-y-1.5">
               {span.links!.map((link, i) => (
                 <div key={i} className="flex items-center gap-2 text-xs py-1">
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-200">
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-primary-50 text-primary-700 border border-primary-200 dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-700">
                     LINK
                   </span>
                   <span className="font-mono text-ink-muted truncate" title={`trace:${link.traceId} span:${link.spanId}`}>
@@ -962,34 +962,39 @@ function AccordionSection({
   children,
 }: AccordionSectionProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const panelId = useId();
+  const headerId = `${panelId}-header`;
 
   const isWarning = variant === 'warning';
-  const borderColor = isWarning ? 'border-amber-200' : 'border-line';
+  const borderColor = isWarning ? 'border-warning-200 dark:border-warning-800' : 'border-line';
   const headerBg = isWarning
-    ? 'bg-amber-50/80 hover:bg-amber-50'
+    ? 'bg-warning-50/80 hover:bg-warning-50 dark:bg-warning-900/20 dark:hover:bg-warning-900/30'
     : 'bg-canvas/50 hover:bg-canvas/60';
-  const iconColor = isWarning ? 'text-amber-500' : 'text-ink-muted';
-  const titleColor = isWarning ? 'text-amber-700' : 'text-ink-soft';
+  const iconColor = isWarning ? 'text-warning-600 dark:text-warning-300' : 'text-ink-muted';
+  const titleColor = isWarning ? 'text-warning-800 dark:text-warning-200' : 'text-ink-soft';
 
   return (
     <div className={`border rounded-xl overflow-hidden ${borderColor}`}>
       {/* Header */}
       <button
+        id={headerId}
+        aria-expanded={isOpen}
+        aria-controls={panelId}
         onClick={(e) => { e.stopPropagation(); setIsOpen(!isOpen); }}
-        className={`w-full flex items-center gap-2 px-3 py-2.5 text-xs font-medium transition-colors ${headerBg}`}
+        className={`w-full flex items-center gap-2 px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 ${headerBg}`}
       >
         <span className={`w-4 h-4 rounded-md inline-flex items-center justify-center flex-shrink-0 ${
-          isWarning ? 'bg-amber-100 text-amber-600' : 'bg-canvas text-ink-muted'
+          isWarning ? 'bg-warning-100 text-warning-800 dark:bg-warning-900/40 dark:text-warning-200' : 'bg-canvas text-ink-muted'
         }`}>
-          <i className={`fas ${isOpen ? 'fa-minus' : 'fa-plus'} text-[9px]`} />
+          <i aria-hidden="true" className={`fas ${isOpen ? 'fa-minus' : 'fa-plus'} text-[9px]`} />
         </span>
-        <i className={`fas ${icon} text-[10px] ${iconColor}`} />
+        <i aria-hidden="true" className={`fas ${icon} text-[10px] ${iconColor}`} />
         <span className={titleColor}>{title}</span>
         {count !== undefined && count > 0 && (
           <span
             className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
               isWarning
-                ? 'bg-amber-100 text-amber-600'
+                ? 'bg-warning-100 text-warning-800 dark:bg-warning-900/40 dark:text-warning-200'
                 : 'bg-canvas text-ink-muted'
             }`}
           >
@@ -998,19 +1003,17 @@ function AccordionSection({
         )}
       </button>
 
-      {/* 折叠时的摘要 */}
-      {!isOpen && summary && (
-        <div className="px-3 py-1.5 border-t border-gray-100 bg-surface">
-          {summary}
-        </div>
-      )}
-
-      {/* 展开内容 */}
-      {isOpen && (
-        <div className="px-3 py-2.5 border-t border-gray-100 bg-surface">
-          {children}
-        </div>
-      )}
+      {/* 面板常驻以便 aria-controls 始终有效；折叠且无摘要时隐藏 */}
+      <div
+        id={panelId}
+        role="region"
+        aria-labelledby={headerId}
+        hidden={!isOpen && !summary}
+        className={`border-t border-line bg-surface ${isOpen ? 'px-3 py-2.5' : 'px-3 py-1.5'}`}
+      >
+        {!isOpen && summary}
+        {isOpen && children}
+      </div>
     </div>
   );
 }
@@ -1069,14 +1072,14 @@ function KeyValueTable({ items }: { items: KeyValue[] }) {
 
   return (
     <div className="rounded border border-line overflow-hidden">
-      <table className="w-full text-xs">
+      <table aria-label="Span 键值明细" className="w-full text-xs">
         <tbody>
           {items.map((attr, i) => {
             const displayVal = String(anyValueToDisplay(attr.value));
             return (
               <tr
                 key={i}
-                className={`group ${i % 2 === 0 ? 'bg-canvas/50' : 'bg-surface'} hover:bg-blue-50/30 transition-colors`}
+                className={`group ${i % 2 === 0 ? 'bg-canvas/50' : 'bg-surface'} hover:bg-primary-50/30 dark:hover:bg-primary-900/20 transition-colors`}
               >
                 <td className="px-2.5 py-1.5 font-mono text-ink-muted w-2/5 align-top">
                   {attr.key}
@@ -1088,10 +1091,11 @@ function KeyValueTable({ items }: { items: KeyValue[] }) {
                     </span>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleCopy(displayVal, i); }}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-muted hover:text-ink-muted transition flex-shrink-0"
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 p-0.5 text-ink-muted hover:text-ink-soft transition flex-shrink-0 rounded"
                       title="Copy value"
+                      aria-label={`复制 ${attr.key} 的值`}
                     >
-                      <i className={`fas ${copiedIndex === i ? 'fa-check text-green-500' : 'fa-copy'} text-[9px]`} />
+                      <i aria-hidden="true" className={`fas ${copiedIndex === i ? 'fa-check text-success-600 dark:text-success-300' : 'fa-copy'} text-[9px]`} />
                     </button>
                   </div>
                 </td>
@@ -1114,25 +1118,25 @@ function AttributeValue({ attr }: { attr: KeyValue }) {
 
   // 错误状态高亮
   if (attr.key === 'error' && attr.value.boolValue === true) {
-    return <span className="text-red-600 font-semibold">true</span>;
+    return <span className="text-danger-700 dark:text-danger-300 font-semibold">true</span>;
   }
   if (attr.key === 'otel.status_code' && attr.value.stringValue === 'ERROR') {
-    return <span className="text-red-600 font-semibold">ERROR</span>;
+    return <span className="text-danger-700 dark:text-danger-300 font-semibold">ERROR</span>;
   }
   if (attr.key === 'http.status_code' || attr.key === 'http.response.status_code') {
     const code = Number(strVal);
     if (code >= 400) {
-      return <span className="text-red-600 font-semibold">{strVal}</span>;
+      return <span className="text-danger-700 dark:text-danger-300 font-semibold">{strVal}</span>;
     }
     if (code >= 300) {
-      return <span className="text-yellow-600">{strVal}</span>;
+      return <span className="text-warning-700 dark:text-warning-300">{strVal}</span>;
     }
-    return <span className="text-green-600">{strVal}</span>;
+    return <span className="text-success-700 dark:text-success-300">{strVal}</span>;
   }
 
   // 布尔值
   if (attr.value.boolValue !== undefined) {
-    return <span className={attr.value.boolValue ? 'text-green-600' : 'text-ink-muted'}>{strVal}</span>;
+    return <span className={attr.value.boolValue ? 'text-success-700 dark:text-success-300' : 'text-ink-muted'}>{strVal}</span>;
   }
 
   // 长文本尝试格式化
@@ -1159,7 +1163,7 @@ function LongValueDisplay({ value }: { value: string }) {
           e.stopPropagation();
           setExpanded(!expanded);
         }}
-        className="ml-1 text-primary-500 hover:text-primary-700 text-[10px] font-medium"
+        className="ml-1 text-primary-700 dark:text-primary-300 hover:text-primary-800 dark:hover:text-primary-200 text-[10px] font-medium"
       >
         {expanded ? 'Show less' : 'Show more'}
       </button>
@@ -1219,7 +1223,7 @@ function TraceJsonView({ trace }: TraceDetailProps) {
             onClick={handleCopy}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-line bg-surface text-ink-soft hover:bg-canvas hover:border-line transition shadow-sm"
           >
-            <i className={`fas ${copied ? 'fa-check text-green-500' : 'fa-copy'} text-[11px]`} />
+            <i className={`fas ${copied ? 'fa-check text-success-600 dark:text-success-300' : 'fa-copy'} text-[11px]`} />
             {copied ? 'Copied!' : 'Copy'}
           </button>
           <button
@@ -1304,7 +1308,7 @@ function EventsList({
 
             {/* Event Attributes */}
             {isExpanded && event.attributes && event.attributes.length > 0 && (
-              <div className="border-t border-gray-100 bg-surface">
+              <div className="border-t border-line bg-surface">
                 <table className="w-full text-xs">
                   <tbody>
                     {event.attributes.map((attr, j) => (
