@@ -7082,3 +7082,95 @@ builder cache 回收 7.824GB；`/data1` 28%（677G 可用）；Ingress 200、pod
   `autoComplete="off"` 只避免密码管理器误填，不改变认证协议。
 - 没有新增 API、数据源或功能；Tempo 兼容端点、后端与全站应用筛选契约未动；
   既有 401 自动登出与已登录页面的视觉基线保持原样。
+
+## 第一百零一批：Ops Config 单页失败态、加载骨架与占位符精细打磨
+
+### 起因
+
+继续严苛，审计 **Ops Config 页**（`src/pages/OpsConfigPage.tsx`）。该页早前批次只做过
+域 Tabs、草稿不互相覆盖、状态色映射与语义令牌收敛，从未把「失败/加载/写回」当作
+一条完整交互链逐视口验。`/tmp/b106-audit.mjs`、`/tmp/b106-fail.mjs` 在真实 Ingress
+用受控 fixture（三个域、长值、长变更记录）按深浅色 × 390/1600 逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 加载失败把后端技术细节推给用户且不能就地恢复 | `banner:"Could not load configuration: boom-ops"`，`retry:[]`；同时显示 `Auto-derived endpoint0` 等**四个零值统计卡**、`rev 0`、`0 entries`、`No changes yet. Saving a key will create the first entry here.`，与第九十三批修过的「失败态误导零值」同源 |
+| 写失败 toast 暴露底层错误 | 保存网络失败 toast `Failed to fetch`（`savetoast` 另一次得到 `cannot-save-key`），因 `save`/`remove` 仍用 `(e as {message?:string}).message \|\| 'Save failed'`，未复用第九十二批抽出的 `readableError` |
+| 占位符与键类型无关 | 数值键 `ops-metrics.scrape.interval.ms`（`value_type:number`）显示 `wss://gw.example/otel`；后端真实 schema 的 `base_url` 也拿到 websocket 示例，与 `validateTunnelBaseURL` 的 `scheme://host[:port][/path prefix]` 不符 |
+| 加载态是裸英文一行字 | 首屏 `if (loading && !view)` 直接返回 `<div class="p-8 text-sm ...">Loading configuration…</div>`，不在 `PageShell` 内、无骨架、无 `aria-busy` |
+
+### 改动
+
+- `src/pages/OpsConfigPage.tsx`：加载失败改为固定中文 `配置加载失败，请重试`，
+  `data-slot="ops-config-load-error"` 内放 `ErrorBanner` + `重试`（调用 `load()`），
+  并隐藏来源分布四卡与 `Recent changes` 卡；`rev` 在未知时用 `—` 而非 `0`
+  （与第九十三批的中性占位一致）。
+- 保存/删除失败改用 `readableError(e, '配置保存失败，请重试' / '配置删除失败，请重试')`；
+  网络失败给中文可操作文案，带 `status` 的后端可读消息仍保留排查线索。
+  成功 toast（`Saved ${key}`/`Deleted ${key}`）、`load(false)` 不覆盖草稿、
+  确认弹窗与 PUT/DELETE 请求契约均未改。
+- 首屏加载态改为 `PageShell` 内的 `aria-busy="true"` 骨架（标题/说明/四张统计卡/
+  配置卡共 6 个 `Skeleton`），移除裸英文文字。
+- `placeholderFor(value_type)`：后端 `base_url` → `https://collector.example.com`，
+  `number`/`int` → `15000`，`duration` → `30s`，`boolean`/`bool` → `true`，
+  未知类型 → `Enter a value`，不再给数值键展示 websocket 示例。
+- `tests/verify.spec.ts`：新增 3 例（加载失败中文提示与重试恢复、写失败中文提示且
+  草稿不丢失、占位符/加载骨架/逐视口几何），共 **173** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据（入口 chunk，`OpsConfigPage` 在入口而非懒加载块） | 正向 `index-Dx6irll5.js` 与 `dist/index.html` 资产清单一致，内容含 `配置加载失败，请重试`/`配置保存失败，请重试`/`配置删除失败，请重试`/`ops-config-loading` 各 1、`https://collector.example.com`×2；扰动版 `index-D6505pld.js` 新标记全 0，`Could not load configuration`×1、`Loading configuration`×2；恢复后 `INDEX_MATCH` 且五个标记逐一复核 |
+| Playwright（Ingress） | **173/173 通过**（170 + 新增 3 例），恢复后全量再跑仍 173/173；既有 `Ops Config 状态色由语义 tone 映射`、`ConfirmDialog 确认与取消的既有契约不退化`、`Ops Config 域深链` 等用例未退化 |
+| 真实页面护栏 `/tmp/b106-verify.mjs` | **47/47**：U1 深浅色 × 390/1600 失败态共 20 项（中文提示+重试、不暴露 `boom-ops`、0 张统计卡、无 `No changes yet`、`rev —`、横幅浅 5.91 深 5.28 且整体 0 处低对比、无溢出/异常）；U2 重试恢复 4 张统计卡、`rev 7`、3 个输入；U3 保存/删除失败中文 assertive 提示、草稿 `draft-value` 仍在、两次写请求真实发出；U4 加载骨架 6 个占位、三个占位符精确匹配、写成功 toast `Saved ops.url` 不退化；U5 深浅色 × 两视口几何/AA/变更表内部滚动 16 项 |
+| 回归护栏（27 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份正向文件后用 `git show HEAD:<path>` 精确退回上一批 `OpsConfigPage.tsx`
+（保留 3 个新用例），严格重建 + 重新部署，抓入口 chunk 确认
+`index-D6505pld.js` 上线、五个新标记归零：
+
+- 护栏 **25/47（22 项失败）**：U1 四组复现 `retry:false`、`raw:true`、
+  `stat:4`/`empty:true`/`rev 0`、无中文横幅；U2 无重试入口导致 `inputs:[]`
+  且 `rev 0`；U3 两次写失败 toast 都是 `Failed to fetch`；U4 骨架
+  `busy:null`/`shimmer:0`、三个占位符全是 `wss://gw.example/otel`。
+  通过的 25 项是既有对比度、几何、草稿保留、写请求计数与「无页面异常」等
+  按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 47/47、Playwright **173/173**、入口 chunk 回到
+  `index-Dx6irll5.js` 且五标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计脚本第一版把 PUT 失败 fixture 挂在 `path === '/api/v2/ops/configs'`，
+  实际 `putOpsConfig` 走 `/ops/configs/<key>`，结果得到 `Saved …` 而非失败态；
+  读 `client.ts:824-831` 更正路径后 `/tmp/b106-fail.mjs` 才量到 `cannot-save-key`。
+- `readableError` 的既有契约是「带 status 且不是 `Request failed` 时保留后端消息」，
+  所以网络失败 fixture 用 `route.abort('failed')` 才能验中文兜底；
+  没有把它误写成「所有失败都必须中文」。
+- 护栏 U5 第一版 42/47：audit fixture 为空时页面显示 `No changes yet` 而非表格，
+  `tableWrap:null`。改成带长 `new_value` 的单条变更记录后，既验了 390px
+  表格内部滚动（`sw>cw`）又让 U2 的「不残留误导空态」口径成立，47/47。
+- 负向护栏第一版因 `重试` 按钮不存在而在 U2 超时退出（4 通过/16 失败、
+  无 SUMMARY）；把点击改成存在性判断后拿到完整 25/47 明细，没有把崩溃算作通过。
+- 27 个历史护栏串行执行超过单次 600s 前台上限被转入后台任务，等待其
+  `completed` 通知并核对 27 行 SUMMARY 后才开始扰动，避免与负向部署相互干扰。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.825GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 配置键 schema、后端校验器、PUT/DELETE/GET/Audit/Instances 端点、域 Tabs 与
+  `tab` 深链、`statusOf`/`statusToneBg`、变更态轨道、来源分布统计逻辑、
+  `useUrlState`/草稿 `load(false)` 语义均未改；只打磨失败/加载态与输入提示。
+- 成功 toast 文案、确认弹窗文案、页面英文标题与描述保持原样；
+  没有新增 API、数据源或功能，Tempo 兼容端点与全站应用筛选契约未动。

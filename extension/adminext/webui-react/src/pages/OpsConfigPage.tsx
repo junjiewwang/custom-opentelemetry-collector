@@ -21,11 +21,25 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { PageShell } from '@/components/ui/page-shell';
 import { ErrorBanner } from '@/components/ui/error-banner';
+import { Skeleton } from '@/components/ui/skeleton';
 import { StatCard } from '@/components/ui/stat';
 import { Tabs } from '@/components/ui/tabs';
 import { statusToneBg } from '@/lib/statusTone';
 import { cn } from '@/lib/utils';
+import { readableError } from '@/utils/readable-error';
 import type { OpsConfigView, AuditEntry, EntryStatus, SchemaEntry } from '@/types/opsConfig';
+
+/** 按 value_type 给出贴合校验器的示例，避免给数值/URL 键展示 websocket 示例。 */
+const PLACEHOLDER_BY_TYPE: Record<string, string> = {
+  base_url: 'https://collector.example.com',
+  url: 'https://collector.example.com',
+  number: '15000',
+  int: '15000',
+  duration: '30s',
+  boolean: 'true',
+  bool: 'true',
+};
+const placeholderFor = (valueType: string) => PLACEHOLDER_BY_TYPE[valueType] || 'Enter a value';
 
 export default function OpsConfigPage() {
   const [view, setView] = useState<OpsConfigView | null>(null);
@@ -34,14 +48,14 @@ export default function OpsConfigPage() {
   const [instances, setInstances] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const { showToast } = useToast();
   const confirm = useConfirm();
 
   // syncDrafts=false 用于写操作后的刷新：只更新服务端状态，不覆盖其它键的未保存输入。
   const load = useCallback(async (syncDrafts = true) => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const [configData, auditEntries, opsInstances] = await Promise.all([
         apiClient.getOpsConfigs(),
@@ -58,8 +72,9 @@ export default function OpsConfigPage() {
         }
         setDrafts(next);
       }
-    } catch (e) {
-      setError((e as { message?: string }).message || 'Failed to load ops config');
+    } catch {
+      // 加载失败不把后端技术细节推给用户，也不落到四个零值与「暂无变更」的误导空态。
+      setLoadError('配置加载失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -121,7 +136,7 @@ export default function OpsConfigPage() {
       showToast(`Saved ${key}`, 'success');
       await load(false);
     } catch (e) {
-      showToast((e as { message?: string }).message || 'Save failed', 'error');
+      showToast(readableError(e, '配置保存失败，请重试'), 'error');
     } finally {
       setSaving(null);
     }
@@ -137,14 +152,25 @@ export default function OpsConfigPage() {
       showToast(`Deleted ${key}`, 'success');
       await load(false);
     } catch (e) {
-      showToast((e as { message?: string }).message || 'Delete failed', 'error');
+      showToast(readableError(e, '配置删除失败，请重试'), 'error');
     } finally {
       setSaving(null);
     }
   };
 
   if (loading && !view) {
-    return <div className="p-8 text-sm text-ink-muted">Loading configuration…</div>;
+    return (
+      <PageShell>
+        <div aria-busy="true" className="space-y-3" data-slot="ops-config-loading">
+          <Skeleton className="h-8 w-48 rounded-ui" />
+          <Skeleton className="h-4 w-full max-w-2xl rounded-ui" />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-ui" />)}
+          </div>
+          <Skeleton className="h-64 rounded-ui" />
+        </div>
+      </PageShell>
+    );
   }
 
   const stats = [
@@ -165,7 +191,7 @@ export default function OpsConfigPage() {
           description="Values delivered to probes through the control plane. A local -D override wins over ops config, which wins over the derived endpoint."
           actions={
             <>
-              <Badge tone="neutral">rev {view?.revision ?? 0}</Badge>
+              <Badge tone="neutral">rev {view?.revision ?? '—'}</Badge>
               {dirtyCount > 0 && <Badge tone="amber">{dirtyCount} unsaved</Badge>}
             </>
           }
@@ -181,14 +207,22 @@ export default function OpsConfigPage() {
           <span className="ml-1">Local overrides are shown on the Instances page.</span>
         </div>
 
-        {error && <ErrorBanner>Could not load configuration: {error}</ErrorBanner>}
+        {loadError && (
+          <div className="flex flex-wrap items-center gap-2" data-slot="ops-config-load-error">
+            <div className="min-w-[12rem] flex-1"><ErrorBanner>{loadError}</ErrorBanner></div>
+            <Button variant="outline" onClick={() => void load()}>重试</Button>
+          </div>
+        )}
 
-        {/* 来源分布：统一的等宽数字与语义色点，取代大号彩色数字卡片 */}
+        {/* 来源分布：统一的等宽数字与语义色点，取代大号彩色数字卡片。
+            加载失败时整块隐藏，四个零值不是真实的来源分布。 */}
+        {!loadError && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map((stat) => (
             <StatCard key={stat.label} label={stat.label} value={stat.value} dotTone={stat.dotTone} />
           ))}
         </div>
+        )}
 
         {/* 配置域分组：Tabs 由 schema 驱动，只渲染激活域 */}
         {groups.length > 1 && (
@@ -237,7 +271,7 @@ export default function OpsConfigPage() {
                           aria-label={`Value for ${entry.key}`}
                           className="flex-1"
                           value={drafts[entry.key] || ''}
-                          placeholder="wss://gw.example/otel"
+                          placeholder={placeholderFor(entry.value_type)}
                           onChange={(e) => setDrafts({ ...drafts, [entry.key]: e.target.value })}
                         />
                         <div className="flex shrink-0 items-center gap-2">
@@ -268,7 +302,8 @@ export default function OpsConfigPage() {
           </Card>
         ))}
 
-        {/* 变更记录 */}
+        {/* 变更记录：失败态不展示「0 entries / 暂无变更」的误导空态 */}
+        {!loadError && (
         <Card>
           <CardHeader>
             <div>
@@ -311,6 +346,7 @@ export default function OpsConfigPage() {
             )}
           </CardContent>
         </Card>
+        )}
     </PageShell>
   );
 }

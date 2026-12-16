@@ -5927,3 +5927,114 @@ test('Login 窄屏与短视口几何', async ({ page }) => {
     expect(g.sh).toBeGreaterThanOrEqual(g.card.b);
   }
 });
+
+const OPS_OK = { revision: 7, configs: { 'ops.alpha': 'a-saved' }, schema: [
+  { key: 'ops.alpha', description: 'alpha', value_type: 'string' },
+  { key: 'ops.beta', description: 'beta', value_type: 'number' },
+] };
+
+const OPS_FAIL = () => ({ status: 500, contentType: 'application/json', body: '{"error":"boom-ops"}' });
+
+/** 加载失败是可操作的错误态，不展示误导零值与误导空态，且可就地恢复。 */
+test('Ops Config 加载失败中文提示与重试恢复', async ({ page }) => {
+  await signIn(page);
+  let fail = true;
+  await page.route('**/api/v2/ops/configs', route => fail
+    ? route.fulfill(OPS_FAIL())
+    : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OPS_OK) }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+  await page.goto('/ui/ops-config');
+  const banner = page.locator('[data-slot="ops-config-load-error"] [role="alert"]');
+  await expect(banner).toHaveText('配置加载失败，请重试');
+  expect(await page.locator('div.grid.gap-3 > div').count(), '失败态不显示四个零值卡').toBe(0);
+  expect(await page.getByText('No changes yet').count(), '失败态不显示误导空态').toBe(0);
+  expect(await page.getByText('rev —').count()).toBe(1);
+  const retry = page.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible();
+  fail = false;
+  await retry.click();
+  await expect(page.getByRole('textbox', { name: 'Value for ops.alpha' })).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  expect(await page.locator('div.grid.gap-3 > div').count()).toBe(4);
+  expect(await page.getByText('rev 7').count()).toBe(1);
+});
+
+/** 保存/删除网络失败给中文可操作文案，且失败不丢失正在编辑的草稿。 */
+test('Ops Config 写失败中文提示且草稿不丢失', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v2/ops/configs', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify(OPS_OK) }));
+  await page.route('**/api/v2/ops/configs/ops.alpha', route => route.abort('failed'));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+  await page.goto('/ui/ops-config');
+  const input = page.getByRole('textbox', { name: 'Value for ops.alpha' });
+  await input.fill('draft-value');
+  await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+  await expect(page.locator('[aria-live="assertive"]')).toContainText('配置保存失败，请重试');
+  await expect(input).toHaveValue('draft-value');
+  await page.getByRole('button', { name: 'Delete' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Delete ops config' });
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.locator('[aria-live="assertive"]')).toContainText('配置删除失败，请重试');
+  await expect(input).toHaveValue('draft-value');
+});
+
+/** 占位符按 value_type 给出贴合示例，加载骨架与深浅色窄屏几何收敛。 */
+test('Ops Config 占位符、加载骨架与逐视口几何', async ({ page }) => {
+  await signIn(page);
+  let delay = true;
+  const schema = [
+    { key: 'ops.url', description: 'base url', value_type: 'base_url' },
+    { key: 'ops.interval', description: 'interval', value_type: 'number' },
+    { key: 'ops.other', description: 'other', value_type: 'unknown_type' },
+  ];
+  await page.route('**/api/v2/ops/configs', async route => {
+    if (delay) await new Promise(r => setTimeout(r, 1200));
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ revision: 7, configs: { 'ops.url': 'https://a.example' }, schema }) });
+  });
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+  await page.goto('/ui/ops-config');
+  const skeleton = page.locator('[data-slot="ops-config-loading"]');
+  await expect(skeleton).toHaveAttribute('aria-busy', 'true');
+  expect(await skeleton.locator('.skeleton-shimmer').count()).toBeGreaterThanOrEqual(6);
+  expect(await page.getByText('Loading configuration…').count()).toBe(0);
+  delay = false;
+  await expect(page.getByRole('textbox', { name: 'Value for ops.url' })).toBeVisible({ timeout: 10_000 });
+  await expect(skeleton).toHaveCount(0);
+  const ph = await page.locator('input[id^="ops-"]').evaluateAll(els => els.map(e => (e as HTMLInputElement).placeholder));
+  expect(ph).toEqual(['https://collector.example.com', '15000', 'Enter a value']);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/ops-config');
+      await expect(page.getByRole('textbox', { name: 'Value for ops.url' })).toBeVisible();
+      const g = await page.evaluate(() => {
+        const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+        const lum = (c: number[]) => { const f = (v: number) => { v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!); };
+        const bg = (e: Element): number[] => { let n: Element | null = e;
+          while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+            if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+          return [255, 255, 255]; };
+        const bad = [...document.querySelectorAll('main h1,main h2,main h3,main p,main span,main td,main th,main label')]
+          .filter(e => (e.textContent || '').trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0
+            && !e.closest('.overflow-x-auto'))
+          .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+            const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+          .filter(r => r < 4.5);
+        return { bad, sw: document.documentElement.scrollWidth,
+          inputs: [...document.querySelectorAll('input[id^="ops-"]')].map(e => ({
+            l: Math.round(e.getBoundingClientRect().left), r: Math.round(e.getBoundingClientRect().right) })) };
+      });
+      expect(g.bad, `dark=${dark} width=${width}`).toEqual([]);
+      expect(g.sw).toBeLessThanOrEqual(width);
+      expect(g.inputs.every(i => i.l >= 0 && i.r <= width), `dark=${dark} width=${width} 输入越界`).toBe(true);
+    }
+  }
+});
