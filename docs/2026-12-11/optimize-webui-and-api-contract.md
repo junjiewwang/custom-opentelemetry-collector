@@ -8177,3 +8177,112 @@ builder cache 回收 5.612GB；`/data1` 28%（676G 可用）；Ingress 200、pod
   `text-gray-300` 是刻意保留的深色面，不列为 `hard` 缺陷。
 - 既有面板英文文案（By Service/By Operation/Statistics 等）保持原样；共享
   `ui/tabs.tsx` 与 `DetailDrawer` 未改。
+
+## 第一百一十二批：Trace Compare 单页语义令牌、窄屏图例与键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」的路线，本批选 `/ui/traces/compare?traceA=…&traceB=…` 的
+`TraceDiffView`（697 行，近期批次未覆盖）。在真实 Ingress 用受控双 Trace 夹具
+（长服务名、A/B 差异含 added/removed/changed、仅 A/仅 B 服务）跑
+`/tmp/b117-audit.mjs`：深浅色 × 390/1600 × normal/swap/error/empty/closed 共 20 态，
+按视口量几何、计算色、对比度、ARIA 与焦点。改动前的证据：
+
+- `main` 内 `hard=33`（全部是散落的 `purple-*`），其中
+  `dark:bg-purple-900/30/50` 是畸形 Tailwind 类（不生成任何 CSS）、
+  `dark:text-purple-200 dark:text-purple-300` 是重复 dark 变体（前者失效）；
+  B 身份色绕过语义令牌，与 A 侧 `primary-*` 不成体系。
+- 390px 下 `wide=3`：服务差异图例的长名胶囊延伸到 `r:806/835/827`，被 diff 根
+  `overflow-hidden` 直接裁切，`(-)`/`(+)` 标记随文字一起丢失；
+  1600px 无溢出（`documentElement.scrollWidth` 两视口都等于 `innerWidth`）。
+- 分析区几乎无语义：`main` 中 `role=region/list/group/tab*` 均为 0，匹配表没有
+  可访问名，三处可滚动区不可聚焦；关闭按钮卸载后焦点落到 `BODY`
+  （`active:{tag:"BODY"}`），键盘上下文丢失。
+- 对比度本身达标（20 态 `bad=0`）、页面异常 0，因此本批不靠「放宽断言」取得进步，
+  而是收敛令牌、修几何、补语义与键盘边界。
+
+### 改动
+
+- `tailwind.config.js`：新增 `secondary` 色阶（violet 50–900，取值与原 `purple-*` 一致），
+  只用于双序列对比的 B 身份；`primary` 仍是配置面唯一主强调色，注释同步改成事实描述。
+- `src/components/TraceDiffView.tsx`：20 处 `purple-*` 全改为 `secondary-*`，清掉
+  畸形类与重复 dark 变体，B 列头改成与 A 对称的 `bg-secondary-50/50
+  dark:bg-secondary-900/20`；diff 根 `role="region"` + `aria-labelledby`，
+  `h3` 加 `id`；瀑布双列标题加 `id`，两处 `overflow-y-auto` 与匹配表 `overflow-auto`
+  升级为 `role="region"` + `tabIndex=0` + `focus-visible:ring-inset`，
+  表格 `aria-labelledby="span-matching-title"`；统计区与按服务时长对比区补
+  `role="group"` + 标题 id；装饰图标/色点加 `aria-hidden`，极小的 A/B 标签补 `title`。
+- 服务差异图例收敛为 `role="list" aria-label="服务差异图例"`，胶囊为
+  `role="listitem"` + 上下文 `aria-label`/`title`（`…（仅 Trace A/B）`），
+  名称包 `min-w-0 truncate`、胶囊 `min-w-0 max-w-full`、差异标记 `flex-shrink-0`，
+  长名在窄屏截断换行而标记始终可见。
+- `src/pages/TraceComparePage.tsx`：B 标签色点改 `bg-secondary-400`、两个色点
+  `aria-hidden`，两个 ID 输入补 `autoComplete="off" spellCheck={false}`；
+  关闭时用 rAF 把焦点交回 `#trace-compare-a`。
+- `tests/verify.spec.ts`：新增 3 例（Trace Compare 分析区语义标签与键盘边界、
+  第二身份色与窄屏图例几何收敛、失败与重开键盘回归），共 **206** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `make MINIKUBE=1 docker-build` 标准路径 `custom-otlp-collector  Built`（本批 Docker Hub 429 未复现） |
+| 部署字节证据（入口 + CSS + 懒块） | 正向入口 `index-DwjlaVrq.js`（`63ff04fe…`）、`index-DOGDxTpw.css`（`79a4cacb…`）、`TraceComparePage-CxkYlSMA.js`（`a1f355e9…`）与 Ingress 取回字节 sha256 完全一致；扰动版回到 `index-BYuHoMxx.js`/`index-BzWXha0O.css`/`TraceComparePage-DekSa01r.js`；恢复后三者再次逐字节一致 |
+| 真实页面审计（正向前/后各 20 态） | 正向 20 态：`hard` 33→**0**、`purple` 8 类→**无**、`wide` 3→**0**（390px）、`bad=0`、`errors=0`、`sw===iw`；B 卡/列/条/标签计算色与改动前逐值相同（浅 `rgb(250,245,255)`/`rgb(107,33,168)`，深 `rgba(88,28,135,0.3)`/`rgb(216,180,254)`，条 `rgb(192,132,252)`）；closed 态焦点 `BODY`→`INPUT#trace-compare-a` |
+| Playwright（Ingress） | **206/206 通过**（203 + 新增 3 例），恢复后全量再跑仍 206/206；既有 Trace Compare 可访问名/对比度/失败重试三例未退化 |
+| 真实页面护栏 `/tmp/b117-verify.mjs` | **84/84**：U1 正常分析区 32 项（令牌/畸形类/AA、几何、B 计算色、语义标签与 3 个可聚焦滚动区、图例长名截断与标记、图标按钮/输入、聚焦与关闭焦点归还）；U2 失败与重试 16 项；U3 空态与 Enter 启动对比 16 项；U4 Swap/关闭/重开 20 项（每组 2 项基线 + 3 项交互），共 84 |
+| 回归护栏（38 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口 `index-BYuHoMxx.js` 与懒块
+`TraceComparePage-DekSa01r.js`，与扰动前 sha256 一致：
+
+- 护栏 **16/84（68 FAIL，有完整 SUMMARY）**：20 态中 8 个 `hard=33`、
+  `malformed:["bg-purple-900/30/50"]`、`secondary:0`、390px `wide:3`、
+  `region:false`/`regions:[]`/`legend:null`、closed 态 `active:{tag:"BODY"}`；
+  16 项 PASS 都是扰动版本来就满足的既有能力（如 1600px 无溢出、Swap URL 契约、
+  空态/失败态中文错误），未把它们当作修复证据。
+- 定向 e2e **3 failed**：三个新增用例各红一次；其中第二例在扰动版因
+  `legend` 缺失得到 `Cannot read properties of null (reading 'querySelectorAll')`，
+  是负向版的测试工具崩溃，如实记录、未掩饰。
+- 恢复后入口/CSS/懒块字节与正向 sha256 一致，护栏 **84/84**、Playwright
+  **206/206**、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 首版 `/tmp/b117-audit.mjs` 用 `div.grid.grid-cols-1.lg\:grid-cols-2` 选择器被
+  Chrome 判为非法选择器而崩溃；改成 `[class*="lg:grid-cols-2"]` 属性选择器后
+  20 态完整跑完。
+- 首版 `/tmp/b117-verify.mjs` 的 `STATE` 字符串把 `})()` 写成 `;)()`，
+  `page.evaluate` 报 `SyntaxError: Unexpected token ')'`；修正后 84/84。
+- 新增 e2e 首轮断言「至少一个滚动区实际溢出」在 2–3 个 span 的既有夹具下
+  恒为 0（工具口径臆造），删除该断言并保留「三个滚动区带 label/ring/tabindex」
+  与「首个滚动区可聚焦」；长名夹具覆盖真实溢出几何。另一条冗余布尔组合断言
+  `… && markVisible===false || (…)` 收敛成两条清晰断言。
+- **部署自查（重要）**：第一次 `make MINIKUBE=1 docker-build` 未先
+  `eval $(minikube docker-env)`，镜像 26ea0095 落在 host daemon，pod 仍用
+  minikube daemon 的旧镜像 00e6236d，Ingress 抓到的还是上一批入口
+  `index-BYuHoMxx.js`；发现后按标准 `eval $(minikube docker-env) && make …` 重建，
+  才得到正向入口/CSS/懒块逐字节一致。没有把「host 镜像 Built」当成部署成功。
+- 38 个历史护栏串行超过前台 600s 上限转后台，核对 38 行全 `rc=0 fails=0`
+  后才开始扰动；`b82-verify.mjs` 本轮正向 3/3（`/logs` 数据抖动未出现），
+  `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 B 身份色令牌、窄屏图例几何、分析区语义/焦点与关闭后的键盘归还；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  匹配算法、瀑布时间轴、`getServiceColor`、统计口径与 `formatDuration` 保持原样。
+- `Close comparison`/`Swap A and B` 的英文可访问名刻意保留（既有 3 例 e2e 与
+  b100 护栏依赖）；页面英文文案、URL 契约、`EmptyState`/`ErrorBanner` 未改。
+- `secondary` 仅在本页 B 侧与标签色点使用，未推广到其它页面；配置面仍只有
+  `primary` 一个强调色。深色 tooltip 等刻意保留的深色面不在本批范围内。

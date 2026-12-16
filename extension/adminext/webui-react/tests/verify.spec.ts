@@ -7381,3 +7381,242 @@ test('Trace 分析视图键盘交互回归', async ({ page }) => {
     }
   }
 });
+
+// ============================================================================
+// 第一百一十二批：Trace Compare 单页语义令牌、窄屏几何与键盘收敛
+// ============================================================================
+
+const DIFF_ID_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const DIFF_ID_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const DIFF_LONG_SVC = 'orders-service-name-that-is-extremely-long-' + 'L'.repeat(110);
+const DIFF_BASE_NANO = Date.now() * 1e6;
+
+const diffSpan = (traceId: string, spanId: string, parent: string, name: string,
+  svc: string, a: number, b: number) => ({
+  traceId, spanId, parentSpanId: parent, name,
+  kind: parent ? 'SPAN_KIND_INTERNAL' : 'SPAN_KIND_SERVER',
+  startTimeUnixNano: String(DIFF_BASE_NANO + a * 1e8),
+  endTimeUnixNano: String(DIFF_BASE_NANO + b * 1e8),
+  serviceName: svc, status: { code: 'STATUS_CODE_UNSET' },
+  attributes: [{ key: 'http.route', value: { stringValue: '/' + name } }],
+});
+
+const DIFF_LONG_TRACES: Record<string, ReturnType<typeof COMPARE_TRACE>> = {
+  [DIFF_ID_A]: {
+    traceId: DIFF_ID_A, durationNano: '900000000', spanCount: 5, serviceCount: 3,
+    rootServiceName: 'gateway', rootSpanName: 'GET /checkout',
+    spans: [
+      diffSpan(DIFF_ID_A, 'a0', '', 'GET /checkout', 'gateway', 0, 9),
+      diffSpan(DIFF_ID_A, 'a1', 'a0', 'POST /orders', DIFF_LONG_SVC, 1, 4),
+      diffSpan(DIFF_ID_A, 'a2', 'a1', 'db.query', DIFF_LONG_SVC, 1.5, 2.5),
+      diffSpan(DIFF_ID_A, 'a3', 'a0', 'charge', 'billing-service', 3, 6),
+      diffSpan(DIFF_ID_A, 'a4', 'a0', 'render', 'gateway', 6, 8.5),
+    ],
+  },
+  [DIFF_ID_B]: {
+    traceId: DIFF_ID_B, durationNano: '1200000000', spanCount: 6, serviceCount: 3,
+    rootServiceName: 'gateway', rootSpanName: 'GET /checkout',
+    spans: [
+      diffSpan(DIFF_ID_B, 'b0', '', 'GET /checkout', 'gateway', 0, 12),
+      diffSpan(DIFF_ID_B, 'b1', 'b0', 'POST /orders', DIFF_LONG_SVC, 1, 5),
+      diffSpan(DIFF_ID_B, 'b2', 'b1', 'db.query', DIFF_LONG_SVC, 1.5, 2.5),
+      diffSpan(DIFF_ID_B, 'b3', 'b0', 'render', 'gateway', 7, 11),
+      diffSpan(DIFF_ID_B, 'b4', 'b0', 'track', 'analytics-service-only-b', 2, 4.5),
+      diffSpan(DIFF_ID_B, 'b5', 'b0', 'GET /checkout/retry', 'gateway', 11, 12),
+    ],
+  },
+};
+
+/** 长服务名夹具：暴露窄屏图例与身份色条的几何/令牌边界。 */
+async function mockCompareLong(page: Page) {
+  await page.route('**/api/v2/observability/traces/**', route => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '');
+    const trace = DIFF_LONG_TRACES[id];
+    return trace ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(trace) })
+      : route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"trace not found"}' });
+  });
+}
+
+/** 分析区有可访问名、可聚焦滚动区与关闭后的焦点归还。 */
+test('Trace Compare 分析区语义标签与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockTraceCompare(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces/compare?traceA=trace-a&traceB=trace-b');
+      await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+      const s = await page.evaluate(() => {
+        const main = document.querySelector('main')!;
+        const labelled = (el: Element | null) => el?.getAttribute('aria-labelledby');
+        const scroll = [...main.querySelectorAll('[role="region"][tabindex="0"]')].map(e => ({
+          labelled: e.getAttribute('aria-labelledby'),
+          exists: !!document.getElementById(e.getAttribute('aria-labelledby') || ''),
+          ring: (e as HTMLElement).className.includes('focus-visible:ring-primary-500'),
+        }));
+        const legend = main.querySelector('[role="list"][aria-label="服务差异图例"]');
+        return {
+          region: !!main.querySelector('[role="region"][aria-labelledby="trace-comparison-title"]'),
+          title: document.getElementById('trace-comparison-title')?.textContent?.trim(),
+          labelledOk: ['span-matching-title', 'comparison-statistics-title', 'per-service-duration-title',
+            'trace-diff-column-a-title', 'trace-diff-column-b-title']
+            .every(id => !!document.getElementById(id)),
+          scroll, legend: legend ? {
+            label: legend.getAttribute('aria-label'),
+            items: [...legend.querySelectorAll('[role="listitem"]')].map(e => ({
+              label: e.getAttribute('aria-label'), title: e.getAttribute('title'),
+              hiddenDots: e.querySelectorAll('[aria-hidden="true"]').length,
+            })),
+          } : null,
+          closeTitle: [...main.querySelectorAll('button')]
+            .find(e => e.getAttribute('aria-label') === 'Close comparison')?.getAttribute('title'),
+          table: main.querySelector('table')?.getAttribute('aria-labelledby'),
+          busy: main.querySelectorAll('[aria-busy]').length,
+        };
+      });
+      expect(s.region, `region dark=${dark} width=${width}`).toBe(true);
+      expect(s.title).toBe('Trace Comparison');
+      expect(s.labelledOk).toBe(true);
+      expect(s.scroll.length, `scroll regions dark=${dark} width=${width}`).toBe(3);
+      expect(s.scroll.every(x => x.labelled && x.exists && x.ring)).toBe(true);
+      expect(s.legend?.label).toBe('服务差异图例');
+      expect(s.legend?.items.length).toBeGreaterThan(0);
+      expect(s.legend?.items.every(x => x.label && x.title === x.label && x.hiddenDots >= 1)).toBe(true);
+      expect(s.closeTitle).toBe('Close comparison');
+      expect(s.table).toBe('span-matching-title');
+      expect(s.busy).toBe(0);
+      // 三个滚动区可用 Tab 顺序聚焦
+      const first = page.locator('[role="region"][tabindex="0"]').first();
+      await first.focus();
+      await expect(first).toBeFocused();
+      // 关闭按钮卸载后焦点回到输入面板
+      await page.getByRole('button', { name: 'Close comparison' }).click();
+      await expect(page.getByRole('textbox', { name: 'Trace A' })).toBeFocused();
+      expect(await page.locator('[role="region"][aria-labelledby="trace-comparison-title"]').count()).toBe(0);
+    }
+  }
+});
+
+/** 紫色硬编码收敛到 secondary 语义令牌，长名图例在窄屏截断且不溢出。 */
+test('Trace Compare 第二身份色与窄屏图例几何收敛', async ({ page }) => {
+  await signIn(page);
+  await mockCompareLong(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto(`/ui/traces/compare?traceA=${DIFF_ID_A}&traceB=${DIFF_ID_B}`);
+      await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+      const g = await page.evaluate(() => {
+        const main = document.querySelector('main')!;
+        const html = main.innerHTML;
+        const secondary = [...main.querySelectorAll('[class*="secondary-"]')];
+        const bCard = main.querySelector('[class*="bg-secondary-50"]:not([class*="/50"])') as HTMLElement | null;
+        const bCol = document.getElementById('trace-diff-column-b-title') as HTMLElement | null;
+        const barLabels = [...main.querySelectorAll('span[title="Trace B"]')] as HTMLElement[];
+        const bFill = main.querySelector('[class*="bg-secondary-400"].h-full') as HTMLElement | null;
+        const legend = main.querySelector('[role="list"][aria-label="服务差异图例"]')!;
+        const pills = [...legend.querySelectorAll('[role="listitem"]')] as HTMLElement[];
+        const wide = [...main.querySelectorAll('*')].filter(e => {
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2 && (() => {
+            let n: Element | null = e;
+            while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+            return true;
+          })();
+        }).length;
+        return {
+          sw: document.documentElement.scrollWidth, iw: innerWidth, wide,
+          hard: (html.match(/(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald)-\d+/g) || []).length,
+          purple: (html.match(/(?:bg|text|border|ring|from|to)-purple-[\w/]+/g) || []).length,
+          faint: main.querySelectorAll('[class*="text-ink-faint"]').length,
+          malformed: (html.match(/(?:bg|text|border|ring)-[a-z]+-\d+\/\d+\/\d+/g) || []).length,
+          secondary: secondary.length,
+          card: bCard ? getComputedStyle(bCard).backgroundColor : '',
+          colBg: bCol ? getComputedStyle(bCol).backgroundColor : '',
+          colFg: bCol ? getComputedStyle(bCol).color : '',
+          barLabel: barLabels.length ? getComputedStyle(barLabels[0]).color : '',
+          fill: bFill ? getComputedStyle(bFill).backgroundColor : '',
+          pills: pills.map(e => {
+            const r = e.getBoundingClientRect(), name = e.querySelector('.truncate') as HTMLElement | null;
+            const mark = [...e.querySelectorAll('[aria-hidden="true"]')].find(x => /\(-\)|\(\+\)/.test(x.textContent || ''));
+            const mr = mark?.getBoundingClientRect();
+            return { l: Math.round(r.left), r: Math.round(r.right), truncated: !!name && name.scrollWidth > name.clientWidth,
+              markVisible: !!mr && mr.width > 0 && mr.right <= r.right + 1,
+              label: e.getAttribute('aria-label') };
+          }),
+        };
+      });
+      expect(g.sw, `sw dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
+      expect(g.wide, `wide dark=${dark} width=${width}`).toBe(0);
+      expect(g.hard, `hard dark=${dark} width=${width}`).toBe(0);
+      expect(g.purple).toBe(0);
+      expect(g.faint).toBe(0);
+      expect(g.malformed).toBe(0);
+      expect(g.secondary).toBeGreaterThanOrEqual(8);
+      expect(g.card).toBe(dark ? 'rgba(88, 28, 135, 0.3)' : 'rgb(250, 245, 255)');
+      expect(g.colBg).toBe(dark ? 'rgba(88, 28, 135, 0.2)' : 'rgba(250, 245, 255, 0.5)');
+      expect(g.colFg).toBe(dark ? 'rgb(216, 180, 254)' : 'rgb(107, 33, 168)');
+      expect(g.barLabel).toBe(g.colFg);
+      expect(g.fill).toBe('rgb(192, 132, 252)');
+      expect(g.pills.length).toBeGreaterThan(0);
+      expect(g.pills.every(p => p.l >= 0 && p.r <= width)).toBe(true);
+      expect(g.pills.filter(p => /（仅 Trace [AB]）/.test(p.label || '')).every(p => p.markVisible)).toBe(true);
+      if (width === 390) expect(g.pills.some(p => p.truncated)).toBe(true);
+      expect(g.pills.some(p => /（仅 Trace [AB]）/.test(p.label || ''))).toBe(true);
+      expect(await page.evaluate(COMPARE_CONTRAST), `AA dark=${dark} width=${width}`).toEqual([]);
+    }
+  }
+});
+
+/** 失败态与关闭后重新对比：语义色、焦点与 URL 契约不回退。 */
+test('Trace Compare 失败与重开键盘回归', async ({ page }) => {
+  await signIn(page);
+  await mockTraceCompare(page);
+  let failing = true;
+  await page.route('**/api/v2/observability/traces/**', route => {
+    if (failing) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-compare"}' });
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '');
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(COMPARE_TRACES[id]) });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  for (const width of [390, 1600]) {
+    await page.setViewportSize({ width, height: 950 });
+    for (const state of ['error', 'loaded'] as const) {
+      if (state === 'error') failing = true;
+      await page.goto('/ui/traces/compare?traceA=trace-a&traceB=trace-b');
+      if (state === 'error') {
+        const banner = page.locator('[data-slot="trace-compare-error"] [role="alert"]');
+        await expect(banner).toBeVisible({ timeout: 10_000 });
+        await expect(banner).toContainText('链路对比加载失败，请重试');
+        expect(await page.locator('body').innerText()).not.toContain('boom-compare');
+        failing = false;
+        await page.getByRole('button', { name: '重试' }).click();
+      }
+      await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+      const s = await page.evaluate(() => {
+        const main = document.querySelector('main')!;
+        return { hard: (main.innerHTML.match(/(?:bg|text|border|ring)-purple-[\w/]+/g) || []).length,
+          sw: document.documentElement.scrollWidth, iw: innerWidth,
+          busy: main.querySelectorAll('[aria-busy]').length,
+          regions: main.querySelectorAll('[role="region"][tabindex="0"]').length,
+          meta: [...main.querySelectorAll('input')].every(e => e.getAttribute('autocomplete') === 'off'
+            && e.getAttribute('spellcheck') === 'false') };
+      });
+      expect(s.hard).toBe(0);
+      expect(s.sw).toBeLessThanOrEqual(s.iw);
+      expect(s.busy).toBe(0);
+      expect(s.regions).toBe(3);
+      expect(s.meta).toBe(true);
+      await page.getByRole('button', { name: 'Close comparison' }).click();
+      await expect(page.getByRole('textbox', { name: 'Trace A' })).toBeFocused();
+      await page.getByRole('textbox', { name: 'Trace B' }).press('Enter');
+      await expect(page.getByRole('button', { name: 'Close comparison' })).toBeVisible({ timeout: 10_000 });
+      await expect(page).toHaveURL(/traceA=trace-a/);
+      await expect(page).toHaveURL(/traceB=trace-b/);
+    }
+  }
+  expect(errors).toEqual([]);
+});

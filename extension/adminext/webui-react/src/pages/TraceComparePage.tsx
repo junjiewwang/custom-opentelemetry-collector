@@ -152,13 +152,15 @@ export default function TraceComparePage() {
           <div className="w-full sm:flex-1">
             <label htmlFor="trace-compare-a" className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 bg-primary-400 rounded-sm" />
+                <span aria-hidden="true" className="w-2.5 h-2.5 bg-primary-400 rounded-sm" />
                 Trace A
               </span>
             </label>
             <input
               id="trace-compare-a"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               value={inputA}
               onChange={(e) => setInputA(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -181,13 +183,15 @@ export default function TraceComparePage() {
           <div className="w-full sm:flex-1">
             <label htmlFor="trace-compare-b" className="block text-sm font-medium text-ink-soft mb-1">
               <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 bg-purple-400 rounded-sm" />
+                <span aria-hidden="true" className="w-2.5 h-2.5 bg-secondary-400 rounded-sm" />
                 Trace B
               </span>
             </label>
             <input
               id="trace-compare-b"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               value={inputB}
               onChange={(e) => setInputB(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -236,6 +240,8 @@ export default function TraceComparePage() {
           onClose={() => {
             setTraceA(null);
             setTraceB(null);
+            // 关闭按钮随之卸载，把焦点交回输入面板，避免落到 body 丢掉键盘上下文。
+            requestAnimationFrame(() => document.getElementById('trace-compare-a')?.focus());
           }}
         />
       )}

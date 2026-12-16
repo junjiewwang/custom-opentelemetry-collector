@@ -212,19 +212,20 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
   );
 
   return (
-    <div className="bg-surface rounded-xl shadow-sm border border-line overflow-hidden">
+    <div role="region" aria-labelledby="trace-comparison-title" className="bg-surface rounded-xl shadow-sm border border-line overflow-hidden">
       {/* ================================================================ */}
       {/* Diff Header */}
       {/* ================================================================ */}
       <div className="px-6 py-4 border-b border-line bg-canvas">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-lg font-bold text-ink flex items-center gap-2">
+          <h3 id="trace-comparison-title" className="text-lg font-bold text-ink flex items-center gap-2">
             <i className="fas fa-columns text-primary-600" />
             Trace Comparison
           </h3>
           <button
             onClick={onClose}
             aria-label="Close comparison"
+            title="Close comparison"
             className="p-2 text-ink-muted hover:text-ink hover:bg-line-strong rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             <i className="fas fa-times" />
@@ -274,12 +275,12 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
           </div>
 
           {/* Trace B info */}
-          <div className="bg-purple-50 dark:bg-purple-900/30 rounded-lg px-4 py-3">
-            <div className="text-xs text-purple-800 dark:text-purple-200 dark:text-purple-300 font-semibold mb-1">Trace B</div>
-            <div className="font-mono text-purple-800 dark:text-purple-200 text-xs truncate" title={traceB.traceId}>
+          <div className="bg-secondary-50 dark:bg-secondary-900/30 rounded-lg px-4 py-3">
+            <div className="text-xs text-secondary-800 dark:text-secondary-300 font-semibold mb-1">Trace B</div>
+            <div className="font-mono text-secondary-800 dark:text-secondary-200 text-xs truncate" title={traceB.traceId}>
               {traceB.traceId.substring(0, 8)}…
             </div>
-            <div className="flex items-center gap-3 mt-1 text-xs text-purple-800 dark:text-purple-200 dark:text-purple-300">
+            <div className="flex items-center gap-3 mt-1 text-xs text-secondary-800 dark:text-secondary-300">
               <span>{formatDuration(durationNanoB)}</span>
               <span>{traceB.spans.length} spans</span>
             </div>
@@ -287,14 +288,22 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
         </div>
 
         {/* Service Legend with diff markers */}
-        <div className="flex items-center gap-3 mt-3 flex-wrap">
+        <div role="list" aria-label="服务差异图例" className="flex items-center gap-3 mt-3 flex-wrap">
           {serviceDiffStats.map(svc => {
             const isOnlyA = svc.status === 'only-a';
             const isOnlyB = svc.status === 'only-b';
+            const label = isOnlyA
+              ? `${svc.serviceName}（仅 Trace A）`
+              : isOnlyB
+                ? `${svc.serviceName}（仅 Trace B）`
+                : svc.serviceName;
             return (
               <span
                 key={svc.serviceName}
-                className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${
+                role="listitem"
+                aria-label={label}
+                title={label}
+                className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded-full min-w-0 max-w-full ${
                   isOnlyA
                     ? 'bg-danger-100 dark:bg-danger-900/40 text-danger-800 dark:text-danger-200'
                     : isOnlyB
@@ -303,12 +312,13 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                 }`}
               >
                 <span
+                  aria-hidden="true"
                   className="w-2.5 h-2.5 rounded-sm flex-shrink-0"
                   style={{ backgroundColor: getServiceColor(svc.serviceName) }}
                 />
-                {svc.serviceName}
-                {isOnlyA && <span className="ml-1 font-semibold">(-)</span>}
-                {isOnlyB && <span className="ml-1 font-semibold">(+)</span>}
+                <span className="min-w-0 truncate">{svc.serviceName}</span>
+                {isOnlyA && <span aria-hidden="true" className="ml-1 font-semibold flex-shrink-0">(-)</span>}
+                {isOnlyB && <span aria-hidden="true" className="ml-1 font-semibold flex-shrink-0">(+)</span>}
               </span>
             );
           })}
@@ -321,10 +331,15 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       <div className="grid grid-cols-1 divide-y divide-line lg:grid-cols-2 lg:divide-x lg:divide-y-0">
         {/* Trace A Column */}
         <div>
-          <div className="px-4 py-2 bg-primary-50/50 dark:bg-primary-900/20 border-b border-line text-xs font-semibold text-primary-700 dark:text-primary-300">
+          <div id="trace-diff-column-a-title" className="px-4 py-2 bg-primary-50/50 dark:bg-primary-900/20 border-b border-line text-xs font-semibold text-primary-700 dark:text-primary-300">
             Trace A — {traceA.traceId.substring(0, 8)}
           </div>
-          <div className="max-h-[400px] overflow-y-auto">
+          <div
+            role="region"
+            aria-labelledby="trace-diff-column-a-title"
+            tabIndex={0}
+            className="max-h-[400px] overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
+          >
             {spanTreeA.length > 0 ? (
               spanTreeA.map(node => (
                 <DiffSpanRow
@@ -346,10 +361,15 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
 
         {/* Trace B Column */}
         <div>
-          <div className="px-4 py-2 bg-purple-50 dark:bg-purple-900/30/50 dark:bg-purple-900/20 border-b border-line text-xs font-semibold text-purple-800 dark:text-purple-200 dark:text-purple-300">
+          <div id="trace-diff-column-b-title" className="px-4 py-2 bg-secondary-50/50 dark:bg-secondary-900/20 border-b border-line text-xs font-semibold text-secondary-800 dark:text-secondary-300">
             Trace B — {traceB.traceId.substring(0, 8)}
           </div>
-          <div className="max-h-[400px] overflow-y-auto">
+          <div
+            role="region"
+            aria-labelledby="trace-diff-column-b-title"
+            tabIndex={0}
+            className="max-h-[400px] overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
+          >
             {spanTreeB.length > 0 ? (
               spanTreeB.map(node => (
                 <DiffSpanRow
@@ -375,13 +395,18 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       {/* ================================================================ */}
       <div className="border-t border-line">
         <div className="px-6 py-3 bg-canvas border-b border-line">
-          <h4 className="text-sm font-semibold text-ink-soft flex items-center gap-2">
-            <i className="fas fa-exchange-alt text-ink-muted" />
+          <h4 id="span-matching-title" className="text-sm font-semibold text-ink-soft flex items-center gap-2">
+            <i aria-hidden="true" className="fas fa-exchange-alt text-ink-muted" />
             Span Matching ({matchedPairs.length} pairs)
           </h4>
         </div>
-        <div className="max-h-[300px] overflow-auto">
-          <table className="w-full text-xs">
+        <div
+          role="region"
+          aria-labelledby="span-matching-title"
+          tabIndex={0}
+          className="max-h-[300px] overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
+        >
+          <table aria-labelledby="span-matching-title" className="w-full text-xs">
             <thead className="bg-canvas sticky top-0">
               <tr>
                 <th className="px-4 py-2 text-left text-ink-muted font-medium">Service :: Operation</th>
@@ -467,9 +492,9 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
       {/* ================================================================ */}
       {/* Statistics Panel */}
       {/* ================================================================ */}
-      <div className="border-t border-line px-6 py-4 bg-canvas">
-        <h4 className="text-sm font-semibold text-ink-soft mb-3 flex items-center gap-2">
-          <i className="fas fa-chart-bar text-ink-muted" />
+      <div role="group" aria-labelledby="comparison-statistics-title" className="border-t border-line px-6 py-4 bg-canvas">
+        <h4 id="comparison-statistics-title" className="text-sm font-semibold text-ink-soft mb-3 flex items-center gap-2">
+          <i aria-hidden="true" className="fas fa-chart-bar text-ink-muted" />
           Statistics
         </h4>
 
@@ -521,8 +546,8 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
         </div>
 
         {/* Per-Service Duration Comparison Bar Chart */}
-        <div className="bg-surface rounded-lg border border-line p-4">
-          <div className="text-xs text-ink-muted font-semibold mb-3">Per-Service Duration Comparison</div>
+        <div role="group" aria-labelledby="per-service-duration-title" className="bg-surface rounded-lg border border-line p-4">
+          <h5 id="per-service-duration-title" className="text-xs text-ink-muted font-semibold mb-3">Per-Service Duration Comparison</h5>
           <div className="space-y-2">
             {serviceDiffStats.map(svc => {
               const maxDuration = Math.max(
@@ -536,6 +561,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                 <div key={svc.serviceName} className="flex items-center gap-3">
                   <div className="w-28 text-xs text-ink-soft truncate flex-shrink-0 flex items-center gap-1">
                     <span
+                      aria-hidden="true"
                       className="w-2 h-2 rounded-sm flex-shrink-0"
                       style={{ backgroundColor: getServiceColor(svc.serviceName) }}
                     />
@@ -544,7 +570,7 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                   <div className="flex-1 space-y-0.5">
                     {/* A bar */}
                     <div className="flex items-center gap-1">
-                      <span className="text-[10px] text-primary-700 dark:text-primary-300 w-4 flex-shrink-0">A</span>
+                      <span title="Trace A" className="text-[10px] text-primary-700 dark:text-primary-300 w-4 flex-shrink-0">A</span>
                       <div className="flex-1 bg-canvas rounded-full h-2.5 overflow-hidden">
                         <div
                           className="h-full bg-primary-400 rounded-full transition-all"
@@ -557,10 +583,10 @@ export default function TraceDiffView({ traceA, traceB, onClose }: TraceDiffView
                     </div>
                     {/* B bar */}
                     <div className="flex items-center gap-1">
-                      <span className="text-[10px] text-purple-800 dark:text-purple-200 dark:text-purple-300 w-4 flex-shrink-0">B</span>
+                      <span title="Trace B" className="text-[10px] text-secondary-800 dark:text-secondary-300 w-4 flex-shrink-0">B</span>
                       <div className="flex-1 bg-canvas rounded-full h-2.5 overflow-hidden">
                         <div
-                          className="h-full bg-purple-400 rounded-full transition-all"
+                          className="h-full bg-secondary-400 rounded-full transition-all"
                           style={{ width: `${Math.max(widthB, 0.5)}%` }}
                         />
                       </div>

@@ -39,8 +39,16 @@ export default {
           400: '#f87171', 500: '#ef4444', 600: '#dc2626', 700: '#b91c1c',
           800: '#991b1b', 900: '#7f1d1d',
         },
+        // 双序列对比的第二身份色：primary 仍是唯一主强调色，secondary 只用于
+        // Trace Compare 的 B 侧，避免散落的 purple-* 硬编码绕过主题令牌。
+        secondary: {
+          50: '#faf5ff', 100: '#f3e8ff', 200: '#e9d5ff', 300: '#d8b4fe',
+          400: '#c084fc', 500: '#a855f7', 600: '#9333ea', 700: '#7e22ce',
+          800: '#6b21a8', 900: '#581c87',
+        },
         // Semantic tokens for the redesigned config surfaces. The blue
-        // `primary` scale above is kept as the single accent (no new palette).
+        // `primary` scale is the accent there; `secondary` is scoped to the
+        // two-series compare view.
         // 主题感知：引用 index.css 的 CSS 变量，<alpha-value> 支持 bg-canvas/60 等写法。
         canvas: 'rgb(var(--ui-canvas) / <alpha-value>)',
         surface: 'rgb(var(--ui-surface) / <alpha-value>)',
