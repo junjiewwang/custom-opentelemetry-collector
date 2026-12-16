@@ -39,7 +39,7 @@ export function PageStateBoundary({
   loading, empty, skeleton, emptyState, children, className,
 }: PageStateBoundaryProps) {
   if (loading) {
-    return <div data-slot="page-state-loading" className={className}>{skeleton ?? <DefaultSkeleton />}</div>;
+    return <div data-slot="page-state-loading" aria-busy="true" className={className}>{skeleton ?? <DefaultSkeleton />}</div>;
   }
   if (empty) {
     return (

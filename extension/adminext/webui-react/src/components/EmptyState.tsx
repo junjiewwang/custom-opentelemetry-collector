@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 export interface EmptyStateProps {
   /** Font Awesome 图标类名，如 "fas fa-search" */
   icon?: string;
-  /** 图标颜色（Tailwind text 色），默认 text-ink-faint */
+  /** 图标颜色（Tailwind text 色），默认 text-ink-muted */
   iconColor?: string;
   /** 图标背景色（Tailwind bg 色），默认 bg-canvas */
   iconBg?: string;
@@ -32,27 +32,27 @@ const sizeConfig = {
     iconBox: 'w-10 h-10',
     iconText: 'text-base',
     title: 'text-sm font-medium text-ink-muted',
-    desc: 'text-xs text-ink-faint max-w-xs',
+    desc: 'text-xs text-ink-muted max-w-xs',
   },
   md: {
     wrapper: 'py-10',
     iconBox: 'w-14 h-14',
     iconText: 'text-xl',
     title: 'text-base font-semibold text-ink-soft',
-    desc: 'text-sm text-ink-faint max-w-sm',
+    desc: 'text-sm text-ink-muted max-w-sm',
   },
   lg: {
     wrapper: 'py-16',
     iconBox: 'w-16 h-16',
     iconText: 'text-2xl',
     title: 'text-lg font-semibold text-ink-soft',
-    desc: 'text-sm text-ink-faint max-w-md',
+    desc: 'text-sm text-ink-muted max-w-md',
   },
 };
 
 export default function EmptyState({
   icon = 'fas fa-inbox',
-  iconColor = 'text-ink-faint',
+  iconColor = 'text-ink-muted',
   iconBg = 'bg-canvas',
   title,
   description,
@@ -65,7 +65,7 @@ export default function EmptyState({
   return (
     <div className={`flex flex-col items-center justify-center text-center ${cfg.wrapper} ${className}`}>
       <div className={`${cfg.iconBox} ${iconBg} rounded-full flex items-center justify-center mx-auto mb-3`}>
-        <i className={`${icon} ${iconColor} ${cfg.iconText}`} />
+        <i aria-hidden="true" className={`${icon} ${iconColor} ${cfg.iconText}`} />
       </div>
       {title && <h3 className={`${cfg.title} mb-1`}>{title}</h3>}
       {description && <p className={`${cfg.desc} mx-auto`}>{description}</p>}

@@ -7458,3 +7458,91 @@ builder cache 回收 12.35GB；`/data1` 28%（677G 可用）；Ingress 200、pod
 - 编辑器输入框的 `focus:border-blue-400 focus:ring-blue-500/20` 等焦点环仍保留
   `blue` 强调色（与 `primary` 同色系），本批没有做整页调色板重写。
 - 后端、Tempo 兼容端点、全站应用筛选契约未动；没有新增 API、数据源或功能。
+
+## 第一百零五批：全站状态族（空态/骨架/懒加载/兜底）的可读性与语义收敛
+
+### 起因
+
+继续严苛，审计四个全站共用但从未单独打磨的状态组件：`EmptyState`、
+`PageStateBoundary`、`LazyLoadFallback`、`ErrorBoundary`。
+`/tmp/b110-audit.mjs` 在真实 Ingress 用受控空列表、延迟响应、延迟懒块与畸形规则数据
+按深浅色 × 390/1600 逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 空态描述低于 AA | `/ui/apps` 空列表的 `text-sm text-ink-faint max-w-md` 描述浅色 **2.56** / 深色 **3.07**，默认图标 `text-ink-faint` 同色且未 `aria-hidden`；`sm/md/lg` 三档描述都是 `faint` |
+| 加载边界无忙碌语义 | `[data-slot="page-state-loading"]` 有 9 个 `Skeleton`，但 `aria-busy:null`、`role:null` |
+| 懒加载回退小字与装饰点 | `text-xs text-ink-faint` 的 `Loading...` 浅色 **2.45** / 深色 **3.75**；三个 `bg-blue-400/500/600` 脉冲点既未 `aria-hidden` 也用硬编码蓝，外层无 `aria-busy` |
+| 渲染兜底仍用旧调色板 | `ErrorBoundary` 卡片 `bg-red-50`/`text-red-500`/`bg-blue-600`，摘要 `text-ink-faint` 2.56/3.07，卡片无 `role="alert"`，按钮无焦点环 |
+
+### 改动
+
+- `EmptyState.tsx`：三档描述与默认 `iconColor` 统一 `text-ink-muted`（4.76/5.71），
+  图标 `aria-hidden="true"`，注释同步；尺寸、标题、描述/操作 API 不变。
+- `LazyLoadFallback.tsx`：外层 `aria-busy="true"`、`Loading...` 改 `text-ink-muted`，
+  三个脉冲点改 `bg-primary-400/500/600` 且 `aria-hidden="true"`；
+  刻意**不加** `role="status"`，避免影响既有按 role 计数的护栏。
+- `ErrorBoundary.tsx`：卡片 `role="alert"`，图标底/图标改 `danger` 语义色并补深色变体，
+  摘要改 `text-ink-muted` + 焦点环，按钮改 `primary` + 焦点环，两处图标 `aria-hidden`；
+  `handleReload`、`<details>` 展开与错误堆栈展示逻辑未动。
+- `ui/page-state-boundary.tsx`：加载容器补 `aria-busy="true"`（不改 role/不新增计数）。
+- `tests/verify.spec.ts`：新增 3 例（共享空态与加载边界达 AA、共享懒加载回退语义与
+  深浅色、共享 ErrorBoundary 播报与语义色），共用 `STATE_CONTRAST` 口径，共 **185** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据（入口 chunk） | 正向 `index-vJtEzvAc.js` 与 `dist/index.html` 资产清单一致，内容含 `text-ink-muted max-w-md`×1、`bg-primary-400 animate-bounce`×1、`text-ink-muted cursor-pointer`×1，`text-ink-faint max-w-md` 与 `bg-blue-400 animate-bounce` 均 0；扰动版 `index-CsOhWdO1.js` 五项全部反向；恢复后 `INDEX_MATCH` 且逐一复核 |
+| Playwright（Ingress） | **185/185 通过**（182 + 新增 3 例），恢复后全量再跑仍 185/185；既有 Applications 失败态/空态、Storage、Ops Config、Toast 的 role 计数与视觉基线均未退化 |
+| 真实页面护栏 `/tmp/b110-verify.mjs` | **38/38**：U1 深浅色 × 390/1600 空态 16 项（0 低对比/0 faint/图标隐藏/操作可用/几何/无 role 回归）；U2 浅/深加载边界 8 项（`aria-busy`、9 骨架、0 `role=status`、加载完成移除）；U3 浅/深懒回退 8 项（忙碌语义、3 个 `primary` 装饰点、0 低对比、chunk 到达后消失）；U4 浅/深兜底页 6 项（`role=alert`、摘要 4.76/5.71、danger/primary 语义色与焦点环、几何） |
+| 回归护栏（31 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 4 个产品文件后分别用 `git show HEAD:<path>` 精确退回上一批实现
+（保留 3 个新用例），严格重建 + 重新部署，抓入口确认 `index-CsOhWdO1.js` 上线：
+
+- 护栏 **20/38（18 项失败）**：U1 四组复现 `bad:[2.56]`/`[3.07]`、
+  `desc:text-sm text-ink-faint max-w-md` 与图标无 `aria-hidden`；
+  U2 两组 `busy:null`；U3 两组 `text-ink-faint` 的 `Loading...`
+  `bad:[2.45]`/`[3.75]` 与三个 `bg-blue-*` 未隐藏装饰点；
+  U4 两组 `role:null`/`alerts:0`/`faint:1`/摘要 2.56/3.07 与
+  `bg-red-50`/`text-red-500`/`bg-blue-600`。通过的 20 项是几何、骨架数量、
+  操作按钮、加载完成移除、无 `role=status` 与「无页面异常」等按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 38/38、Playwright **185/185**、入口 `index-vJtEzvAc.js`
+  五个差异标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 空态用例第一版 `empty.locator('i')` 命中两个图标（空态图标 + `Create App` 按钮图标）
+  触发 strict mode；改成 `.first()`，不改产品实现。
+- ErrorBoundary 用例忘了设 390px 视口，量到默认 1280px 的 `scrollWidth`；
+  显式 `setViewportSize({width:390,height:950})` 后通过。
+- 护栏 U3 第一版用 `div.min-h-\\[200px\\]` 转义选择器，Playwright 解析失败而超时；
+  改为无特殊字符的 `div.flex.flex-col.items-center.justify-center.h-full` 后 38/38。
+- 刻意不给 `LazyLoadFallback`/`PageStateBoundary` 加 `role="status"`：
+  第九十九批起的 Toast 护栏按 `[role="status"]`/`[role="alert"]` 计数，
+  新增 role 会污染既有契约；`aria-busy` 足以表达忙碌态，护栏 U2/U3 明确断言
+  `status === 0`，U4 断言 `alerts === 1`（只有兜底页是 alert）。
+- 31 个历史护栏串行超过前台上限，转入后台等 `completed` 通知并核对 31 行
+  SUMMARY 后才开始扰动，未与负向部署交叉。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.831GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `EmptyState` 的 `icon`/`iconBg`/`title`/`description`/`action`/`size` 与
+  `className` API、`PageStateBoundary` 的 loading/empty 判定与自定义骨架/空态、
+  `ErrorBoundary.getDerivedStateFromError`/`componentDidCatch`/`handleReload`、
+  懒块与 Suspense 结构均未改；只补语义与小字/状态色收敛。
+- `Loading...` 英文文案与错误详情 `<details>` 内容保持原样；
+  没有新增 API、数据源或功能，Tempo 兼容端点与全站应用筛选契约未动。

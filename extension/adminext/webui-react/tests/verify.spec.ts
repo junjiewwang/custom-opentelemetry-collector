@@ -6466,3 +6466,107 @@ test('规则编辑器上下文面板深浅色语义色', async ({ page }) => {
     }
   }
 });
+
+/** 全站状态族共用的对比度口径（相对最近的不透明祖先背景）。 */
+const STATE_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  return [...document.querySelectorAll('h1,h2,h3,p,span,div,button,summary,pre')]
+    .filter(e => (e.textContent || '').trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/** 空态与加载边界：小字达 AA、图标装饰化、骨架可播报忙碌态。 */
+test('共享空态与加载边界达 AA', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      let delay = true;
+      await page.route('**/api/v2/apps**', async route => {
+        if (delay) await new Promise(r => setTimeout(r, 1200));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '{"apps":[],"total":0}' });
+      });
+      await page.goto('/ui/apps');
+      const loading = page.locator('[data-slot="page-state-loading"]');
+      await expect(loading).toHaveAttribute('aria-busy', 'true');
+      expect(await loading.locator('.skeleton-shimmer').count()).toBeGreaterThanOrEqual(9);
+      delay = false;
+      await expect(page.getByText('No Applications Found')).toBeVisible({ timeout: 10_000 });
+      await expect(loading).toHaveCount(0);
+      const empty = page.locator('div.flex.flex-col.items-center.justify-center.text-center').first();
+      expect(await empty.locator('[class*="text-ink-faint"]').count()).toBe(0);
+      expect(await empty.locator('i').first().getAttribute('aria-hidden')).toBe('true');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect(page.getByRole('button', { name: /Create App/ }).first()).toBeVisible();
+      await page.unroute('**/api/v2/apps**');
+    }
+  }
+});
+
+/** 懒加载回退：忙碌语义、语义色与装饰点隐藏。 */
+test('共享懒加载回退语义与深浅色', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.route('**/assets/TracesPage-*.js', async route => {
+      await new Promise(r => setTimeout(r, 1400));
+      await route.continue();
+    });
+    await page.goto('/ui/traces');
+    const fallback = page.locator('div.min-h-\\[200px\\]');
+    await expect(fallback).toHaveAttribute('aria-busy', 'true');
+    expect(await fallback.getByText('Loading...').getAttribute('class')).toContain('text-ink-muted');
+    const dots = await fallback.locator('span.animate-bounce').evaluateAll(els => els.map(e => ({
+      hidden: e.getAttribute('aria-hidden'), cls: e.className })));
+    expect(dots).toHaveLength(3);
+    expect(dots.every(d => d.hidden === 'true' && d.cls.includes('bg-primary-'))).toBe(true);
+    expect(await page.evaluate(STATE_CONTRAST), `dark=${dark}`).toEqual([]);
+    await expect(fallback).toHaveCount(0, { timeout: 12_000 });
+    await page.unroute('**/assets/TracesPage-*.js');
+  }
+});
+
+/** ErrorBoundary 兜底页：可播报、语义色与小字达 AA。 */
+test('共享 ErrorBoundary 播报与语义色', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 950 });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+      ? route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"app_id":"app-1","services":[{"service_name":"svc-1","instance_count":2}],"total":1}' })
+      : route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"apps":[{"id":"app-1","name":"acme","service_count":1}],"total":1}' }));
+    await page.route('**/api/v2/instances**', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/api/v2/instrumentation/rules**', route => route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ rules: [{ rule_id: 'rule-1',
+        rule_name: 'bad-shape', enabled: true, match: {}, actions: {} }], total: 1 }) }));
+    await page.goto('/ui/instrumentation');
+    const card = page.locator('[role="alert"]').filter({ hasText: '页面加载失败' });
+    await expect(card).toBeVisible({ timeout: 12_000 });
+    expect(await card.locator('[class*="text-ink-faint"]').count()).toBe(0);
+    expect(await card.locator('i[aria-hidden="true"]').count()).toBeGreaterThanOrEqual(2);
+    const iconBg = await card.locator('div.rounded-full').first().getAttribute('class');
+    expect(iconBg).toContain('bg-danger-50');
+    expect(iconBg).toContain('dark:bg-danger-900/30');
+    expect(await card.getByRole('button', { name: '重新加载' }).getAttribute('class')).toContain('bg-primary-600');
+    expect(await page.evaluate(STATE_CONTRAST), `dark=${dark}`).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.unroute('**/api/v2/apps**');
+    await page.unroute('**/api/v2/instances**');
+    await page.unroute('**/api/v2/instrumentation/rules**');
+  }
+});

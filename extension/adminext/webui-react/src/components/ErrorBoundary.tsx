@@ -38,25 +38,25 @@ export default class ErrorBoundary extends Component<Props, State> {
 
     return (
       <div className="min-h-screen flex items-center justify-center bg-canvas p-6">
-        <div className="max-w-lg w-full bg-surface rounded-xl shadow-sm border border-line p-8 text-center">
-          <div className="w-14 h-14 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-4">
-            <i className="fas fa-triangle-exclamation text-red-500 text-xl" />
+        <div role="alert" className="max-w-lg w-full bg-surface rounded-xl shadow-sm border border-line p-8 text-center">
+          <div className="w-14 h-14 rounded-full bg-danger-50 dark:bg-danger-900/30 flex items-center justify-center mx-auto mb-4">
+            <i aria-hidden="true" className="fas fa-triangle-exclamation text-danger-600 dark:text-danger-300 text-xl" />
           </div>
           <h1 className="text-lg font-semibold text-ink mb-2">页面加载失败</h1>
           <p className="text-sm text-ink-muted mb-6">
             渲染过程中发生异常，可尝试重新加载页面。若问题持续，请查看浏览器控制台。
           </p>
           <details className="text-left mb-6">
-            <summary className="text-xs text-ink-faint cursor-pointer">错误详情</summary>
+            <summary className="text-xs text-ink-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded">错误详情</summary>
             <pre className="mt-2 p-3 bg-canvas rounded text-xs text-ink-soft overflow-auto whitespace-pre-wrap">
               {error.message}
             </pre>
           </details>
           <button
             onClick={this.handleReload}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition text-sm"
+            className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-300"
           >
-            <i className="fas fa-sync-alt mr-2" />
+            <i aria-hidden="true" className="fas fa-sync-alt mr-2" />
             重新加载
           </button>
         </div>
