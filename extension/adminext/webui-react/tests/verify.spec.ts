@@ -8812,3 +8812,182 @@ test('Metrics 面板编辑器组合框语义与小字回归', async ({ page }) =
     }
   }
 });
+
+/** 临时筛选栏夹具：label 名/取值固定，可切换取值请求延迟。 */
+async function mockVariableBar(page: Page, state: { delayValues?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["metric-a","metric-b"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/values')) {
+      if (state.delayValues) await new Promise(r => setTimeout(r, 900));
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"data":["vm-self","customcol"]}' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["job","env"]}' });
+  });
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60000), value: 1 }, { timeUnixMilli: String(now), value: 2 }] },
+    ] }) });
+  });
+}
+const VARIABLE_BAR_STATE = () => {
+  const bar = document.querySelector('[data-slot="metric-variable-bar"]');
+  if (!bar) return { none: true };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const ratio = (a: string, b: string) => {
+    const [x, y] = [lum(parse(a)!), lum(parse(b)!)].sort((p, q) => q - p);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2);
+  };
+  const toggle = bar.querySelector('[data-slot="metric-adhoc-toggle"]');
+  const editor = bar.querySelector('[data-slot="metric-adhoc-editor"]');
+  const chips = [...bar.querySelectorAll('[data-slot="metric-adhoc-chip"]')];
+  return {
+    label: bar.getAttribute('aria-label'), roles: bar.querySelectorAll('[role="group"]').length,
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(bar.innerHTML.match(hardRe) || [])],
+    faint: bar.querySelectorAll('[class*="text-ink-faint"]').length,
+    toggle: toggle ? { expanded: toggle.getAttribute('aria-expanded'),
+      controls: toggle.getAttribute('aria-controls'), ring: toggle.className.includes('focus-visible:ring-primary-500') } : null,
+    editor: editor ? { id: editor.id, label: editor.getAttribute('aria-label'),
+      busy: editor.getAttribute('aria-busy') } : null,
+    selects: editor ? [...editor.querySelectorAll('select')].map(e => ({ slot: e.getAttribute('data-slot'),
+      label: e.getAttribute('aria-label'), ring: e.className.includes('focus-visible:ring-primary-500'),
+      busy: e.getAttribute('aria-busy'),
+      options: [...e.querySelectorAll('option')].map(o => o.textContent?.trim()) })) : [],
+    add: editor?.querySelector('[data-slot="metric-adhoc-add"]') ? {
+      disabled: (editor.querySelector('[data-slot="metric-adhoc-add"]') as HTMLButtonElement).disabled,
+      ring: editor.querySelector('[data-slot="metric-adhoc-add"]')!.className.includes('focus-visible:ring-primary-500') } : null,
+    chips: chips.map(e => {
+      const r = e.querySelector('[data-slot="metric-adhoc-remove"]');
+      const fg = getComputedStyle(e).color, bg = getComputedStyle(e).backgroundColor;
+      return { t: e.textContent?.trim(), cls: e.className, textRatio: ratio(fg, bg),
+        remove: r ? { label: r.getAttribute('aria-label'), ratio: ratio(getComputedStyle(r).color, bg),
+          ring: r.className.includes('focus-visible:ring-primary-500'),
+          iconHidden: r.querySelector('i')?.getAttribute('aria-hidden') } : null };
+    }),
+    iconsHidden: [...bar.querySelectorAll('i')].every(e => e.getAttribute('aria-hidden') === 'true'),
+    active: document.activeElement?.getAttribute('data-slot'),
+  };
+};
+
+/** Filters 栏：分组/编辑器关联、焦点环、Escape 与关闭后的焦点归还。 */
+test('Metrics 临时筛选栏语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockVariableBar(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      const bar = page.locator('[data-slot="metric-variable-bar"]');
+      await expect(bar).toBeVisible();
+      let s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.label, `dark=${dark} width=${width}`).toBe('指标临时筛选');
+      expect(s.roles).toBe(0);
+      expect(s.toggle?.expanded).toBe('false');
+      expect(s.toggle?.controls).toBeNull();
+      expect(s.toggle?.ring).toBe(true);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+      const editor = page.locator('[data-slot="metric-adhoc-editor"]');
+      await expect(editor).toBeVisible();
+      s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.roles).toBe(1);
+      expect(s.editor?.label).toBe('添加临时筛选');
+      expect(s.toggle?.expanded).toBe('true');
+      expect(s.toggle?.controls).toBe(s.editor?.id);
+      expect(s.selects.length).toBe(3);
+      expect(s.selects.every(x => x.label && x.ring)).toBe(true);
+      expect(s.add?.ring).toBe(true);
+      expect(s.add?.disabled).toBe(true);
+      await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+      s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.add?.disabled).toBe(false);
+      await page.keyboard.press('Escape');
+      await expect(editor).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-adhoc-toggle"]')).toBeFocused();
+      s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.toggle?.expanded).toBe('false');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 已选 chip：深浅色 AA、语义色、删除后焦点归还与 URL 状态。 */
+test('Metrics 临时筛选 chip 语义色与删除焦点', async ({ page }) => {
+  await signIn(page);
+  await mockVariableBar(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?filters=job=vm-self,env!=prod');
+      await expect(page.locator('[data-slot="metric-adhoc-chip"]')).toHaveCount(2);
+      let s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.chips.length).toBe(2);
+      expect(s.chips.every(c => c.textRatio >= 4.5 && c.remove.ratio >= 4.5
+        && c.cls.includes('dark:bg-primary-900/30') && c.cls.includes('dark:text-primary-200')
+        && c.remove.ring && c.remove.iconHidden === 'true'
+        && c.remove.label?.startsWith('移除筛选'))).toBe(true);
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-variable-bar"] [data-slot="metric-adhoc-remove"]').first().click();
+      await expect(page.locator('[data-slot="metric-adhoc-chip"]')).toHaveCount(1);
+      await expect(page.locator('[data-slot="metric-adhoc-toggle"]')).toBeFocused();
+      s = await page.evaluate(VARIABLE_BAR_STATE);
+      expect(s.chips[0]?.t).toContain('env != prod');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 候选值加载：忙碌播报、Add 可用性与添加后焦点归还。 */
+test('Metrics 临时筛选候选值忙碌态与添加回归', async ({ page }) => {
+  await signIn(page);
+  const state: { delayValues?: boolean } = { delayValues: true };
+  await mockVariableBar(page, state);
+  await page.setViewportSize({ width: 390, height: 950 });
+  await page.goto('/ui/metrics');
+  await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+  await page.locator('[data-slot="metric-adhoc-key"]').selectOption('job');
+  let s = await page.evaluate(VARIABLE_BAR_STATE);
+  expect(s.editor?.busy).toBe('true');
+  expect(s.selects.find(x => x.slot === 'metric-adhoc-value')?.busy).toBe('true');
+  expect(s.selects.find(x => x.slot === 'metric-adhoc-value')?.options[0]).toBe('加载候选值…');
+  expect(s.add?.disabled).toBe(true);
+  await expect.poll(async () => (await page.evaluate(VARIABLE_BAR_STATE)).editor?.busy, { timeout: 10_000 }).toBeNull();
+  s = await page.evaluate(VARIABLE_BAR_STATE);
+  expect(s.selects.find(x => x.slot === 'metric-adhoc-value')?.options).toContain('vm-self');
+  await page.locator('[data-slot="metric-adhoc-value"]').selectOption('vm-self');
+  s = await page.evaluate(VARIABLE_BAR_STATE);
+  expect(s.add?.disabled).toBe(false);
+  await page.locator('[data-slot="metric-adhoc-add"]').click();
+  await expect(page).toHaveURL(/filters=job(%3D|=)vm-self/);
+  await expect(page.locator('[data-slot="metric-adhoc-chip"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="metric-adhoc-editor"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-adhoc-toggle"]')).toBeFocused();
+  s = await page.evaluate(VARIABLE_BAR_STATE);
+  expect(s.hard).toEqual([]);
+  expect(s.faint).toBe(0);
+  await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+});

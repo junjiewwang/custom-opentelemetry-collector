@@ -8982,3 +8982,114 @@ tags-invalid/empty-tags 共 28 态，按视口量计算色、对比度、ARIA、
   终端/Sidebar/Sidebar 反色形态仍按既有边界保留；本批没有引入新色阶。
 - 79 批已收敛的 Query 页几何与 9–11px 小字、110 批共享下拉组合框未再改动；
   本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。
+
+## 第一百一十九批：Metrics 临时筛选栏的 chip 语义、忙碌态与键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 `/ui/metrics` 顶部的 ad hoc 变量栏
+（`src/features/metrics/components/MetricVariableBar.tsx`；文档此前只在功能落地时提及 1 次，
+79/118 批处理的是 Query 页几何与指标名组合框，这个 `Filters` 栏从未量过 ARIA/键盘/小字）。
+在真实 Ingress 用受控 label 名/取值夹具（可切换取值请求延迟、URL 预置两个筛选）跑
+`/tmp/b124-audit.mjs`：深浅色 × 390/1600 × idle/chips/open/selected/loading/added 共 24 态，
+按视口量计算色、对比度、ARIA、焦点与几何。改动前的证据：
+
+- 两个已选 chip 在深色仍是浅色 `bg-primary-50`/`border-primary-200`/`text-primary-700`；
+  删除图标 `text-primary-400` 在 chip 底色上只有 **2.34**（深浅色同值，且是纯图标按钮，
+  叶节点口径会漏掉，专门按计算色补量），深色 chip 文字 6.16 但底色串味。
+- `aria-expanded` 已有，但 toggle 无 `aria-controls`、编辑器无 `id`/`role`/可访问名；
+  变量栏无 `role="group"`；三个 `<select>`/Add/删除按钮/toggle 全无
+  `focus-visible:ring-primary-500`；装饰 `<i>` 无 `aria-hidden`。
+- 取值接口加载中只有空 `value...` 选项，编辑器/取值框无 `aria-busy`、
+  Add 始终可点却静默 no-op；Escape 不关闭编辑器；添加成功与删除 chip 后焦点丢给
+  `<body>`；`added` 态 `active.slot=null`，`chips` 与 `open` 态同样没有焦点归还。
+
+### 改动
+
+- `src/features/metrics/components/MetricVariableBar.tsx`：变量栏补
+  `role="group" aria-label="指标临时筛选"`，编辑器用 `useId` 补
+  `id`/`role="group"`/`aria-label="添加临时筛选"`，toggle 补 `aria-controls`；
+  统一 `FOCUS_RING` 常量给 toggle/三个 select/Add/删除按钮，装饰图标 `aria-hidden`。
+- chip 补 `dark:border-primary-700 dark:bg-primary-900/30 dark:text-primary-200`，
+  删除图标改 `text-primary-700 dark:text-primary-200`（+ 深色 hover），
+  实测删除图标对比度 2.34→浅色 **6.16**/深色 **7.29**，chip 文字深色 7.29。
+- 取值请求引入 `valuesLoading`：`aria-busy` 落在编辑器与取值 `<select>`、
+  占位选项显示「加载候选值…」、Add 在 `!key || !value || valuesLoading` 时 `disabled`，
+  不再静默 no-op。
+- Escape 关闭编辑器并归还焦点到 toggle（事件挂在整个变量栏上，焦点在 toggle
+  或任一 select 都能生效，且 `stopPropagation` 不误关外层弹层）；添加成功与
+  删除 chip 后同样 rAF 归还焦点；取消清理草稿状态。
+- `tests/verify.spec.ts`：新增 3 例（临时筛选栏语义与键盘边界、chip 语义色与删除焦点、
+  候选值忙碌态与添加回归），共 **227** 例；配套
+  `mockVariableBar`/`VARIABLE_BAR_STATE` 独立夹具，未改既有 Filters 交互用例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向两次（含护栏暴露缺陷后的修正）、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-uGQuQf1s.js`（`7f25f891…`）+ `index-DsmWr8F5.css`（`500cb45f…`）、入口 HTML `7ae5ef87…`；组件在懒块 `MetricsPage-CNQyvSEV.js`（`065ba705…`），入口与懒块都和 Ingress 取回逐字节 sha256 一致；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard=0`、`faint=0`、文本低对比 0、`errors=0`、`wide=0`；chip 删除图标 2.34→6.16/7.29、深色 chip 改深色语义族；展开态 `role=group` 0→1、`aria-controls` 指向编辑器 id、三个 select 与 Add/删除按钮焦点环到位；loading 态 `aria-busy=true`、`加载候选值…`、Add disabled；added 态焦点回到 toggle |
+| Playwright（Ingress） | **227/227 通过**（224 + 新增 3 例），既有 Filters 写 URL/面板请求、不等操作符、预览网格、118 批组合框等用例未退化；恢复后全量再跑仍 227/227 |
+| 真实页面护栏 `/tmp/b124-verify.mjs` | **192/192**：深浅色 × 390/1600 × idle/chips/open/selected/loading/added/escape/remove 共 32 组，每组 4 项基线（令牌/AA 含 chip 与删除图标计算色、几何、图标装饰化、分组与焦点环）+ 展开/关联编辑器、控件与忙碌态、加载/就绪、关闭/删除后焦点归还等状态断言 |
+| 回归护栏（45 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 118 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 118 批字节一致：
+
+- 扰动入口 `index-dxxKf6_U.js`（`ce405f10…`）+ `index-CUZGh8Ix.css`（`e0d151dc…`）、
+  懒块 `MetricsPage-B7RDMWE4.js`（`9df1519f…`），与 118 批正向字节完全相同；
+  入口 HTML `d893226d…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **60/192（132 FAIL，有完整 SUMMARY）**：`barLabel=null`、变量栏无
+  `role=group`、toggle 无 `aria-controls`/焦点环、编辑器无 `id`/`role`/可访问名、
+  三个 select 与 Add/删除按钮无焦点环、装饰图标 `aria-hidden=null`；
+  chip 删除图标仍是 **2.34**、无深色变体；loading 态 `aria-busy=null`、
+  取值只有 `value...`、Add 未禁用；Escape/添加/删除态焦点不归还。
+  60 项 PASS 都是扰动版本来就满足的既有能力（几何、文本 AA、页面异常等），
+  未当作修复证据。
+- 定向 e2e **3 failed**：栏语义（`指标临时筛选`/`aria-controls`/`aria-busy` 断言）、
+  chip 语义色（`dark=false width=390`）、候选值忙碌态与添加回归。
+- 恢复后入口/CSS/HTML 与懒块 sha256 全部与正向一致，护栏 **192/192**、
+  Playwright **227/227**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计脚本首版 `children.length===0` 的叶节点口径漏掉了纯图标删除按钮；
+  补 `getComputedStyle` 直接量 chip 与删除按钮前景/底色并在分析代码里算 WCAG 比值，
+  才拿到 2.34 的真实缺陷，没有靠扩大口径掩盖。
+- 护栏首版 `STATE` 里写坏了属性选择器（`[data-slot="metric-adhoc-remove']`），
+  `page.evaluate` 报 `SyntaxError: missing ) after argument list`、0 项结果；
+  修正选择器后完整 32 组。
+- **护栏正向暴露了一个真实产品缺陷**：首版 184/192，Escape 的 8 项失败是因为
+  事件只挂在编辑器 div 上，而键盘焦点还在 toggle。把 `onKeyDown` 上移到整个变量栏
+  （保持 `stopPropagation`）后严格重建/重新部署，192/192；这一版没有放宽断言。
+- 45 个历史护栏串行转后台执行、核对 45 行后才开始扰动；`b82` 本轮 2/3 仍是
+  `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+  负向版护栏与定向 e2e 都完整跑完，无工具超时/无 SUMMARY 的情况。
+- 审计/护栏用 `useUrlState` 的 `filters=` 预置两个 chip；`added` 态用不预置 URL
+  的真实添加路径，避免把「URL 还原」当成「点击添加」的证据；两个版本口径一致。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛临时筛选栏自身：chip 深色语义色与删除图标 AA、分组/编辑器关联、
+  焦点环与图标装饰化、候选值忙碌播报、Add 可用性、Escape/添加/删除的焦点归还；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `filters=key=value,key!=value` 编解码、`labels`/`labelNot` 拆分、
+  去重规则、`/metrics/labels/{key}/values` 取值与三个 `<select>` 的既有可访问名保持原样。
+- 既有英文文案（`Filters`/`Add filter`/`Add`/`label...`/`value...`）、
+  `metric-adhoc-*` data-slot、共享 `ui/*` 组件，以及终端/Sidebar/SearchableSelect
+  反色形态仍按既有边界保留；本批没有引入新色阶。
+- 118 批刚收敛的 `MetricNameCombobox`、79 批 Query 页几何与 9–11px 小字未再改动；
+  本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。
