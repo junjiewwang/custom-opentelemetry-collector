@@ -7620,3 +7620,214 @@ test('Trace Compare 失败与重开键盘回归', async ({ page }) => {
   }
   expect(errors).toEqual([]);
 });
+
+// ============================================================================
+// 第一百一十三批：规则编辑器弹层的语义令牌、校验播报与键盘精细打磨
+// ============================================================================
+
+const EDITOR_LONG = 'L'.repeat(110);
+const EDITOR_AGENTS = { instances: [
+  { agent_id: 'agent-online-' + EDITOR_LONG, service_name: 'svc-1', hostname: 'host-1',
+    ip: '10.0.0.7', version: '1.2.3', status: { state: 'online' } },
+  { agent_id: 'agent-offline-' + EDITOR_LONG, service_name: 'svc-1', hostname: 'host-2',
+    ip: '10.0.0.8', version: '1.2.3', status: { state: 'offline' } },
+] };
+
+/** 在既有规则夹具之上补两条受控实例，供 instance 作用域与状态色使用。 */
+async function mockEditorFlow(page: Page) {
+  await mockRuleEditor(page);
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify(EDITOR_AGENTS) }));
+}
+
+const EDITOR_STATE = () => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) return null;
+  const html = d.innerHTML;
+  const clone = d.cloneNode(true) as HTMLElement;
+  (clone.querySelector('[class*="bg-blue-50/70"]') || clone.querySelector('[class*="bg-primary-50/70"]'))?.remove();
+  const panel = d.querySelector('[class*="bg-blue-50/70"]');
+  const controls = [...d.querySelectorAll('input,select,textarea')];
+  const buttons = [...d.querySelectorAll('button')];
+  const wide = [...d.querySelectorAll('*')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2 && (() => {
+      let n: Element | null = e;
+      while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+      return true;
+    })();
+  }).length;
+  const region = d.querySelector('[role="region"][tabindex="0"]');
+  return {
+    sw: document.documentElement.scrollWidth, iw: innerWidth, wide,
+    hard: (html.match(/(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald)-\d+|\btext-ink-faint\b/g) || []),
+    hardOutside: (clone.innerHTML.match(/(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald)-\d+|\btext-ink-faint\b/g) || []),
+    faint: d.querySelectorAll('[class*="text-ink-faint"]').length,
+    panel: panel ? { color: getComputedStyle(panel).color, bg: getComputedStyle(panel).backgroundColor,
+      cls: panel.className, sep: [...panel.querySelectorAll('span')].some(x => x.getAttribute('aria-hidden') === 'true') } : null,
+    rings: controls.filter(e => (e.className || '').includes('focus:ring-primary-500')
+      || (e.className || '').includes('focus-visible:ring-primary-500')).length,
+    controls: controls.length,
+    buttons: buttons.map(e => ({ t: e.textContent.trim(), ring: e.className.includes('focus-visible:ring-primary-500') })),
+    required: controls.filter(e => e.getAttribute('aria-required') === 'true').map(e => e.id),
+    invalid: controls.filter(e => e.getAttribute('aria-invalid') === 'true').map(e => ({
+      id: e.id, described: e.getAttribute('aria-describedby') })),
+    alerts: [...d.querySelectorAll('[role="alert"]')].map(e => ({ id: e.id, t: e.textContent.trim() })),
+    group: d.querySelectorAll('[role="group"][aria-labelledby="rule-target-instances-title"]').length,
+    region: region ? { id: region.id, labelled: region.getAttribute('aria-labelledby'),
+      described: region.getAttribute('aria-describedby'), ti: region.getAttribute('tabindex'),
+      ring: region.className.includes('focus-visible:ring-primary-500') } : null,
+    accents: controls.filter(e => (e.className || '').includes('accent-primary-600')).length,
+    status: [...d.querySelectorAll('span')].filter(e => /^(online|offline)$/.test(e.textContent.trim()))
+      .map(e => ({ t: e.textContent.trim(), cls: e.className })),
+    active: { tag: document.activeElement?.tagName, id: document.activeElement?.id,
+      inDialog: !!document.activeElement?.closest('[role="dialog"]') },
+    busy: d.querySelectorAll('[aria-busy]').length,
+    bodyOverflow: document.body.style.overflow,
+  };
+};
+
+const EDITOR_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const d = document.querySelector('[role="dialog"]')!;
+  return [...d.querySelectorAll('h3,h4,p,span,div,button,label,input,select,textarea,i')]
+    .filter(e => ((e.textContent || '').trim() || e.tagName === 'INPUT') && e.children.length === 0
+      && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return +( (x + 0.05) / (y + 0.05)).toFixed(2); })
+    .filter(r => r < 4.5);
+};
+
+/** 表单页语义令牌、小字 AA 与实例作用域的 group/region/键盘边界。 */
+test('规则编辑器语义令牌与实例作用域键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockEditorFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instrumentation');
+      const { dialog } = await openRuleModal(page);
+      const s = await page.evaluate(EDITOR_STATE);
+      expect(s, `state dark=${dark} width=${width}`).not.toBeNull();
+      expect(s!.sw).toBeLessThanOrEqual(width);
+      expect(s!.wide).toBe(0);
+      expect(s!.hard, `hard dark=${dark} width=${width}`).toEqual(['bg-blue-50']);
+      expect(s!.hardOutside).toEqual([]);
+      expect(s!.faint).toBe(0);
+      expect(s!.panel?.color).toBe(dark ? 'rgb(191, 219, 254)' : 'rgb(29, 78, 216)');
+      expect(s!.panel?.bg).toBe(dark ? 'rgba(30, 58, 138, 0.3)' : 'rgba(239, 246, 255, 0.7)');
+      expect(s!.panel?.cls).toContain('dark:bg-primary-900/30');
+      expect(s!.panel?.sep).toBe(true);
+      expect(s!.rings).toBe(s!.controls); // 表单控件用语义 focus ring，checkbox 用 accent + focus-visible
+      expect(s!.buttons.filter(x => x.ring).length).toBe(s!.buttons.length);
+      expect(s!.required).toEqual(['rule-class-name', 'rule-method-name']);
+      expect(s!.accents).toBe(1);
+      expect(s!.busy).toBe(0);
+      expect(s!.active.inDialog).toBe(true);
+      expect(s!.bodyOverflow).toBe('hidden');
+      expect(await page.evaluate(EDITOR_CONTRAST), `AA dark=${dark} width=${width}`).toEqual([]);
+      const scope = dialog.locator('label').filter({ hasText: 'Scope' }).locator('select');
+      await scope.selectOption('instance');
+      await expect(dialog.locator('#rule-target-instances')).toBeVisible();
+      const t = await page.evaluate(EDITOR_STATE);
+      expect(t!.group).toBe(1);
+      expect(t!.region).toEqual({ id: 'rule-target-instances', labelled: 'rule-target-instances-title',
+        described: 'rule-target-instances-hint', ti: '0', ring: true });
+      expect(t!.accents).toBe(3);
+      expect(t!.status.map(x => x.cls).sort()).toEqual(['text-ink-muted', 'text-success-700 dark:text-success-300']);
+      expect(await page.evaluate(EDITOR_CONTRAST), `AA instance dark=${dark} width=${width}`).toEqual([]);
+      expect(t!.sw).toBeLessThanOrEqual(width);
+      expect(t!.wide).toBe(0);
+      await dialog.locator('#rule-target-instances').focus();
+      await expect(dialog.locator('#rule-target-instances')).toBeFocused();
+    }
+  }
+});
+
+/** 三种校验失败都播报、标注并把焦点送到出错控件，恢复后清洁。 */
+test('规则编辑器校验播报、字段标注与焦点送回', async ({ page }) => {
+  await signIn(page);
+  await mockEditorFlow(page);
+  // 只挡住最后的真实创建请求，让弹层保持打开以便核对校验态已清理。
+  await page.route('**/api/v2/instrumentation/rules**', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"blocked"}' })
+    : route.fallback());
+  for (const width of [390, 1600]) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.goto('/ui/instrumentation');
+    const { dialog } = await openRuleModal(page);
+    const submit = dialog.locator('button').filter({ hasText: 'Create Rule' });
+    await submit.click();
+    const alert = dialog.locator('[role="alert"]');
+    await expect(alert).toContainText('请输入类名。');
+    await expect(dialog.locator('#rule-class-name')).toBeFocused();
+    let s = await page.evaluate(EDITOR_STATE);
+    expect(s!.alerts).toEqual([{ id: 'rule-editor-error', t: '请输入类名。' }]);
+    expect(s!.invalid).toEqual([{ id: 'rule-class-name', described: 'rule-editor-error' }]);
+    expect(await page.evaluate(EDITOR_CONTRAST)).toEqual([]);
+    await dialog.locator('#rule-class-name').fill('com.example.OrderService');
+    await submit.click();
+    await expect(alert).toContainText('请输入方法名。');
+    await expect(dialog.locator('#rule-method-name')).toBeFocused();
+    s = await page.evaluate(EDITOR_STATE);
+    expect(s!.invalid).toEqual([{ id: 'rule-method-name', described: 'rule-editor-error' }]);
+    await dialog.locator('#rule-method-name').fill('createOrder');
+    const scope = dialog.locator('label').filter({ hasText: 'Scope' }).locator('select');
+    await scope.selectOption('instance');
+    await submit.click();
+    await expect(alert).toContainText('实例级规则至少需要选择一个目标实例。');
+    await expect(dialog.locator('#rule-target-instances')).toBeFocused();
+    s = await page.evaluate(EDITOR_STATE);
+    expect(s!.region?.described).toBe('rule-editor-error');
+    expect(s!.invalid).toEqual([]);
+    expect(await page.evaluate(EDITOR_CONTRAST)).toEqual([]);
+    const checkbox = dialog.locator('#rule-target-instances input[type="checkbox"]').first();
+    await checkbox.check();
+    await expect(dialog.getByText('1 selected')).toBeVisible();
+    await submit.click();
+    s = await page.evaluate(EDITOR_STATE);
+    expect(s!.alerts, `alerts width=${width}`).toEqual([]);
+    expect(s!.region?.described).toBe('rule-target-instances-hint');
+    expect(s!.hardOutside).toEqual([]);
+  }
+});
+
+/** Escape/Tab 与状态色回归：关闭归还焦点、无页面异常、深浅色几何稳定。 */
+test('规则编辑器关闭键盘回归与目标状态语义色', async ({ page }) => {
+  await signIn(page);
+  await mockEditorFlow(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.setViewportSize({ width: 390, height: 950 });
+    await page.goto('/ui/instrumentation');
+    const { trigger, dialog } = await openRuleModal(page);
+    const scope = dialog.locator('label').filter({ hasText: 'Scope' }).locator('select');
+    await scope.selectOption('instance');
+    const checkbox = dialog.locator('#rule-target-instances input[type="checkbox"]').first();
+    await checkbox.focus();
+    await page.keyboard.press('Space');
+    await expect(dialog.getByText('1 selected')).toBeVisible();
+    const s = await page.evaluate(EDITOR_STATE);
+    expect(s!.sw).toBeLessThanOrEqual(390);
+    expect(s!.wide).toBe(0);
+    expect(s!.hardOutside).toEqual([]);
+    expect(s!.status.map(x => x.cls).sort()).toEqual(['text-ink-soft', 'text-success-700 dark:text-success-300']);
+    expect(await page.evaluate(EDITOR_CONTRAST)).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeVisible();
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe('');
+  }
+  expect(errors).toEqual([]);
+});
