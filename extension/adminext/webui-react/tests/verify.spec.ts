@@ -7831,3 +7831,229 @@ test('规则编辑器关闭键盘回归与目标状态语义色', async ({ page 
   }
   expect(errors).toEqual([]);
 });
+
+// ============================================================================
+// 第一百一十四批：App 详情保留策略行 + 设置弹层精细打磨
+// ============================================================================
+
+const RETENTION_FIXTURE = {
+  trace: { value: '168h0m0s', source: 'app', platform_default: '720h0m0s' },
+  metric: { value: '984h0m0s', source: 'app', platform_default: '720h0m0s' },
+  log: { value: '720h0m0s', source: 'platform', platform_default: '720h0m0s' },
+};
+
+/** 受控保留策略夹具；GET 返回三种形态，PUT/DELETE 只回成功，不写真实配置。 */
+async function mockRetentionFlow(page: Page) {
+  await mockApps(page);
+  await page.route('**/api/v2/apps**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v2/apps') return route.fallback();
+    if (path.endsWith('/retention')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify(RETENTION_FIXTURE) });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"message":"ok","success":true}' });
+  });
+}
+
+const RETENTION_STATE = () => {
+  const ds = [...document.querySelectorAll('[role="dialog"]')];
+  const drawer = ds.find(d => (d.getAttribute('aria-label') || '').includes('配置'));
+  const root = drawer || document.querySelector('main') || document.body;
+  const modal = document.querySelector('[data-slot="retention-edit-modal"] > div.relative');
+  const rows = [...root.querySelectorAll('div[role="button"][class*="cursor-pointer"]')].map(e => ({
+    aria: e.getAttribute('aria-label'), ti: e.getAttribute('tabindex'),
+    ring: e.className.includes('focus-visible:ring-primary-500'),
+    reset: e.querySelector('button')?.getAttribute('aria-label') || null,
+    resetRing: e.querySelector('button')?.className.includes('focus-visible:ring-primary-500') || false,
+    bg: getComputedStyle(e).backgroundColor,
+  }));
+  const chips = modal ? [...modal.querySelectorAll('button')].filter(e => /^\d+d$|^自定义$/.test(e.textContent.trim()))
+    .map(e => ({ t: e.textContent.trim(), pressed: e.getAttribute('aria-pressed'),
+      bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color,
+      ring: e.className.includes('focus-visible:ring-primary-500') })) : [];
+  const custom = modal?.querySelector('input[type="number"]') as HTMLInputElement | null;
+  const buttons = [...root.querySelectorAll('button')];
+  const wide = [...root.querySelectorAll('*')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2 && (() => {
+      let n: Element | null = e;
+      while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+      return true;
+    })();
+  }).length;
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return {
+    sw: document.documentElement.scrollWidth, iw: innerWidth, wide,
+    hard: (root.innerHTML.match(hardRe) || []),
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    dialogs: ds.map(d => ({ role: d.getAttribute('role'), modal: d.getAttribute('aria-modal'),
+      label: d.getAttribute('aria-label'), labelledby: d.getAttribute('aria-labelledby') })),
+    title: modal?.getAttribute('aria-labelledby')
+      ? document.getElementById(modal.getAttribute('aria-labelledby')!)?.textContent.trim() : null,
+    busy: modal?.getAttribute('aria-busy') ?? null,
+    groups: root.querySelectorAll('[role="group"]').length,
+    rows, chips,
+    custom: custom ? { id: custom.id, label: custom.getAttribute('aria-label'),
+      invalid: custom.getAttribute('aria-invalid'), described: custom.getAttribute('aria-describedby'),
+      ring: custom.className.includes('focus:ring-primary-500') } : null,
+    alerts: [...document.querySelectorAll('[role="alert"]')].map(e => ({ id: e.id, t: e.textContent.trim() })),
+    buttons: buttons.map(e => ({ t: e.textContent.trim().slice(0, 16), aria: e.getAttribute('aria-label'),
+      ring: e.className.includes('focus-visible:ring-primary-500') })),
+    active: { tag: document.activeElement?.tagName, id: document.activeElement?.id,
+      aria: document.activeElement?.getAttribute('aria-label'),
+      inModal: !!modal?.contains(document.activeElement), inDrawer: !!drawer?.contains(document.activeElement) },
+    bodyOverflow: document.body.style.overflow,
+  };
+};
+
+const RETENTION_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  return [...document.querySelectorAll('[role="dialog"]')].flatMap(d =>
+    [...d.querySelectorAll('span,button,div,p,label,i,h2,h3,h4,code,b,input')]
+      .filter(e => ((e.textContent || '').trim() || e.tagName === 'INPUT') && e.children.length === 0
+        && e.getBoundingClientRect().width > 0)
+      .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+        const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+        return +((x + 0.05) / (y + 0.05)).toFixed(2); }).filter(r => r < 4.5));
+};
+
+/** 抽屉与保留行：语义令牌、可键盘行、AA 与嵌套弹层焦点边界。 */
+test('Applications 保留策略行语义与嵌套弹层键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockRetentionFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/apps');
+      const configure = page.locator('button[aria-label="Configure"]').first();
+      await configure.click();
+      await expect(page.locator('[role="dialog"][aria-label="应用 acme 配置"]')).toBeVisible();
+      await expect(page.locator('[role="dialog"] div[role="button"][class*="cursor-pointer"]')).toHaveCount(3);
+      const s = await page.evaluate(RETENTION_STATE);
+      expect(s.sw, `sw dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.dialogs.length).toBe(1);
+      expect(s.groups).toBe(1);
+      expect(s.rows.length).toBe(3);
+      expect(s.rows.every(r => r.ti === '0' && r.ring && /^设置 (trace|metric|log) 保留策略/.test(r.aria || ''))).toBe(true);
+      expect(s.rows.map(r => r.reset)).toEqual(['重置 trace 保留策略', '重置 metric 保留策略', null]);
+      expect(s.rows.filter(r => r.reset).every(r => r.resetRing)).toBe(true);
+      expect(s.buttons.every(b => b.ring)).toBe(true);
+      await expect.poll(async () => await page.evaluate(RETENTION_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const rows = page.locator('[role="dialog"] div[role="button"][class*="cursor-pointer"]');
+      await rows.first().focus();
+      await page.keyboard.press('Enter');
+      const modal = page.locator('[data-slot="retention-edit-modal"] [role="dialog"]');
+      await expect(modal).toBeVisible();
+      await expect.poll(() => page.evaluate(() => !!document.querySelector('[data-slot="retention-edit-modal"] [role="dialog"]')?.contains(document.activeElement))).toBe(true);
+      const t = await page.evaluate(RETENTION_STATE);
+      expect(t.dialogs.length).toBe(2);
+      expect(t.title).toBe('设置 Trace Retention');
+      expect(t.chips.length).toBe(6);
+      expect(t.chips.filter(c => c.pressed === 'true').length).toBe(1);
+      expect(t.chips.every(c => c.ring)).toBe(true);
+      expect(t.bodyOverflow).toBe('hidden');
+      await expect.poll(async () => await page.evaluate(RETENTION_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      // 嵌套弹层内 Tab 循环，抽屉的 Tab 陷阱不再抢焦点
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        expect(await modal.evaluate(e => e.contains(document.activeElement)), `Tab ${i}`).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(modal).toHaveCount(0);
+      await expect(page.locator('[role="dialog"][aria-label="应用 acme 配置"]')).toBeVisible();
+      await expect(rows.first()).toBeFocused();
+      const u = await page.evaluate(RETENTION_STATE);
+      expect(u.dialogs.length).toBe(1);
+      expect(u.bodyOverflow).toBe('');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    }
+  }
+});
+
+/** 预设/自定义语义、无效值播报与键盘提交恢复。 */
+test('Applications 保留策略预设校验播报与键盘提交', async ({ page }) => {
+  await signIn(page);
+  await mockRetentionFlow(page);
+  for (const width of [390, 1600]) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.goto('/ui/apps');
+    await page.locator('button[aria-label="Configure"]').first().click();
+    const rows = page.locator('[role="dialog"] div[role="button"][class*="cursor-pointer"]');
+    await rows.nth(1).click();
+    const modal = page.locator('[data-slot="retention-edit-modal"] [role="dialog"]');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: '14d' }).click();
+    let s = await page.evaluate(RETENTION_STATE);
+    expect(s.chips.find(c => c.t === '14d')?.pressed).toBe('true');
+    expect(s.chips.filter(c => c.pressed === 'true').length).toBe(1);
+    await expect.poll(async () => (await page.evaluate(RETENTION_STATE)).chips.find(c => c.t === '14d')?.fg,
+      { timeout: 5_000 }).toBe('rgb(255, 255, 255)');
+    await expect.poll(async () => await page.evaluate(RETENTION_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    await modal.getByRole('button', { name: '自定义' }).click();
+    const input = modal.locator('#retention-custom-days');
+    await expect(input).toBeFocused();
+    s = await page.evaluate(RETENTION_STATE);
+    expect(s.chips.find(c => c.t === '自定义')?.pressed).toBe('true');
+    expect(s.custom).toEqual({ id: 'retention-custom-days', label: '自定义保留天数',
+      invalid: null, described: null, ring: true });
+    await modal.getByRole('button', { name: '确定' }).click();
+    await expect(modal.getByRole('alert')).toContainText('请输入大于 0 的天数');
+    await expect(input).toBeFocused();
+    s = await page.evaluate(RETENTION_STATE);
+    expect(s.alerts).toEqual([{ id: 'retention-custom-error', t: '请输入大于 0 的天数' }]);
+    expect(s.custom?.invalid).toBe('true');
+    expect(s.custom?.described).toBe('retention-custom-error');
+    await expect.poll(async () => await page.evaluate(RETENTION_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    await input.fill('42');
+    s = await page.evaluate(RETENTION_STATE);
+    expect(s.alerts).toEqual([]);
+    expect(s.custom?.invalid).toBe(null);
+    await input.press('Enter');
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('[role="dialog"][aria-label="应用 acme 配置"]')).toBeVisible();
+  }
+});
+
+/** 重置按钮不冒泡打开弹层；抽屉 Escape 与焦点归还保持稳定。 */
+test('Applications 保留策略重置不冒泡且抽屉可访问名回归', async ({ page }) => {
+  await signIn(page);
+  await mockRetentionFlow(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.setViewportSize({ width: 390, height: 950 });
+    await page.goto('/ui/apps');
+    const configure = page.locator('button[aria-label="Configure"]').first();
+    await configure.click();
+    const drawer = page.locator('[role="dialog"][aria-label="应用 acme 配置"]');
+    await expect(drawer).toBeVisible();
+    const s = await page.evaluate(RETENTION_STATE);
+    expect(s.buttons.find(b => b.t === '删除应用')).toBeDefined();
+    expect(s.hard).toEqual([]);
+    await drawer.getByRole('button', { name: '重置 trace 保留策略' }).click();
+    await expect(page.locator('[data-slot="retention-edit-modal"]')).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('[role="dialog"] div[role="button"]').length),
+      { timeout: 5_000 }).toBe(3);
+    await expect.poll(async () => await page.evaluate(RETENTION_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    await page.waitForTimeout(350);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    await expect(configure).toBeFocused();
+  }
+  expect(errors).toEqual([]);
+});

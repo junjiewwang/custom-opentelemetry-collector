@@ -54,6 +54,8 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
     prevFocusRef.current = document.activeElement as HTMLElement | null;
     requestAnimationFrame(() => drawerRef.current?.focus());
     const onKey = (e: KeyboardEvent) => {
+      // 抽屉内打开保留策略弹层时，把 Escape/Tab 完整交给嵌套弹层的键盘边界。
+      if (document.querySelector('[data-slot="retention-edit-modal"]')) return;
       if (e.key === 'Escape') { onClose(); return; }
       if (e.key !== 'Tab') return;
       const panel = drawerRef.current;
@@ -97,15 +99,16 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
             <h2 className="text-lg font-bold text-ink">{app.name || app.id}</h2>
             <p className="text-xs text-ink-muted font-mono">{app.id}</p>
           </div>
-          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-canvas cursor-pointer text-ink-faint hover:text-ink-soft">
-            <i className="fas fa-times" />
+          <button onClick={onClose} aria-label="关闭应用配置"
+          className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-canvas cursor-pointer text-ink-muted hover:text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+            <i aria-hidden="true" className="fas fa-times" />
           </button>
         </div>
 
         <div className="px-5 py-4 space-y-5">
           {/* Retention Section */}
-          <div>
-            <h3 className="text-sm font-semibold text-ink-soft mb-3">Retention Policy</h3>
+          <div role="group" aria-labelledby="app-retention-policy-title">
+            <h3 id="app-retention-policy-title" className="text-sm font-semibold text-ink-soft mb-3">Retention Policy</h3>
             {loading ? (
               <div className="space-y-3">
                 {signals.map(s => (<div key={s} className="h-20 bg-canvas rounded-lg animate-pulse" />))}
@@ -141,27 +144,27 @@ export default function AppDetailDrawer({ app, open, onClose, onDelete }: Props)
                     showToast(ok ? 'Token copied' : 'Failed to copy', ok ? 'success' : 'error');
                   });
                 }}
-                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-faint hover:text-sky-600 cursor-pointer text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-muted hover:text-primary-600 cursor-pointer text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 title="Copy Token"
               >
                 <i className="far fa-copy" />
               </button>
               <button
                 onClick={() => setShowToken(s => !s)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-faint hover:text-ink-soft cursor-pointer text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-line text-ink-muted hover:text-ink-soft cursor-pointer text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 title={showToken ? 'Hide' : 'Show'}
               >
                 <i className={`fas ${showToken ? 'fa-eye-slash' : 'fa-eye'}`} />
               </button>
             </div>
-            <p className="text-xs text-ink-faint mt-1">用于 Agent 连接认证，请妥善保管</p>
+            <p className="text-xs text-ink-muted mt-1">用于 Agent 连接认证，请妥善保管</p>
           </div>
 
           {/* Delete */}
           {onDelete && (
             <button
               onClick={() => { onDelete(app.id); onClose(); }}
-              className="w-full py-2 text-sm text-red-600 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+              className="w-full py-2 text-sm text-danger-700 dark:text-danger-300 border border-danger-200 dark:border-danger-800 rounded-lg hover:bg-danger-50 dark:hover:bg-danger-900/30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             >
               删除应用
             </button>
