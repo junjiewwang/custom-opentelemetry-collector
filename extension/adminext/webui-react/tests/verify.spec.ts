@@ -6694,3 +6694,171 @@ test('共享时间选择器装饰图标与弹层回归', async ({ page }) => {
     }
   }
 });
+
+/** Services 详情页签夹具：复用长服务名，叠加实例/配置接口的可切换失败态。 */
+const SERVICE_INSTANCES = { instances: [
+  { agent_id: 'agent-1', service_name: SERVICES_FIXTURE[0]!.service_name, ip: '10.0.0.7',
+    hostname: 'host-1', version: '1.2.3', status: { state: 'online' },
+    start_time: Date.now() - 3600000, last_heartbeat: Date.now() - 10000 },
+  { agent_id: 'agent-2', service_name: SERVICES_FIXTURE[0]!.service_name, ip: '10.0.0.8',
+    hostname: 'host-2', version: '1.2.3', status: { state: 'offline' },
+    start_time: Date.now() - 7200000, last_heartbeat: Date.now() - 600000 },
+] };
+async function mockServiceDetail(page: Page, state: { failInstances?: boolean; failConfig?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/config/services/')) {
+      if (state.failConfig) return route.fulfill({ status: 500, contentType: 'application/json',
+        body: '{"error":"boom-config"}' });
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ config: { version: '3', sampler: { type: 1 } }, reference: { sampler: { type: 1 } } }) });
+    }
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ app_id: 'app-1', services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SERVICES_APPS) });
+  });
+  await page.route('**/api/v2/services**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/instances**', route => state.failInstances
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-instances"}' })
+    : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SERVICE_INSTANCES) }));
+}
+async function openServiceDetail(page: Page, tab: 'info' | 'instances' | 'config') {
+  await page.goto('/ui/services');
+  await expect(page.getByRole('textbox', { name: 'Search services' })).toBeVisible({ timeout: 15_000 });
+  await page.locator('button').filter({ hasText: /service-name-that-is-extremely-long/ }).first().click();
+  if (tab !== 'info') await page.locator(`#service-tab-${tab}`).click();
+}
+
+/** 详情页签：tablist/tabpanel 关联、roving tabIndex 与方向键/Home/End 自动激活。 */
+test('Services 详情页签语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockServiceDetail(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceDetail(page, 'info');
+      const list = page.locator('[role="tablist"][aria-label="服务详情页签"]');
+      await expect(list).toBeVisible();
+      const tabs = page.getByRole('tab');
+      await expect(tabs).toHaveCount(3);
+      for (const id of ['info', 'instances', 'config']) {
+        expect(await page.locator(`#service-tab-${id}`).getAttribute('aria-controls')).toBe('service-detail-panel');
+      }
+      expect(await page.locator('#service-tab-info').getAttribute('aria-selected')).toBe('true');
+      expect(await page.locator('#service-tab-info').getAttribute('tabindex')).toBe('0');
+      expect(await page.locator('#service-tab-instances').getAttribute('aria-label')).toBe('Instances (2)');
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('service-tab-info');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const r = await list.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(r.l).toBeGreaterThanOrEqual(0);
+      expect(r.r).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.locator('#service-tab-info').focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('#service-tab-instances')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#service-tab-instances')).toBeFocused();
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('service-tab-instances');
+      await page.keyboard.press('End');
+      await expect(page.locator('#service-tab-config')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#service-tab-config')).toBeFocused();
+      expect(await page.locator('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe('service-tab-config');
+      await page.keyboard.press('Home');
+      await expect(page.locator('#service-tab-info')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#service-tab-info')).toBeFocused();
+    }
+  }
+});
+
+/** Instances 页签：小字达 AA、语义色收敛、筛选组与失败态就地重试。 */
+test('Services Instances 页签状态小字与失败重试', async ({ page }) => {
+  await signIn(page);
+  const state: { failInstances?: boolean } = {};
+  await mockServiceDetail(page, state);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceDetail(page, 'instances');
+      const group = page.locator('[role="group"][aria-label="实例状态筛选"]');
+      await expect(group).toBeVisible();
+      expect(await group.locator('button[aria-pressed="true"]').count()).toBe(1);
+      const rows = page.locator('main div.bg-canvas.border');
+      await expect(rows).toHaveCount(2);
+      expect(await rows.first().locator('[class*="text-ink-faint"]').count()).toBe(0);
+      expect(await rows.first().locator('[class*="text-gray-"]').count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const box = await rows.first().evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right), sw: e.scrollWidth, cw: e.clientWidth }; });
+      expect(box.l).toBeGreaterThanOrEqual(0);
+      expect(box.r).toBeLessThanOrEqual(width);
+      expect(box.sw).toBeLessThanOrEqual(box.cw);
+      await group.locator('button').nth(1).click();
+      expect(await group.locator('button').nth(1).getAttribute('aria-pressed')).toBe('true');
+      expect(await group.locator('button').nth(1).getAttribute('class')).toContain('text-success-700');
+      await expect(rows).toHaveCount(1);
+      // 按钮 color/background 有 150ms transition，等落定后再测对比度，避免取到过渡中间色。
+      await page.waitForTimeout(350);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} online`).toEqual([]);
+      // 刷新失败：中文语境 + 可播报 + 就地重试，且不伪装成「无实例」。
+      state.failInstances = true;
+      await page.locator('button[aria-label="刷新实例"]').click();
+      const alert = page.locator('[data-slot="service-instances-load-error"] [role="alert"]');
+      await expect(alert).toContainText('实例列表加载失败：boom-instances');
+      await expect(page.locator('[data-slot="page-state-empty"]')).toHaveCount(0);
+      expect(await page.locator('[role="alert"]').filter({ hasText: 'Failed to load instances' }).count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} fail`).toEqual([]);
+      state.failInstances = false;
+      await page.locator('[data-slot="service-instances-load-error"] button').click();
+      await expect(alert).toHaveCount(0);
+      await expect(group).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** Config 页签：底部小字、编辑器可访问名/语法错误关联与加载失败恢复。 */
+test('Services Config 页签编辑器语义与加载失败态', async ({ page }) => {
+  await signIn(page);
+  const state: { failConfig?: boolean } = {};
+  await mockServiceDetail(page, state);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceDetail(page, 'config');
+      const editor = page.getByRole('textbox', { name: '服务配置 JSON 编辑器' });
+      await expect(editor).toBeVisible();
+      expect(await editor.getAttribute('aria-invalid')).toBeNull();
+      expect(await page.locator('[role="tabpanel"] [class*="text-ink-faint"]').count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const box = await editor.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(box.l).toBeGreaterThanOrEqual(0);
+      expect(box.r).toBeLessThanOrEqual(width);
+      await editor.fill('{ bad json');
+      await expect(editor).toHaveAttribute('aria-invalid', 'true');
+      expect(await editor.getAttribute('aria-describedby')).toBe('service-config-json-error');
+      expect(await page.locator('#service-config-json-error').textContent()).toBeTruthy();
+      // 切换服务触发重新加载，注入失败后编辑器禁用并给出就地重试。
+      state.failConfig = true;
+      await page.locator('#service-tab-info').click();
+      await page.locator('#service-tab-config').click();
+      const alert = page.locator('[data-slot="service-config-load-error"] [role="alert"]');
+      await expect(alert).toContainText('服务配置加载失败：boom-config');
+      await expect(editor).toBeDisabled();
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} fail`).toEqual([]);
+      state.failConfig = false;
+      await page.locator('[data-slot="service-config-load-error"] button').click();
+      await expect(alert).toHaveCount(0);
+      await expect(editor).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});

@@ -9,7 +9,7 @@
  *     - Instances：关联实例列表
  */
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
@@ -31,9 +31,15 @@ type DetailTab = 'info' | 'instances' | 'config';
 type InstanceFilter = 'all' | 'has_instances' | 'no_instances';
 
 const FILTER_ITEMS: { label: string; filter: InstanceFilter; icon: string; activeColor: string }[] = [
-  { label: 'All',          filter: 'all',            icon: 'fas fa-layer-group', activeColor: 'text-blue-600 bg-blue-50 ring-blue-200' },
-  { label: 'Has Inst.',    filter: 'has_instances',   icon: 'fas fa-check-circle', activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40' },
-  { label: 'No Inst.',     filter: 'no_instances',    icon: 'fas fa-ghost',       activeColor: 'text-orange-600 bg-orange-50 ring-orange-200' },
+  { label: 'All',          filter: 'all',            icon: 'fas fa-layer-group', activeColor: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40 dark:ring-primary-800' },
+  { label: 'Has Inst.',    filter: 'has_instances',   icon: 'fas fa-check-circle', activeColor: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40 dark:ring-success-800' },
+  { label: 'No Inst.',     filter: 'no_instances',    icon: 'fas fa-ghost',       activeColor: 'text-warning-700 bg-warning-50 ring-warning-200 dark:text-warning-200 dark:bg-warning-900/30 dark:ring-warning-800' },
+];
+
+const DETAIL_TABS: { id: DetailTab; label: string; icon: string }[] = [
+  { id: 'info', label: 'Info', icon: 'fas fa-info-circle' },
+  { id: 'instances', label: 'Instances', icon: 'fas fa-server' },
+  { id: 'config', label: 'Config', icon: 'fas fa-cog' },
 ];
 
 // ── 主组件 ──────────────────────────────────────────────
@@ -57,6 +63,25 @@ export default function ServicesPage() {
   // 选中服务 & Tab
   const [selectedService, setSelectedService] = useState<ServiceDetail | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>('info');
+
+  // APG tabs：roving tabIndex + 方向键/Home/End 自动激活，与共享 Tabs 同一键盘口径。
+  const tabRefs = useRef<Partial<Record<DetailTab, HTMLButtonElement | null>>>({});
+  const handleTabKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const index = DETAIL_TABS.findIndex(t => t.id === activeTab);
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight': next = (index + 1) % DETAIL_TABS.length; break;
+      case 'ArrowLeft': next = (index - 1 + DETAIL_TABS.length) % DETAIL_TABS.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = DETAIL_TABS.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    const item = DETAIL_TABS[next];
+    if (!item) return;
+    setActiveTab(item.id);
+    requestAnimationFrame(() => tabRefs.current[item.id]?.focus());
+  }, [activeTab]);
 
   // ── 加载全局 Services ──────────────────────────────
 
@@ -278,7 +303,7 @@ export default function ServicesPage() {
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search name, app, desc..."
                 aria-label="Search services"
-                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
+                className="w-full pl-7 pr-3 py-1.5 border border-line rounded-lg focus:ring-2 focus:ring-primary-500/40 focus:border-primary-400 text-xs bg-canvas/50 placeholder:text-ink-muted transition"
               />
             </div>
           </div>
@@ -293,13 +318,16 @@ export default function ServicesPage() {
               return (
                 <button
                   key={item.filter}
+                  type="button"
                   onClick={() => setInstanceFilter(item.filter)}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap ${
+                  aria-label={`${item.label}: ${count}`}
+                  aria-pressed={isActive}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                     isActive ? `${item.activeColor} ring-1` : 'text-ink-muted hover:text-ink hover:bg-canvas'
                   }`}
                   title={`${item.label}: ${count}`}
                 >
-                  <i className={`${item.icon} text-[8px]`} />
+                  <i aria-hidden="true" className={`${item.icon} text-[8px]`} />
                   <span className="font-bold tabular-nums">{count}</span>
                 </button>
               );
@@ -458,7 +486,7 @@ export default function ServicesPage() {
                     <button
                       onClick={() => handleDeleteService(selectedService)}
                       disabled={selectedService.instance_count > 0}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-50 transition disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-danger-600 hover:bg-danger-50 dark:hover:text-danger-300 dark:hover:bg-danger-900/30 transition disabled:opacity-20 disabled:cursor-not-allowed"
                       title={selectedService.instance_count > 0
                         ? 'Cannot delete: has active instances'
                         : 'Delete service record'
@@ -470,28 +498,35 @@ export default function ServicesPage() {
                 </div>
 
                 {/* 第二行：Tab 切换 */}
-                <div className="px-4 flex items-center gap-0 mt-1">
-                  {([
-                    { id: 'info' as DetailTab, label: 'Info', icon: 'fas fa-info-circle' },
-                    { id: 'instances' as DetailTab, label: 'Instances', icon: 'fas fa-server' },
-                    { id: 'config' as DetailTab, label: 'Config', icon: 'fas fa-cog' },
-                  ]).map(tab => (
+                <div className="px-4 flex items-center gap-0 mt-1"
+                  role="tablist" aria-label="服务详情页签" onKeyDown={handleTabKeyDown}>
+                  {DETAIL_TABS.map(tab => (
                     <button
                       key={tab.id}
+                      type="button"
+                      role="tab"
+                      id={`service-tab-${tab.id}`}
+                      ref={el => { tabRefs.current[tab.id] = el; }}
+                      aria-selected={activeTab === tab.id}
+                      aria-controls="service-detail-panel"
+                      aria-label={tab.id === 'instances'
+                        ? `${tab.label} (${selectedService.instance_count})`
+                        : tab.label}
+                      tabIndex={activeTab === tab.id ? 0 : -1}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 ${
+                      className={`px-3 py-2 text-[11px] font-semibold transition-all border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                         activeTab === tab.id
                           ? 'border-primary-600 text-primary-700 dark:border-primary-300 dark:text-primary-200'
                           : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
-                      <i className={`${tab.icon} mr-1 text-[9px]`} />
+                      <i aria-hidden="true" className={`${tab.icon} mr-1 text-[9px]`} />
                       {tab.label}
                       {tab.id === 'instances' && (
                         <span className="ml-1 text-[9px] tabular-nums">{selectedService.instance_count}</span>
                       )}
                       {tab.id === 'config' && selectedService.has_config && (
-                        <span className="ml-1 w-1.5 h-1.5 rounded-full bg-success-500 dark:bg-success-400 inline-block" title="Has configuration" />
+                        <span aria-hidden="true" className="ml-1 w-1.5 h-1.5 rounded-full bg-success-500 dark:bg-success-400 inline-block" title="Has configuration" />
                       )}
                     </button>
                   ))}
@@ -501,14 +536,16 @@ export default function ServicesPage() {
               {/* Tab 内容 */}
               {activeTab === 'config' ? (
                 /* Config Tab 需要全高 flex 布局（内含 textarea 撑满） */
-                <div className="flex-1 flex flex-col overflow-hidden relative">
+                <div className="flex-1 flex flex-col overflow-hidden relative"
+                  role="tabpanel" id="service-detail-panel" aria-labelledby="service-tab-config">
                   <ServiceConfigTab
                     appId={selectedService.app_id}
                     serviceName={selectedService.service_name}
                   />
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto p-4">
+                <div className="flex-1 overflow-y-auto p-4"
+                  role="tabpanel" id="service-detail-panel" aria-labelledby={`service-tab-${activeTab}`}>
                   {activeTab === 'info' ? (
                     <ServiceInfoTab
                       service={selectedService}
@@ -529,7 +566,7 @@ export default function ServicesPage() {
               {emptyReason === 'no_apps' ? (
                 <div className="text-center max-w-xs">
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <i className="fas fa-rocket text-blue-400 text-2xl" />
+                    <i className="fas fa-rocket text-primary-400 dark:text-primary-300 text-2xl" />
                   </div>
                   <p className="text-sm font-semibold text-ink-soft mb-1">Welcome to Services</p>
                   <p className="text-[11px] text-ink-muted leading-relaxed">No applications registered yet. Deploy your services to get started.</p>

@@ -8,11 +8,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
-import { useToast } from '@/contexts/ToastContext';
+import { readableError } from '@/utils/readable-error';
 import EmptyState from '@/components/EmptyState';
 import { Button } from '@/components/ui/button';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { PageStateBoundary } from '@/components/ui/page-state-boundary';
-import type { Instance, ApiError } from '@/types/api';
+import type { Instance } from '@/types/api';
 
 // ── Props ──────────────────────────────────────────────
 
@@ -57,18 +58,31 @@ function formatUptime(ts: number): string {
 
 type StatusFilter = 'all' | 'online' | 'offline';
 
+const FILTER_COLORS: Record<StatusFilter, { active: string; dot: string }> = {
+  all: {
+    active: 'text-primary-700 bg-primary-50 ring-primary-200 dark:text-primary-200 dark:bg-primary-900/40 dark:ring-primary-800',
+    dot: 'bg-ink-muted',
+  },
+  online: {
+    active: 'text-success-700 bg-success-50 ring-success-200 dark:text-success-200 dark:bg-success-900/40 dark:ring-success-800',
+    dot: 'bg-success-500',
+  },
+  offline: { active: 'text-ink-soft bg-canvas ring-line-strong', dot: 'bg-line-strong' },
+};
+
 // ── 主组件 ──────────────────────────────────────────────
 
 export default function ServiceInstancesTab({ appId, serviceName }: ServiceInstancesTabProps) {
   const navigate = useNavigate();
-  const { showToast } = useToast();
 
   const [instances, setInstances] = useState<Instance[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
   const loadInstances = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const data = await apiClient.getInstances('', {
         app_id: appId,
@@ -76,11 +90,13 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
       });
       setInstances(data);
     } catch (e) {
-      showToast(`Failed to load instances: ${(e as ApiError).message}`, 'error');
+      // 与全站失败态同口径：带 status 的后端消息保留排查线索，客户端异常不暴露技术细节。
+      const detail = readableError(e, '');
+      setLoadError(detail ? `实例列表加载失败：${detail}` : '实例列表加载失败，请重试');
     } finally {
       setLoading(false);
     }
-  }, [appId, serviceName, showToast]);
+  }, [appId, serviceName]);
 
   useEffect(() => {
     loadInstances();
@@ -105,40 +121,48 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
   // ── Render ──────────────────────────────────────────
 
   return (
-    <PageStateBoundary
-      loading={loading && instances.length === 0}
-      empty={instances.length === 0}
-      emptyState={
-        <EmptyState
-          icon="fas fa-server"
-          title="No Instances"
-          description="This service has no registered instances."
-          size="sm"
-          action={<Button size="sm" variant="outline" onClick={() => navigate('/instances')}>查看实例列表</Button>}
-        />
-      }
-    >
-    <div className="space-y-3">
+    <div className="space-y-3" aria-busy={loading || undefined}>
+      {/* 失败态：可播报的中文语境 + 就地重试；旧数据仍保留在下方 */}
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-2" data-slot="service-instances-load-error">
+          <div className="min-w-[12rem] flex-1"><ErrorBanner>{loadError}</ErrorBanner></div>
+          <Button variant="outline" size="sm" onClick={loadInstances}>重试</Button>
+        </div>
+      )}
+
+      <PageStateBoundary
+        loading={loading && instances.length === 0}
+        empty={!loadError && instances.length === 0}
+        emptyState={
+          <EmptyState
+            icon="fas fa-server"
+            title="No Instances"
+            description="This service has no registered instances."
+            size="sm"
+            action={<Button size="sm" variant="outline" onClick={() => navigate('/instances')}>查看实例列表</Button>}
+          />
+        }
+      >
+      {!loadError || instances.length > 0 ? (
+      <div className="space-y-3">
       {/* 顶部统计 + 筛选 */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2" role="group" aria-label="实例状态筛选">
           {(['all', 'online', 'offline'] as StatusFilter[]).map(filter => {
             const count = filter === 'all' ? stats.total : filter === 'online' ? stats.online : stats.offline;
             const isActive = statusFilter === filter;
-            const colors: Record<StatusFilter, { active: string; dot: string }> = {
-              all: { active: 'text-blue-600 bg-blue-50 ring-blue-200', dot: 'bg-gray-400' },
-              online: { active: 'text-green-600 bg-green-50 ring-green-200', dot: 'bg-green-500' },
-              offline: { active: 'text-ink-soft bg-canvas ring-line-strong', dot: 'bg-gray-300' },
-            };
             return (
               <button
                 key={filter}
+                type="button"
                 onClick={() => setStatusFilter(filter)}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition select-none ${
-                  isActive ? `${colors[filter].active} ring-1` : 'text-ink-faint hover:text-ink hover:bg-canvas'
+                aria-label={`${filter}: ${count}`}
+                aria-pressed={isActive}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                  isActive ? `${FILTER_COLORS[filter].active} ring-1` : 'text-ink-muted hover:text-ink hover:bg-canvas'
                 }`}
               >
-                <span className={`w-1.5 h-1.5 rounded-full ${isActive ? colors[filter].dot : 'bg-gray-300'}`} />
+                <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${isActive ? FILTER_COLORS[filter].dot : 'bg-line-strong'}`} />
                 <span className="capitalize">{filter}</span>
                 <span className="font-bold tabular-nums">{count}</span>
               </button>
@@ -149,17 +173,18 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
         <div className="flex items-center gap-2">
           <button
             onClick={loadInstances}
-            className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-faint hover:text-ink hover:bg-canvas transition"
+            className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             title="Refresh"
+            aria-label="刷新实例"
           >
-            <i className={`fas fa-sync-alt text-[10px] ${loading ? 'fa-spin' : ''}`} />
+            <i aria-hidden="true" className={`fas fa-sync-alt text-[10px] ${loading ? 'fa-spin' : ''}`} />
           </button>
           <button
             onClick={() => navigate('/instances')}
-            className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition"
+            className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             title="Go to Instances page"
           >
-            <i className="fas fa-external-link-alt mr-1 text-[8px]" />Full View
+            <i aria-hidden="true" className="fas fa-external-link-alt mr-1 text-[8px]" />Full View
           </button>
         </div>
       </div>
@@ -171,13 +196,13 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
           return (
             <div
               key={inst.agent_id}
-              className="flex items-center gap-3 px-3 py-2.5 bg-canvas border border-gray-100 rounded-lg hover:bg-canvas/80 transition group"
+              className="flex items-center gap-3 px-3 py-2.5 bg-canvas border border-line rounded-lg hover:bg-canvas/80 transition group"
             >
               {/* 状态图标 */}
               <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                isOnline ? 'bg-green-50 text-green-500' : 'bg-canvas text-ink-faint'
+                isOnline ? 'bg-success-50 text-success-600 dark:bg-success-900/40 dark:text-success-200' : 'bg-surface text-ink-muted'
               }`}>
-                <i className="fas fa-server text-xs" />
+                <i aria-hidden="true" className="fas fa-server text-xs" />
               </div>
 
               {/* 主信息 */}
@@ -186,22 +211,22 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
                   <span className="text-[11px] font-semibold text-ink-soft truncate">
                     {inst.hostname || inst.agent_id.substring(0, 12)}
                   </span>
-                  <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isOnline ? 'bg-green-500' : 'bg-gray-300'}`} />
-                  <span className="text-[9px] text-ink-faint font-mono truncate">{inst.ip || '0.0.0.0'}</span>
+                  <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isOnline ? 'bg-success-500' : 'bg-line-strong'}`} />
+                  <span className="text-[9px] text-ink-muted font-mono truncate">{inst.ip || '0.0.0.0'}</span>
                 </div>
-                <div className="flex items-center gap-2 mt-0.5 text-[9px] text-ink-faint">
+                <div className="flex items-center gap-2 mt-0.5 text-[9px] text-ink-muted">
                   <span>v{inst.version || '?'}</span>
-                  <span className="text-gray-200">·</span>
+                  <span aria-hidden="true" className="text-ink-muted">·</span>
                   <span>PID {inst.pid || '?'}</span>
-                  <span className="text-gray-200">·</span>
+                  <span aria-hidden="true" className="text-ink-muted">·</span>
                   <span>up {formatUptime(inst.start_time)}</span>
                 </div>
               </div>
 
               {/* 右侧：心跳时间 */}
               <div className="text-right flex-shrink-0">
-                <div className="text-[9px] text-ink-faint">
-                  <i className="fas fa-heartbeat text-[8px] mr-0.5" />
+                <div className="text-[9px] text-ink-muted">
+                  <i aria-hidden="true" className="fas fa-heartbeat text-[8px] mr-0.5" />
                   {formatRelativeTime(inst.last_heartbeat)}
                 </div>
               </div>
@@ -219,6 +244,8 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
         />
       )}
     </div>
+      ) : null}
     </PageStateBoundary>
+    </div>
   );
 }

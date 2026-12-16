@@ -20,6 +20,8 @@ import { useToast } from '@/contexts/ToastContext';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ErrorBanner } from '@/components/ui/error-banner';
+import { readableError } from '@/utils/readable-error';
 import { cn } from '@/lib/utils';
 import type { AgentConfig, ApiError } from '@/types/api';
 
@@ -113,6 +115,7 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
   const confirm = useConfirm();
 
   const [editing, setEditing] = useState<EditingState>(INITIAL_EDITING);
+  const [loadError, setLoadError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // ── 加载配置 ──────────────────────────────────────
@@ -122,6 +125,7 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
       ...INITIAL_EDITING,
       loading: true,
     });
+    setLoadError('');
 
     try {
       const configRes = await apiClient.getAppServiceConfig(targetAppId, targetServiceName);
@@ -165,11 +169,13 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
           ...hints,
         }));
       } else {
-        showToast(`Failed to load configuration: ${err.message}`, 'error');
+        // 可播报的中文语境 + 就地重试；带 status 的后端消息保留排查线索。
+        const detail = readableError(e, '');
+        setLoadError(detail ? `服务配置加载失败：${detail}` : '服务配置加载失败，请重试');
         setEditing(prev => ({ ...prev, loading: false }));
       }
     }
-  }, [showToast]);
+  }, []);
 
   // Props 变化时自动加载配置
   useEffect(() => {
@@ -340,6 +346,14 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
         </div>
       )}
 
+      {/* 加载失败：不把空白编辑器伪装成「无配置」 */}
+      {loadError && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" data-slot="service-config-load-error">
+          <div className="min-w-[12rem] flex-1"><ErrorBanner>{loadError}</ErrorBanner></div>
+          <Button variant="outline" size="sm" onClick={() => loadConfig(appId, serviceName)}>重试</Button>
+        </div>
+      )}
+
       {/* 模板推荐 / 缺失字段提示：统一控件与语义色 */}
       {editing.showHint && (
         <div className={cn(
@@ -386,6 +400,10 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
           ref={textareaRef}
           value={editing.content}
           onChange={e => handleContentChange(e.target.value)}
+          aria-label="服务配置 JSON 编辑器"
+          aria-invalid={!!editing.jsonError || undefined}
+          aria-describedby={editing.jsonError ? 'service-config-json-error' : undefined}
+          disabled={!!loadError}
           className={cn(
             'absolute inset-0 h-full w-full resize-none border-none bg-surface px-4 py-3 font-mono text-xs leading-relaxed outline-none focus:ring-0',
             editing.jsonError ? 'text-danger-600' : 'text-ink',
@@ -399,13 +417,16 @@ export default function ServiceConfigTab({ appId, serviceName }: ServiceConfigTa
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-canvas px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-[11px] text-ink-muted">
           {editing.jsonError ? (
-            <Badge tone="red"><span title={editing.jsonError}>JSON Error</span></Badge>
+            <Badge tone="red">
+              <span title={editing.jsonError}>JSON Error</span>
+              <span id="service-config-json-error" className="sr-only">{editing.jsonError}</span>
+            </Badge>
           ) : editing.content.trim() ? (
             <Badge tone="green">Valid</Badge>
           ) : null}
           {editing.isDirty && <Badge tone="amber">Unsaved</Badge>}
-          <span className="font-mono text-ink-faint">v{editing.version || 'none'}</span>
-          <span className="font-mono text-ink-faint">{editing.content.length} chars</span>
+          <span className="font-mono text-ink-muted">v{editing.version || 'none'}</span>
+          <span className="font-mono text-ink-muted">{editing.content.length} chars</span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">

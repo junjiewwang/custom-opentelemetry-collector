@@ -7631,3 +7631,124 @@ builder cache 回收 7.832GB；`/data1` 28%（677G 可用）；Ingress 200、pod
   只补语义、小字/状态色与 Escape 焦点归还。
 - 面板文案（Columns/必选/显示列/时间选择）与 `Loading...` 等既有英文/中文措辞保持原样；
   没有新增 API、数据源或功能，Tempo 兼容端点与后端未动。
+
+## 第一百零七批：Services 详情页签的语义、键盘与状态小字收敛
+
+### 起因
+
+继续严苛，把目光放回 Services 这一页的右栏详情：第八十八批处理过
+`ServicesPage.tsx` 与 `ServiceInfoTab.tsx`，但 `ServiceInstancesTab.tsx`、
+`ServiceConfigTab.tsx` 与三个页签本身留下的债务没有量过。
+`/tmp/b112-audit.mjs` 在真实 Ingress 用受控长服务名夹具，按深浅色 × 390/1600
+× Instances 正常/Instances 失败/Config 三态逐项量（首版误把页签当 `role="tab"`
+去点，结果 `tabs:[]`、只量到左栏筛选；改成按图标类名点按钮后才真正进入页签）：
+
+| 现象 | 真实证据 |
+|---|---|
+| 三个页签毫无 APG 语义 | `tablist:null`、`panel:null`，三个按钮 `role:null`/`aria-selected:null`/`aria-controls:null`/`tabindex:null`，可访问名被计数污染成 `Info`/`Instances2`/`Config`，键盘只能靠 Tab 逐个试 |
+| Instances 9px 小字低于 AA | IP / 版本 / PID / uptime / 心跳的 `text-ink-faint` 浅色 **2.45**、深色 **3.75**；非激活筛选的 `text-ink-faint` 2.56/3.07；`text-gray-200` 分隔符 **1.18** |
+| 硬编码色在深色下串味 | 激活筛选 `text-blue-600 bg-blue-50 ring-blue-200` 在深色仍是 `rgb(37,99,235)`/`rgb(239,246,255)`；`bg-green-50`/`bg-gray-300`/`border-gray-100` 等合计 `hard=35`（基线 7），Config 底部 `v…`/`… chars` 也是 faint 2.45/3.75 |
+| 失败态伪装成空态 | `/api/v2/instances` 500 后仅 toast 抛 `Failed to load instances: boom-instances`，`PageStateBoundary` 因 `instances.length===0` 渲染 `No Instances` 空态；Config 加载失败同理只剩空 textarea 与英文 toast；均无就地重试 |
+| 编辑器无可访问名 | Config 的 textarea 只有 placeholder，语法错误只有 `title`，`aria-invalid`/`aria-describedby` 皆无 |
+
+### 改动
+
+- `ServicesPage.tsx`：抽出 `DETAIL_TABS`，页签容器补
+  `role="tablist" aria-label="服务详情页签"`，按钮补 `role="tab"`、`id`、
+  `aria-selected`、`aria-controls="service-detail-panel"`、`aria-label`
+  （Instances 计数写进可访问名）、roving `tabIndex` 与 focus ring；内容容器补
+  `role="tabpanel"`/`aria-labelledby`；`useRef` + `onKeyDown` 实现
+  `ArrowRight`/`ArrowLeft`/`Home`/`End` 自动激活并把焦点交给新页签（与共享
+  `ui/tabs.tsx` 同一口径，不复用其 variant 是为了不改紧凑下划线排版）。
+  左栏筛选补 `aria-label`/`aria-pressed`/focus ring 并换成
+  `primary`/`success`/`warning` 语义色；搜索框 focus ring、删除按钮 hover、空态图标
+  一并收敛到语义令牌；装饰图标 `aria-hidden`。
+- `ServiceInstancesTab.tsx`：全部 `text-ink-faint` → `text-ink-muted`，分隔符
+  `text-gray-200` → `text-ink-muted` 且 `aria-hidden`，`border-gray-100` →
+  `border-line`；`FILTER_COLORS` 用 `primary`/`success`/`ink` 语义族并补深色变体，
+  筛选组 `role="group" aria-label="实例状态筛选"` + `aria-pressed`，刷新按钮补
+  `aria-label="刷新实例"`；新增 `loadError`，用 `readableError` 生成
+  `实例列表加载失败：…`/`实例列表加载失败，请重试`，`ErrorBanner` + `重试` 就地呈现，
+  有旧数据时保留列表，无数据时不再把失败画成 `No Instances`。
+- `ServiceConfigTab.tsx`：底部 `v…`/`… chars` 改 `text-ink-muted`；textarea 补
+  `aria-label="服务配置 JSON 编辑器"`、`aria-invalid`、`aria-describedby`
+  与 `sr-only` 错误详情；加载失败用同口径中文 `ErrorBanner` + `重试`，失败期间禁用
+  编辑器，避免把空白编辑器当成「无配置」误保存。
+- `tests/verify.spec.ts`：新增 `mockServiceDetail`/`openServiceDetail` 与 3 例
+  （Services 详情页签语义与键盘边界、Services Instances 页签状态小字与失败重试、
+  Services Config 页签编辑器语义与加载失败态），共 **191** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据 | 正向入口 `index-BvYaoY1v.js` 与 `dist/index.html` 一致、与 Ingress 取回字节 sha256 一致，含 `服务详情页签`×1、`service-instances-load-error`×1、`service-config-load-error`×1；扰动入口 `index-Bpse3A_z.js` 上述三项均为 0（sha256 `d1b8cc65…`）（ServicesPage 及其两个 Tab 都在入口块内，不存在需要额外取懒块的情况）；恢复后逐一复核 |
+| 真实页面审计 `/tmp/b112-audit.mjs`（正向前/后各 12 态） | 正向后：`tablist` 存在且 `aria-label=服务详情页签`，激活页签 `aria-selected=true`/`tabindex=0`、其余 `-1`，`tabpanel.aria-labelledby` 随页签变化；`hard=0`、低对比元素 0、页面异常 0、`sw===iw`（390/1600）；失败态播报文案为 `实例列表加载失败：boom-instances` |
+| Playwright（Ingress） | **191/191 通过**（188 + 新增 3 例），恢复后全量再跑仍 191/191；既有第八十八批 Services 小字、第九十七批 Tabs 键盘等用例未退化 |
+| 真实页面护栏 `/tmp/b112-verify.mjs` | **59/59**：U1 深浅色 × 390/1600 页签 20 项（tablist/tabpanel 关联、roving、几何、→/End/Home 自动激活与焦点）；U2 Instances 正常态 12 项（0 faint/0 gray/0 硬编码、AA、筛选组、在线筛选语义色与几何）；U3 Instances 失败态 9 项（中文语境+排查线索、`role=alert`、不伪装空态、重试恢复）；U4 Config 18 项（可访问名、几何、失败禁用、重试恢复、JSON 错误关联、无异常） |
+| 回归护栏（33 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52 |
+| Go 测试（`go test ./extension/adminext/... ./extension/observabilitystorageext/...`，0 FAIL）/ `go build ./...` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 4 个文件后，用 `git show HEAD:<path>` 精确退回 3 个产品文件（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口 `index-Bpse3A_z.js`（即上一批的入口资产），
+`服务详情页签`/`service-instances-load-error`/`service-config-load-error` 全为 0，
+sha256 `d1b8cc65…` 与正向 `dd96fd5c…` 不同：
+
+- `/tmp/b112-audit.mjs` 在扰动版重跑 12 态，复原了起因里的证据：
+  `tablist:false`、Instances 正常态 `hard=35` 且低对比浅色 16 项 / 深色 12 项、
+  Config `hard=9` 且低对比 2 项、失败态 toast `Failed to load instances: boom-instances`。
+- 护栏在 **2 项失败后崩溃**：`U1 … tablist/tabpanel 关联`（`tablist:null`/`panel:null`/
+  `tabs:[]`）与 `U1 … 几何无横溢`（`tabs:[]`），随后 `#service-tab-info` 不存在导致
+  `locator.focus` 30s 超时，没有 SUMMARY；如实记为崩溃，未编造通过率。
+- 定向 e2e **3 failed**：三个新增用例各红一次，分别停在 `[role="tablist"]` 不可见
+  （element(s) not found）、`#service-tab-instances` / `#service-tab-config` 点击超时，
+  即语义缺失本身而非更深的断言。
+- 恢复后：正向入口 `index-BvYaoY1v.js` 的 dist 与 Ingress 取回字节均与扰动前
+  sha256 完全一致、三个标记各 1；护栏 **59/59**、Playwright **191/191**、
+  Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计首版把三个页签当 `role="tab"` 点击，结果 `tabs:[]`、`rows:[]`，只量到左栏
+  3 个筛选；读 `ServicesPage.tsx` 后改为 `button:has(i.fa-server / i.fa-cog)` 才真正
+  进入 Instances/Config，没有拿这份空数据当结论。
+- 护栏首版 45/55：筛选按钮 className 截断到 220 字符导致 `dark:text-primary-200`
+  被截掉、非激活的 online 筛选本就不带 success 类（`筛选组与 aria-pressed` 口径错）；
+  改为截断 420 并真的点击 online 再断言。另 4 处 `hard` 来自本页搜索框 focus ring、
+  删除按钮 hover 与空态图标，属同页令牌债务，收敛产品代码而非放宽断言。
+- e2e 首版 189/191：筛选按钮有 150ms `transition`，对比度取到过渡中间色
+  `rgb(155,172,195)` 得 4.4799（另一态 `rgb(94,113,145)` 得 4.5437），低于/贴着
+  4.5；用一次性诊断打印精确定位后加 350ms 落定等待，测试与护栏同口径，未改产品色值。
+  Config 用例的「0 faint」原本扫全文档，命中共享 `ui/input.tsx` 的
+  `placeholder:text-ink-faint`，改为只扫 `[role="tabpanel"]`。
+- `npm run lint` 在本仓库一直是 `ESLint couldn't find an eslint.config.(js|mjs|cjs)`
+  （ESLint 9 + 无 flat config），属既有工程限制；本批用 `tsc --noEmit`（0）+ 严格
+  `npm run build` 覆盖类型与编译，没顺手改 lint 配置。
+- 本批有一次 cwd 漂移：`make MINIKUBE=1 docker-build` 首次在 `webui-react` 下执行得到
+  `No rule to make target`，立即回 repo 根重跑；还有一次入口比对写成 `dist/${f#assets/}`
+  少了 `assets/`，未打印 IDENTICAL，随后用正确路径与 sha256 复核，两者都记为工具自查。
+- 33 个历史护栏串行超过前台上限，转后台等 `completed` 并核对 33 行 SUMMARY 全为
+  `rc=0` 后才开始扰动，未与负向部署交叉；`b90` 本轮 6/6，无 flake。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.13GB；`/data1` 28%（676G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只补页签语义/键盘、状态小字与语义色、两类加载失败态与编辑器可访问名；没有新增
+  API、数据源或功能，Tempo 兼容端点与 Go 后端未动，应用单选默认第一个与
+  localStorage 偏好未动。
+- 共享 `ui/tabs.tsx` 未改（其 variant 会改变本页紧凑下划线排版），共享
+  `PageStateBoundary` 仍是 loading/empty 两态（失败态在本页局部处理，避免波及别页）；
+  `ErrorBanner`/`readableError` 复用既有口径。
+- 中文化只覆盖两处加载失败；保存/删除/模板/重置等既有英文 toast 与面板文案、
+  `No Instances`/`No matching instances` 等空态文案保持原样。共享
+  `ui/input.tsx` 的 placeholder faint、无应用空态的 `from-blue-50 to-indigo-50`
+  渐变与本页右侧详情之外的表面仍留待后续批次。
