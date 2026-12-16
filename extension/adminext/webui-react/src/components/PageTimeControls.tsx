@@ -39,8 +39,8 @@ export function PageTimeControls({
       {onRefreshIntervalChange && (
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {refreshing && (
-            <span className="text-xs text-ink-faint whitespace-nowrap">
-              <i className="fas fa-sync-alt fa-spin mr-1 text-primary-500" />
+            <span className="text-xs text-ink-muted whitespace-nowrap">
+              <i aria-hidden="true" className="fas fa-sync-alt fa-spin mr-1 text-primary-500" />
               {refreshInterval}
             </span>
           )}
@@ -64,7 +64,7 @@ export function PageTimeControls({
           onClick={onRefresh}
           className="px-3 py-2 text-sm border border-line rounded-lg bg-surface text-ink-soft hover:bg-canvas transition-colors flex items-center flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
         >
-          <i className="fas fa-sync-alt text-xs" />
+          <i aria-hidden="true" className="fas fa-sync-alt text-xs" />
         </button>
       )}
     </div>

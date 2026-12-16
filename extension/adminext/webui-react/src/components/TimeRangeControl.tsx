@@ -112,7 +112,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
         className="w-full px-3 py-2 border border-line rounded-lg text-sm text-left bg-surface hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
       >
         <span className="truncate">{formatTimeRangeLabel(value)}</span>
-        <i className="fas fa-chevron-down text-ink-faint text-xs" />
+        <i aria-hidden="true" className="fas fa-chevron-down text-ink-muted text-xs" />
       </button>
 
       {open && (

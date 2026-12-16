@@ -6570,3 +6570,127 @@ test('共享 ErrorBoundary 播报与语义色', async ({ page }) => {
     await page.unroute('**/api/v2/instrumentation/rules**');
   }
 });
+
+/** 共享页头/结果控件夹具：Dashboard 与 Traces 两页复用。 */
+async function mockHeaderControls(page: Page, opts: { failApps?: boolean; traces?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.includes('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json', body: '{"services":[],"total":0}' })
+    : opts.failApps ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-apps"}' })
+      : route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"apps":[{"id":"app-1","name":"acme"}],"total":1}' }));
+  await page.route('**/api/v2/dashboard/overview**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ total_apps: 3, online_instances: 2,
+      total_instances: 4, total_services: 5, pending_tasks: 1, running_tasks: 2 }) }));
+  if (opts.traces) {
+    await pTracesFixture(page);
+  }
+}
+
+async function pTracesFixture(page: Page) {
+  await page.route('**/api/v2/observability/admin/**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ traces: [TRACE_FIXTURE], total: 1 }) });
+    if (u.pathname.endsWith('/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+}
+
+/** 页头时间/刷新/应用筛选控件：小字达 AA、失败态语义色与窄屏几何。 */
+test('共享页头控件小字与失败态达 AA', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await mockHeaderControls(page);
+      await page.goto('/ui/dashboard');
+      const controls = page.locator('[data-slot="page-time-controls"]');
+      await expect(controls).toBeVisible();
+      expect(await controls.locator('[class*="text-ink-faint"]').count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      expect(await controls.locator('[aria-label="自动刷新间隔"]').count()).toBe(1);
+      expect(await controls.locator('[aria-label="Refresh"]').count()).toBe(1);
+      const rect = await controls.evaluate(e => { const r = e.getBoundingClientRect();
+        return { l: Math.round(r.left), r: Math.round(r.right), sw: e.scrollWidth, cw: e.clientWidth }; });
+      expect(rect.l).toBeGreaterThanOrEqual(0);
+      expect(rect.r).toBeLessThanOrEqual(width);
+      expect(rect.sw).toBeLessThanOrEqual(rect.cw);
+      await page.unroute('**/api/v2/apps**');
+      await mockHeaderControls(page, { failApps: true });
+      await page.goto('/ui/dashboard');
+      const alert = page.locator('[role="alert"]').filter({ hasText: '应用列表加载失败' });
+      await expect(alert).toBeVisible();
+      expect(await alert.locator('span').first().evaluate(e => getComputedStyle(e).color))
+        .toBe(dark ? 'rgb(252, 165, 165)' : 'rgb(185, 28, 28)');
+      await expect(page.locator('[data-slot="app-filter-retry"]')).toBeVisible();
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} appfail`).toEqual([]);
+      await page.unroute('**/api/v2/apps**');
+    }
+  }
+});
+
+/** 列设置弹层：ARIA 关联、Esc 焦点归还与既有勾选/点击外部契约。 */
+test('共享列设置弹层语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockHeaderControls(page, { traces: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces');
+      const trigger = page.locator('[data-slot="column-setting"] button').first();
+      await expect(trigger).toBeVisible({ timeout: 12_000 });
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      await trigger.click();
+      const panel = page.locator('[data-slot="column-setting-panel"]');
+      await expect(panel).toBeVisible();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(await trigger.getAttribute('aria-controls')).toBe(await panel.getAttribute('id'));
+      expect(await panel.getAttribute('role')).toBe('group');
+      expect(await panel.locator('[class*="text-ink-faint"]').count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const r = await panel.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(r.l).toBeGreaterThanOrEqual(0);
+      expect(r.r).toBeLessThanOrEqual(width);
+      expect(await panel.locator('input[disabled]').count()).toBe(1);
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  }
+});
+
+/** 时间选择器触发按钮的装饰图标与既有弹层键盘契约不退化。 */
+test('共享时间选择器装饰图标与弹层回归', async ({ page }) => {
+  await signIn(page);
+  await mockHeaderControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/dashboard');
+      const trigger = page.locator('[data-slot="time-range-control"]');
+      await expect(trigger).toBeVisible();
+      expect(await trigger.locator('i.fa-chevron-down').getAttribute('aria-hidden')).toBe('true');
+      expect(await trigger.locator('i.fa-chevron-down').getAttribute('class')).toContain('text-ink-muted');
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      await trigger.click();
+      const popover = page.locator('#time-range-popover');
+      await expect(popover).toBeVisible();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const r = await popover.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(r.l).toBeGreaterThanOrEqual(0);
+      expect(r.r).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(popover).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  }
+});

@@ -22,7 +22,7 @@ export function AppFilterSelect({ apps, value, onChange, loading, error, onRetry
   if (error && apps.length === 0 && onRetry) {
     return (
       <div className="flex flex-shrink-0 items-center gap-1.5" role="alert">
-        <span className="text-xs text-red-600">应用列表加载失败</span>
+        <span className="text-xs text-danger-700 dark:text-danger-300">应用列表加载失败</span>
         <button type="button" onClick={onRetry} data-slot="app-filter-retry"
           className="rounded border border-line bg-canvas px-2 py-1 text-xs text-ink-soft hover:bg-line-strong min-h-[24px]">
           重试

@@ -7546,3 +7546,88 @@ builder cache 回收 7.831GB；`/data1` 28%（677G 可用）；Ingress 200、pod
   懒块与 Suspense 结构均未改；只补语义与小字/状态色收敛。
 - `Loading...` 英文文案与错误详情 `<details>` 内容保持原样；
   没有新增 API、数据源或功能，Tempo 兼容端点与全站应用筛选契约未动。
+
+## 第一百零六批：共享页头/结果控件的小字、失败色与弹层语义收敛
+
+### 起因
+
+继续严苛，审计四个共用控件：`PageTimeControls`（页头时间/自动刷新/刷新）、
+`AppFilterSelect`（全站应用单选）、`TimeRangeControl` 触发按钮与 `ColumnSetting`
+（Traces/Spans 结果列设置）。`/tmp/b111-audit.mjs` 在真实 Ingress 用受控
+Dashboard/Traces 夹具按深浅色 × 390/1600 逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 自动刷新指示小字低于 AA | `text-xs text-ink-faint whitespace-nowrap` 的 `30s`（内含旋转图标），浅色 2.56 / 深色 3.07；通用对比度口径因 `children.length===0` 把含子图标的这行漏掉，需单独按类量 |
+| 应用候选失败态硬编码红 | `text-xs text-red-600` 在深色 `bg-canvas` 上仅 **3.7**，浅色虽达标但无深色变体；`data-slot="app-filter-retry"` 重试入口本身完好 |
+| 时间选择器装饰箭头 | `fas fa-chevron-down text-ink-faint text-xs` 既未 `aria-hidden` 又用 faint |
+| 列设置弹层无语义与键盘边界 | 触发按钮 `aria-expanded:null`/`aria-controls:null`，面板 `role:null`/`id:""`；`必选` 标签 `text-[10px] text-ink-faint` 2.56/3.07；只有点击外部能关，Escape 不关也不归还焦点 |
+
+### 改动
+
+- `PageTimeControls.tsx`：自动刷新指示 `text-ink-muted`，两处图标 `aria-hidden`；
+  `AppFilterSelect.tsx`：失败文案改 `text-danger-700 dark:text-danger-300`；
+  `TimeRangeControl.tsx`：箭头改 `text-ink-muted` 且 `aria-hidden`。
+- `ui/column-setting.tsx`：`useId` 生成面板 id，触发按钮补
+  `aria-expanded`/`aria-controls`，面板补 `role="group" aria-label="列设置选项"`；
+  打开时注册 Escape（关闭并把焦点还给触发按钮），`必选` 改 `text-ink-muted`，
+  列图标 `aria-hidden`；原有点击外部关闭、必选列禁用、勾选回调与 `placement` 不变。
+- `tests/verify.spec.ts`：新增 3 例（共享页头控件小字与失败态达 AA、共享列设置弹层
+  语义与键盘边界、共享时间选择器装饰图标与弹层回归），共 **188** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据（入口 + 懒块） | 正向入口 `index-Bpse3A_z.js` 含 `text-xs text-ink-muted whitespace-nowrap`×1、`text-red-600`×1、`text-ink-faint`×22；`TracesPage-DoMltkJ7.js` 懒块含 `列设置选项`×1。扰动版入口 `index-vJtEzvAc.js` 前者 0、`text-red-600`×2、`text-ink-faint`×24，懒块无 `列设置选项`；恢复后 `INDEX_MATCH` 且逐一复核（列设置属懒块，入口资产清单不足以证明） |
+| Playwright（Ingress） | **188/188 通过**（185 + 新增 3 例），恢复后全量再跑仍 188/188；既有第 73/74 批时间选择器键盘、第 79/81 批 Query 语义、第 86 批 Traces 竞态等用例未退化 |
+| 真实页面护栏 `/tmp/b111-verify.mjs` | **52/52**：U1 深浅色 × 390/1600 页头控件 16 项（0 faint/0 低对比、自动刷新与刷新可访问名、应用单选框、几何）；U2 同四组失败态 8 项（错误色 `rgb(185,28,28)`/`rgb(252,165,165)`、`role=alert`、重试、0 低对比）；U3 列设置 16 项（ARIA 关联/group、0 faint、几何、必选禁用、Escape 焦点归还）；U4 时间选择器 12 项（装饰箭头、弹层几何/预设、Escape 焦点归还） |
+| 回归护栏（32 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6（首轮 5/6 后连跑 4 次均 6/6）、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 4 个产品文件后分别用 `git show HEAD:<path>` 精确退回上一批实现
+（保留 3 个新用例），严格重建 + 重新部署，抓入口确认 `index-vJtEzvAc.js` 上线：
+
+- 护栏 **28/52（24 项失败）**：U1 四组 `faint:2`；U2 四组
+  `text-xs text-red-600`/`rgb(220,38,38)`，深色另有 `bad:[3.7]`；
+  U3 四组 `expanded:null`/`controls:null`/`role:null`、`faint:1`、
+  `bad:[2.56]`/`[3.07]`、Escape 不关；U4 四组 `chevronHidden:null`、
+  `chevronCls:…text-ink-faint…`。通过的 28 项是几何、可访问名、重试入口、
+  预设数量、时间弹层 Escape 焦点归还等按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 52/52、Playwright **188/188**、入口与懒块差异标记逐一复核、
+  Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版把 Traces 接口写成 `/api/v2/traces`，结果 `ColumnSetting` 根本没渲染；
+  读第九十四批的 `mockTraces`/`TRACE_FIXTURE` 后改到
+  `/api/v2/observability/traces` 并补齐 spans 形状，弹层才出现。
+- 通用对比度口径要求 `children.length===0`，自动刷新 `30s` 因含旋转图标被漏掉；
+  改用「`[class*="text-ink-faint"]` 计数 + 语义色」双重断言，
+  没有把「bad:[]」误报成整体达标。
+- 32 个历史护栏的 `b90-verify.mjs` 首轮给出 5/6，单独连跑 4 次均 6/6；
+  按第 83 批同样口径记为工具 flake，未据此改产品代码，也未把首轮写成通过。
+- 列设置弹层用 `role="group"` 而非 `role="dialog"`，避免影响既有按
+  `[role="dialog"]` 计数的抽屉/模态护栏；`aria-controls` 在折叠态指向尚未挂载的
+  id 是 disclosure 通用写法，与第九十七批 Tabs 不写悬空 `aria-controls` 的取舍不同。
+- 32 个历史护栏串行超过前台上限，转入后台等 `completed` 通知并核对 32 行
+  SUMMARY 后才开始扰动，未与负向部署交叉。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.832GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 时间预设/自定义范围/非法范围提示、`REFRESH_OPTIONS`、应用单选默认第一个与
+  localStorage 偏好、列勾选 URL 持久化、`placement`、请求竞态与刷新语义均未改；
+  只补语义、小字/状态色与 Escape 焦点归还。
+- 面板文案（Columns/必选/显示列/时间选择）与 `Loading...` 等既有英文/中文措辞保持原样；
+  没有新增 API、数据源或功能，Tempo 兼容端点与后端未动。

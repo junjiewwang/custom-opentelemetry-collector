@@ -5,7 +5,7 @@
  * 组件本身不持有持久化逻辑。用原生 checkbox + 语义令牌，不依赖外部组件库。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface ColumnOption {
@@ -27,6 +27,8 @@ export interface ColumnSettingProps {
 export function ColumnSetting({ options, selected, onChange, className, placement = 'top' }: ColumnSettingProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -34,6 +36,18 @@ export function ColumnSetting({ options, selected, onChange, className, placemen
     };
     if (open) document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  // 打开时 Escape 关闭并把焦点还给触发按钮，与其余自绘弹层口径一致。
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
   const toggle = (key: string) => {
@@ -45,18 +59,24 @@ export function ColumnSetting({ options, selected, onChange, className, placemen
   return (
     <div className={cn('relative', className)} ref={ref} data-slot="column-setting">
       <button
+        ref={buttonRef}
         type="button"
         aria-label="列设置"
         title="列设置"
+        aria-expanded={open}
+        aria-controls={panelId}
         onClick={() => setOpen(o => !o)}
         className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-line rounded-lg bg-surface hover:bg-canvas transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
-        <i className="fas fa-columns text-xs" />
+        <i aria-hidden="true" className="fas fa-columns text-xs" />
         <span>Columns</span>
       </button>
       {open && (
         <div
           data-slot="column-setting-panel"
+          id={panelId}
+          role="group"
+          aria-label="列设置选项"
           className={`absolute right-0 z-30 max-h-[70vh] w-48 overflow-auto rounded-lg border border-line bg-surface p-3 shadow-lg ${
             placement === 'bottom' ? 'top-full mt-1' : 'bottom-full mb-1'
           }`}
@@ -77,7 +97,7 @@ export function ColumnSetting({ options, selected, onChange, className, placemen
                   className="h-3.5 w-3.5 accent-primary-600"
                 />
                 {option.label}
-                {option.required && <span className="ml-auto text-[10px] text-ink-faint">必选</span>}
+                {option.required && <span className="ml-auto text-[10px] text-ink-muted">必选</span>}
               </label>
             ))}
           </div>
