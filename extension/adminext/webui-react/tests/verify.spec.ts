@@ -7146,3 +7146,128 @@ test('Tasks 加载失败语义与就地重试', async ({ page }) => {
     }
   }
 });
+
+/** SearchableSelect 夹具：三个应用名（含 & 实体字符）用于量组合框与高亮渲染。 */
+const SELECT_APPS = [{ id: 'app-1', name: 'alpha' },
+  { id: 'app-2', name: 'beta-application-with-a-very-long-name' }, { id: 'app-3', name: 'A&B services' }];
+async function mockSelectFlow(page: Page) {
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.includes('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ app_id: 'app-1', services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ apps: SELECT_APPS, total: SELECT_APPS.length }) }));
+  await page.route('**/api/v2/services**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ services: SERVICES_FIXTURE, total: SERVICES_FIXTURE.length }) }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+}
+const selectTrigger = (page: Page) => page.locator('[data-slot="select-trigger"]:visible').last();
+
+/** 组合框/列表框 ARIA 关联、选项语义与逐视口几何。 */
+test('共享下拉组合框语义与几何', async ({ page }) => {
+  await signIn(page);
+  await mockSelectFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/services');
+      const trigger = selectTrigger(page);
+      await expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(await trigger.getAttribute('aria-controls')).toBeNull();
+      expect(await trigger.getAttribute('class')).toContain('focus-visible:ring-primary-500');
+      await trigger.click();
+      const panel = page.locator('[data-slot="select-panel"]');
+      await expect(panel).toHaveAttribute('role', 'listbox');
+      await expect(panel).toHaveAttribute('aria-label', 'All Apps');
+      expect(await panel.getAttribute('aria-busy')).toBeNull();
+      expect(await trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(await trigger.getAttribute('aria-controls')).toBe(await panel.getAttribute('id'));
+      const search = panel.locator('input');
+      await expect(search).toHaveAttribute('role', 'combobox');
+      await expect(search).toHaveAttribute('aria-expanded', 'true');
+      await expect(search).toHaveAttribute('aria-autocomplete', 'list');
+      await expect(search).toHaveAttribute('aria-haspopup', 'listbox');
+      expect(await search.getAttribute('aria-controls')).toBe(await panel.getAttribute('id'));
+      await expect(panel.locator('[role="option"]')).toHaveCount(3);
+      expect(await panel.locator('[role="option"][data-slot="select-option"]').count()).toBe(3);
+      const box = await panel.evaluate(e => { const r = e.getBoundingClientRect();
+        return { l: Math.round(r.left), r: Math.round(r.right) }; });
+      expect(box.l).toBeGreaterThanOrEqual(0);
+      expect(box.r).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+    }
+  }
+});
+
+/** 组合框键盘边界：Enter/↑↓/Home/End/Escape 与焦点归还。 */
+test('共享下拉键盘边界与焦点归还', async ({ page }) => {
+  await signIn(page);
+  await mockSelectFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/services');
+      const trigger = selectTrigger(page);
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      const panel = page.locator('[data-slot="select-panel"]');
+      await expect(panel).toBeVisible();
+      const search = panel.locator('input');
+      await expect(search).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(panel).toBeVisible();
+      const first = panel.locator('[role="option"]').first();
+      expect(await search.getAttribute('aria-activedescendant')).toBe(await first.getAttribute('id'));
+      expect(await first.getAttribute('data-highlighted')).toBe('true');
+      const options = panel.locator('[role="option"]');
+      await page.keyboard.press('End');
+      expect(await search.getAttribute('aria-activedescendant')).toBe(await options.nth(2).getAttribute('id'));
+      await page.keyboard.press('Home');
+      expect(await search.getAttribute('aria-activedescendant')).toBe(await options.nth(0).getAttribute('id'));
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('ArrowUp');
+      await expect(panel).toBeVisible();
+      expect(await search.getAttribute('aria-activedescendant')).toBe(await options.nth(2).getAttribute('id'));
+      await page.keyboard.press('Enter');
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toContainText('A&B services');
+    }
+  }
+});
+
+/** 搜索高亮用语义 <mark> 渲染，含 & 的标签不被 HTML 转义破坏。 */
+test('共享下拉搜索高亮与实体字符', async ({ page }) => {
+  await signIn(page);
+  await mockSelectFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/services');
+      await selectTrigger(page).click();
+      const panel = page.locator('[data-slot="select-panel"]');
+      const search = panel.locator('input');
+      await search.fill('beta');
+      await expect(panel.locator('[role="option"]')).toHaveCount(1);
+      const mark = panel.locator('mark');
+      await expect(mark).toHaveText('beta');
+      expect(await mark.getAttribute('class')).toContain('dark:text-warning-200');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} beta`).toEqual([]);
+      await search.fill('&');
+      await expect(panel.locator('[role="option"]')).toHaveCount(1);
+      await expect(panel.locator('[role="option"]')).toHaveText('A&B services');
+      await expect(mark).toHaveText('&');
+      expect(await page.locator('main').textContent()).not.toContain('&amp;');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} entity`).toEqual([]);
+    }
+  }
+});

@@ -7960,3 +7960,108 @@ builder cache 回收 7.837GB；`/data1` 28%（676G 可用）；Ingress 200、pod
 - 动态 Instrument/Uninstrument 表单只补可访问名与语义色，字段校验、默认值、
   提交参数拼装与任务类型候选列表未改；应用/服务级联与第一百零八批的
   `load_error` 状态未动。
+
+## 第一百一十批：共享下拉组合框的语义、键盘边界与高亮渲染精细打磨
+
+### 起因
+
+继续严苛，这一批把「一个功能精细设计到极致」落在 Services/Instances/Create Task
+等页面共用的 `SearchableSelect.tsx` 上。`/tmp/b115-audit.mjs` 在真实 Ingress 用
+三个应用名夹具（含 `A&B services`），按深浅色 × 390/1600 × 关闭/打开/搜索/键盘/Enter/
+↓/实体字符共 28 态测量。default 变体配色本身已经干净（`hard=0`、低对比 0、
+无横溢），债务全在语义、键盘和渲染：
+
+| 现象 | 真实证据 |
+|---|---|
+| 搜索输入不是 combobox | 打开的面板里 `role:null`、`aria-expanded:null`、`aria-autocomplete:null`、`aria-haspopup:null`，只有 `aria-controls`/`aria-activedescendant`；触发按钮有 `aria-haspopup=listbox` 但无 focus ring |
+| Enter 在触发按钮上打不开 | `enter` 态 `trigExp:false`、`panel:null`、`active` 仍是触发按钮：`case 'Enter'` 无条件 `preventDefault()` 把原生按钮激活也吞掉了 |
+| 首个 ↓ 只打开不高亮 | `ArrowDown` 在关闭态只 `open()`，`open()` 又 `setHighlightIdx(-1)`，读屏与视觉都没有落点；`ArrowUp` 关闭态完全无响应；无 Home/End |
+| 高亮用 HTML 字符串拼装 | `escapeHtml` 后再对转义文本做正则 + `dangerouslySetInnerHTML`：搜索 `&` 时选项渲染成 `A&amp;B services`，`<mark>&amp;</mark>amp;` 重复碎片（扰动版实测 `html` 与 `body:&amp;` 为真） |
+| 自定义选项缺一致标记 | 自定义选项没有 `data-slot="select-option"`，与其余选项不一致；列表框加载态无 `aria-busy` |
+| Escape 焦点归还延迟 | 用 `requestAnimationFrame` 归还焦点，紧接着按 ↑ 会落到 body（e2e 实测失败） |
+
+### 改动
+
+- `src/components/SearchableSelect.tsx`：搜索输入补 `role="combobox"`、
+  `aria-expanded`、`aria-haspopup="listbox"`、`aria-autocomplete="list"`；
+  面板补 `aria-busy`；触发按钮（default/sidebar 两种形态）补 focus-visible ring；
+  自定义选项补 `data-slot="select-option"`。
+- 键盘边界按 APG：Enter 在关闭态显式 `open()`；↓/↑ 在关闭态打开并分别落在
+  首/末选项（`open().then(...)`），打开态保持原有步进；新增 Home/End 跳转；
+  Escape 同步把焦点还给触发按钮，保证紧接着的 ↑/Enter 有落点。
+- 用 `splitHighlight(text, query)` 把标签切成普通/匹配片段，改为 React 渲染
+  `<mark>`，删掉 `escapeHtml` 与 `dangerouslySetInnerHTML`；语义高亮色不变
+  （`bg-warning-200 text-warning-900 dark:bg-warning-900/40 dark:text-warning-200`），
+  且不再对 HTML 实体做正则。
+- `tests/verify.spec.ts`：新增 `SELECT_APPS`/`mockSelectFlow` 与 3 例
+  （共享下拉组合框语义与几何、共享下拉键盘边界与焦点归还、
+  共享下拉搜索高亮与实体字符），共 **200** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像 `Built` / pod 就绪 / Ingress 200 | 全通过（正向两次、扰动、恢复各一次） |
+| 部署扰动证据 | 正向入口 `index-BDe_s7Bi.js` 与 Ingress 取回字节 sha256 `48ec91f0…` 一致，含 `aria-autocomplete`×1；扰动入口 `index-DtUWBfK0.js`（`310faeb6…`，即上一批入口）该标记为 0；SearchableSelect 在入口块内 |
+| 真实页面审计（正向前 20 态 / 后 28 态） | 正向：搜索输入 `combobox/true/list/listbox`、面板 `listbox` + `aria-label=All Apps`、3 个 `role=option` + `data-slot`；`enter` 态 `trigExp=true` 且焦点在 combobox；`arrow` 态 `aria-activedescendant=_r_1_-option-0`、首项 `data-highlighted=true`、焦点在 combobox；触发按钮 focus ring 为真；28 态全部 `hard=0`、低对比 0、页面异常 0、`sw===iw` |
+| Playwright（Ingress） | **200/200 通过**（197 + 新增 3 例），恢复后全量再跑仍 200/200；第一百零九批 Tasks 弹层、第一百零八批 Instances 页签等用例未退化 |
+| 真实页面护栏 `/tmp/b115-verify.mjs` | **40/40**：深浅色 × 390/1600 各 10 项（关闭态语义与几何、Enter 打开且 combobox 完整、打开态几何/AA、Escape 焦点归还、↓ 高亮首项、Home/End、↑ 关闭态高亮末项、搜索高亮语义色与 AA、实体字符不被破坏、Enter 选中并归还焦点） |
+| 回归护栏（36 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（环境数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份本批产品文件后用 `git show HEAD:extension/adminext/webui-react/src/components/SearchableSelect.tsx`
+精确退回上一批实现（保留 3 个新用例），严格重建 + 重新部署，抓到 `index-DtUWBfK0.js`：
+
+- 扰动版重跑 28 态审计：`open` 态搜索输入 `null/null/null/null`、`ring:false`、
+  `enter` 态 `trigExp:false`、无 combobox 语义、无 focus ring。
+- 专门用含 `A&B services` 的三应用夹具在扰动版搜 `&`，得到
+  `opts:["A&amp;B services"]` 且
+  `html:"<span class=\"flex-1\">A<mark …>&amp;</mark>amp;B services</span>"`、
+  正文含字面 `&amp;`；正向版同夹具为 `A&B services` 且 `<mark>&</mark>`。
+- 护栏 **6 项失败后崩溃**（缺失 combobox 导致 `locator.fill` 30s 超时，无 SUMMARY）：
+  关闭态 focus ring、Enter 打开 combobox 语义、打开态几何、↓ 高亮首项、
+  Home/End、↑ 高亮末项；未编造通过率。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- `b82-verify.mjs` 在扰动版同样 2/3，证明其 `/logs` 数据抖动与本批无关。
+- 恢复后：入口字节 sha256 与正向完全一致，护栏 **40/40**、Playwright
+  **200/200**、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计首版用 `p.locator('[data-slot="select-trigger"]').first()` 点到 390px 折叠侧栏里
+  视口外的租户视角下拉，30s 点击超时；改为 `:visible` + 面板 `aria-controls` 关联
+  后才量到 App 下拉。1600px 关闭态还曾把侧栏 `视角（View As）` 当成触发按钮，
+  口径改为「面板存在时按 `aria-controls` 匹配，关闭态按选项文字 alpha/beta/A&B」。
+- 护栏首版 36/40 与 28/40 都是同一个选择器口径问题（一次把 `!panel` 写成永真、
+  一次把 `: /regex/.test(...)===false` 写反），修正后 40/40；三轮修正都只改工具，
+  没有据此放宽产品断言或改产品代码。
+- `arrow` 审计模式最初被通用「点击触发按钮」分支提前打开，量到的
+  `active:BUTTON` 其实是工具步骤问题；跳过该分支后确认 ↓ 从关闭态打开时
+  焦点确实落在 combobox 且 `aria-activedescendant` 指向首项。
+- e2e 首轮键盘用例在 Escape 后立刻按 ↑ 失败，暴露了产品里 rAF 延迟归还焦点的
+  真实交互缝隙；改为同步 `triggerRef.current?.focus()` 后重新构建部署，
+  用例与护栏都通过，这一条是产品修复而非测试等待。
+- `b82-verify.mjs` 仍是 `/logs` 数据依赖（0 条日志时
+  `[data-slot="log-severity-count"]` 不渲染）；本轮正向 2/3、扰动版 2/3，按环境
+  抖动记录。`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+- 36 个历史护栏串行超过前台上限，转后台等 `completed` 并核对 36 行后才开始扰动。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.14GB；`/data1` 28%（676G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只补组合框语义与键盘边界、focus ring、加载/自定义选项标记与高亮渲染方式；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动；`onLazyLoad`、
+  分组/自定义输入/点击外部关闭/选中回调等既有契约保持原样。
+- sidebar 变体为固定深色侧栏保留 `bg-gray-800`/`text-gray-*` 反色形态（本批只给
+  触发按钮补了 `focus-visible:ring-primary-400`）；default 变体的语义配色本就达标，
+  没有为了凑改动去换色。
+- 其它共享控件（`ui/tabs.tsx`、`ColumnSetting`、`TimeRangeControl` 等）与
+  各页面的下拉候选数据/默认第一个 + localStorage 偏好未改。

@@ -68,13 +68,25 @@ export interface SearchableSelectProps {
 
 // ── 工具函数 ──────────────────────────────────────────
 
-function escapeHtml(str: string): string {
-  const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(str).replace(/[&<>"']/g, ch => map[ch] || ch);
-}
-
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 把标签按查询切成普通/匹配片段，交给 React 渲染 <mark>，不再拼 HTML 字符串。 */
+function splitHighlight(text: string, query: string): { text: string; match: boolean }[] {
+  if (!query) return [{ text, match: false }];
+  const parts: { text: string; match: boolean }[] = [];
+  const regex = new RegExp(`(${escapeRegex(query)})`, 'gi');
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index), match: false });
+    parts.push({ text: m[0], match: true });
+    last = m.index + m[0].length;
+    if (m[0].length === 0) regex.lastIndex++;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), match: false });
+  return parts;
 }
 
 // ── 组件实现 ──────────────────────────────────────────
@@ -264,13 +276,12 @@ export default function SearchableSelect({
   // ── 键盘导航 ──────────────────────────────────────
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => {
-    if (flatOptions.length === 0) return;
-
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
         if (!isOpen) {
-          open();
+          // APG：首次下箭头打开后应落在第一个选项，而不是只打开不选中。
+          void open().then(() => setHighlightIdx(0));
           return;
         }
         setHighlightIdx(prev => Math.min(prev + 1, flatOptions.length - 1));
@@ -278,12 +289,31 @@ export default function SearchableSelect({
 
       case 'ArrowUp':
         event.preventDefault();
+        if (!isOpen) {
+          void open().then(() => setHighlightIdx(Math.max(flatOptions.length - 1, 0)));
+          return;
+        }
         setHighlightIdx(prev => Math.max(prev - 1, 0));
+        break;
+
+      case 'Home':
+        if (!isOpen || flatOptions.length === 0) return;
+        event.preventDefault();
+        setHighlightIdx(0);
+        break;
+
+      case 'End':
+        if (!isOpen || flatOptions.length === 0) return;
+        event.preventDefault();
+        setHighlightIdx(flatOptions.length - 1);
         break;
 
       case 'Enter':
         event.preventDefault();
-        if (isOpen && highlightIdx >= 0 && highlightIdx < flatOptions.length) {
+        if (!isOpen) {
+          // Enter 在触发按钮上必须能打开；此前 preventDefault 把原生激活也吞掉了。
+          void open();
+        } else if (highlightIdx >= 0 && highlightIdx < flatOptions.length) {
           const opt = flatOptions[highlightIdx];
           if (opt) selectOption(opt);
         }
@@ -292,7 +322,8 @@ export default function SearchableSelect({
       case 'Escape':
         event.preventDefault();
         close();
-        requestAnimationFrame(() => triggerRef.current?.focus());
+        // 触发按钮始终挂载，同步归还焦点，避免紧接着的 ↑/Enter 落在 body 上。
+        triggerRef.current?.focus();
         break;
     }
   }, [flatOptions, isOpen, highlightIdx, open, close, selectOption]);
@@ -322,20 +353,11 @@ export default function SearchableSelect({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, close]);
 
-  // ── 高亮匹配文字 ──────────────────────────────────
+  // ── 高亮匹配文字（片段化，避免对转义后的 HTML 实体做正则） ────
 
-  const highlightText = useCallback((text: string): string => {
-    if (!text) return '';
-    const query = search.trim();
-    if (!query) return escapeHtml(text);
-
-    const escaped = escapeHtml(text);
-    const regex = new RegExp(`(${escapeRegex(query)})`, 'gi');
-    const markClass = sidebar
-      ? 'bg-primary-400/30 text-gray-100 rounded px-0.5'
-      : 'bg-warning-200 text-warning-900 dark:bg-warning-900/40 dark:text-warning-200 rounded px-0.5';
-    return escaped.replace(regex, `<mark class="${markClass}">$1</mark>`);
-  }, [search, sidebar]);
+  const markClass = sidebar
+    ? 'bg-primary-400/30 text-gray-100 rounded px-0.5'
+    : 'bg-warning-200 text-warning-900 dark:bg-warning-900/40 dark:text-warning-200 rounded px-0.5';
 
   // ── 渲染 ──────────────────────────────────────────
 
@@ -382,14 +404,14 @@ export default function SearchableSelect({
           onKeyDown={handleKeyDown}
           title={selectedLabel || undefined}
           className={sidebar
-            ? `w-full flex items-center justify-between px-3 py-2 border rounded-ui transition text-left text-sm ${
+            ? `w-full flex items-center justify-between px-3 py-2 border rounded-ui transition text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
               disabled
                 ? 'bg-gray-800/60 text-gray-500 cursor-not-allowed border-gray-700'
                 : isOpen
                   ? 'border-primary-400/70 ring-1 ring-primary-400/30 bg-gray-800 text-gray-200'
                   : 'border-gray-700 bg-gray-800 text-gray-200 hover:border-gray-600'
             }`
-            : `w-full flex items-center justify-between px-4 py-2.5 border rounded-lg transition text-left text-sm ${
+            : `w-full flex items-center justify-between px-4 py-2.5 border rounded-lg transition text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
               disabled
                 ? 'bg-canvas text-ink-muted cursor-not-allowed border-line'
                 : isOpen
@@ -418,6 +440,7 @@ export default function SearchableSelect({
           id={panelId}
           role="listbox"
           aria-label={ariaLabel || placeholder}
+          aria-busy={isLoading || undefined}
           className={sidebar
             ? 'absolute z-50 mt-1 w-full max-w-[360px] bg-gray-800 border border-gray-700 rounded-ui shadow-xl overflow-hidden fade-in'
             : 'absolute z-50 mt-1 w-full max-w-[360px] bg-surface border border-line rounded-lg shadow-lg overflow-hidden fade-in'}
@@ -436,7 +459,11 @@ export default function SearchableSelect({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
+                role="combobox"
                 aria-label={`${ariaLabel || placeholder} search`}
+                aria-expanded={isOpen}
+                aria-haspopup="listbox"
+                aria-autocomplete="list"
                 aria-controls={panelId}
                 aria-activedescendant={highlightIdx >= 0 ? optionId(highlightIdx) : undefined}
                 className={sidebar
@@ -494,10 +521,11 @@ export default function SearchableSelect({
                           }`}
                         >
                           {opt.icon && <span>{opt.icon}</span>}
-                          <span
-                            className="flex-1"
-                            dangerouslySetInnerHTML={{ __html: highlightText(opt.label) }}
-                          />
+                          <span className="flex-1">
+                            {splitHighlight(opt.label, search.trim()).map((part, i) => part.match
+                              ? <mark key={i} className={markClass}>{part.text}</mark>
+                              : <span key={i}>{part.text}</span>)}
+                          </span>
                           {isSelected && (
                             <i className={`fas fa-check text-xs ${sidebar ? 'text-primary-400' : 'text-primary-600 dark:text-primary-300'}`} />
                           )}
@@ -511,6 +539,7 @@ export default function SearchableSelect({
                 {allowCustom && (
                   <button
                     type="button"
+                    data-slot="select-option"
                     data-highlighted={highlightIdx === flatOptions.length - 1 ? 'true' : 'false'}
                     role="option"
                     id={optionId(flatOptions.length - 1)}
