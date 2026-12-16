@@ -7174,3 +7174,90 @@ builder cache 回收 7.825GB；`/data1` 28%（677G 可用）；Ingress 200、pod
   `useUrlState`/草稿 `load(false)` 语义均未改；只打磨失败/加载态与输入提示。
 - 成功 toast 文案、确认弹窗文案、页面英文标题与描述保持原样；
   没有新增 API、数据源或功能，Tempo 兼容端点与全站应用筛选契约未动。
+
+## 第一百零二批：Storage 单页失败态语义、就地重试与加载骨架
+
+### 起因
+
+继续严苛，审计 **Storage 页**（`src/pages/StorageAdminPage.tsx`，懒加载块）。
+第九十批修过畸形数据不白屏与按天用量文案，本批用 `/tmp/b107-audit.mjs`
+按深浅色 × 390/1600 × 正常/长值，并注入 health 失败、status 失败、慢加载，
+把「失败/加载/恢复」整条状态链逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 部分接口失败把裸技术错误推给用户 | `Promise.allSettled` 后 `setError(e.message)`，health 500 时横幅直接是 `boom-health`；status 500 时是 `boom-status`，与按天用量已有的 `按天用量加载失败：…` 中文语境口径不一致 |
+| 健康检查失败被误报成「后端异常」 | `health === null` 时 `health?.healthy ? '健康' : '异常'`，health 500 的卡片显示 `健康状态异常` + `bg-danger-500` 红点；而 status 失败但 health 成功时又显示 `健康 latency · 12ms`，没有「未知」这一档 |
+| 错误只能关闭、不能就地重试 | 横幅只有 `关闭`，重试要回到页头找 `刷新`；同批其它页面（Tenants/Apps/Ops Config）都有横幅旁 `重试` |
+| 加载态是裸文字 | `if (loading)` 返回居中的 `加载存储状态…`，不在 `PageShell` 内，无骨架、无 `aria-busy`、`skeleton:0` |
+
+### 改动
+
+- `src/pages/StorageAdminPage.tsx`：加载失败与按天用量统一为「中文语境 + 可排查线索」：
+  带 `status` 且不是 `Request failed` 的消息前置 `存储状态加载失败：`，
+  客户端解析/网络异常仍是 `存储状态加载失败，请重试`；既有的 `Storage 可选接口`
+  用例断言的 `boom-health` 线索仍在。
+- 横幅外包 `data-slot="storage-load-error"`，旁边补 `重试`（复用 `handleRefresh`），
+  保留 `ErrorBanner onDismiss` 与 `关闭` 契约。
+- 健康状态三态化：`health === null` → `未知` + `bg-line-strong` 灰点 + `neutral` Badge；
+  有数据时 `健康`/`异常` 与原有 `success/danger` 色不变。
+- 首屏加载态改为 `PageShell` 内 `aria-busy="true"` 的 6 个 `Skeleton`
+  （标题/说明/三张概览卡/图表卡），移除裸文字。
+- `tests/verify.spec.ts`：新增 3 例（可选接口失败中文语境与健康状态未知、加载骨架与
+  按天失败横幅、深浅色与逐视口几何），共 **176** 例；夹具命名 `mockStorageStates`
+  避开第九十批已有的 `mockStorage`。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据（**懒加载块**，入口 chunk 不足以证明） | 正向入口 `index-CFqJ1veg.js` + 懒块 `StorageAdminPage-DBROFVnh.js`，块内 `存储状态加载失败：`/`storage-load-error`/`storage-loading`/`bg-line-strong`/`未知` 各 1；扰动版入口 `index-Dx6irll5.js` + 懒块 `StorageAdminPage-CXS-amGe.js`，五个新标记全 0、`加载存储状态`×1；恢复后 `INDEX_MATCH` 且五标记逐一复核 |
+| Playwright（Ingress） | **176/176 通过**（173 + 新增 3 例），恢复后全量再跑仍 176/176；既有 `ErrorBanner 在 daily 接口失败时可见且样式符合语义令牌`、`Storage 可选接口`、`Storage 畸形数据不白屏` 与两页视觉基线用例未退化 |
+| 真实页面护栏 `/tmp/b107-verify.mjs` | **37/37**：U1 深浅色 × 390/1600 正常态 16 项（0 处低对比、三卡/信号分布不越界、索引表内部滚动、时间范围单选）；U2 浅/深 health 失败共 12 项（中文语境+线索、就地重试、`未知`+`bg-line-strong`、横幅浅 5.91 深 5.28、重试恢复）；U3 status 失败保留部分数据、503 仍进「存储管理不可用」且无 alert；U4 骨架 6 占位/无裸文字/加载完成移除；U5 按天失败横幅与 `关闭` 不退化；U6 `刷新` 真实重取 status 与 daily |
+| 回归护栏（28 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份正向文件后用 `git show HEAD:<path>` 精确退回上一批 `StorageAdminPage.tsx`
+（保留 3 个新用例），严格重建 + 重新部署，抓懒块确认
+`StorageAdminPage-CXS-amGe.js` 上线、五个新标记归零：
+
+- 护栏 **26/37（11 项失败）**：U2 两组复现 `banner:null`、无 `重试`、
+  `健康状态异常` + `bg-danger-500`、浅色另有 `bad:[4.41]` 低对比元素；
+  U3 status 失败无中文语境/重试；U4 `busy:null`/`shimmer:0` 且 `loadingText:true`。
+  通过的 26 项是正常态几何/对比度、部分成功数据、503 不可用、按天横幅关闭、
+  `刷新` 重取等按设计保留的回归检查。
+- 定向 e2e **2 failed / 1 passed**：失败态用例与骨架用例各红一次；
+  `Storage 深浅色与逐视口几何` 是按设计保留的回归检查，扰动下仍通过。
+- 恢复后：护栏 37/37、Playwright **176/176**、入口 `index-CFqJ1veg.js`
+  与懒块 `StorageAdminPage-DBROFVnh.js` 五标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 新夹具起初沿用了第九十批已有的 `mockStorage` 名称，Playwright 直接
+  `Identifier 'mockStorage' has already been declared`；重命名为 `mockStorageStates`
+  并只改三处新调用点，未动旧夹具。
+- 首个新用例把 health 专用路由注册在通用 `**/api/v2/observability/admin/**`
+  之前，按 Playwright 后注册优先会被通用夹具吞掉；调整为「通用先、动态后」。
+- 审计里 `bad:[]` 出现在所有 8 组正常态，说明本批**没有**可修的对比度/几何问题；
+  负向 U2 浅色出现的 `bad:[4.41]` 属于扰动版状态文本，不据此给正向版加多余样式。
+- 28 个历史护栏串行耗时超过前台上限，本批主动转入后台任务，等
+  `completed` 通知并核对 28 行 SUMMARY 后才开始扰动，未与负向部署交叉。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.827GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 后端端点与 `Promise.allSettled`/503 提前返回、畸形响应归一化、按天用量文案、
+  `formatBytes`/`DAILY_RANGES`、图表序列构造、信号分布/索引表/刷新按钮的既有行为
+  均未改；只打磨失败/加载态语义与就地恢复。
+- `3 signals` 徽标、页面英文 eyebrow 与中文标题/描述、`Filter by app` 选择器、
+  时间范围 `aria-pressed` 语义保持原样；没有新增 API、数据源或功能。
+- Tempo 兼容端点、后端与全站应用筛选契约未动；没有改 Grafana 口令或使用 port-forward。

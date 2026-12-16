@@ -6038,3 +6038,122 @@ test('Ops Config 占位符、加载骨架与逐视口几何', async ({ page }) =
     }
   }
 });
+
+const STORAGE_FIXTURE = {
+  status: { provider: 'elasticsearch', healthy: true, version: '8.12.0', indices: [
+    { name: 'otel-traces-' + 'segment-'.repeat(10), docsCount: 1234567, sizeBytes: 536870912, signal: 'trace' },
+  ] },
+  health: { healthy: true, latency_ms: 12 },
+  disk: { totalBytes: 536870912000, usedBytes: 200000000000, availableBytes: 336870912000,
+    bySignal: { trace: 100000000000, metric: 50000000000, log: 37000000000 } },
+  apps: { apps: [{ id: 'app-1', name: 'acme' }], total: 1 },
+  daily: { points: [{ date: '2026-12-15', byApp: { 'app-1': 1048576 }, bySignal: { trace: 1024 } }] },
+};
+
+/** 供存储页用例注册受控接口；status/health 可单独失败或延迟。 */
+async function mockStorageStates(page: Page, opts: { failHealth?: boolean; failStatus?: boolean;
+  slowStatus?: boolean; failDaily?: boolean } = {}) {
+  await page.route('**/api/v2/observability/admin/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    const fail = (error: string) => route.fulfill({ status: 500, contentType: 'application/json',
+      body: JSON.stringify({ error }) });
+    if (path.endsWith('/status')) {
+      if (opts.failStatus) return fail('boom-status');
+      if (opts.slowStatus) await new Promise(r => setTimeout(r, 1400));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.status) });
+    }
+    if (path.endsWith('/health')) return opts.failHealth ? fail('boom-health')
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.health) });
+    if (path.endsWith('/disk-usage')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.disk) });
+    if (path.includes('/disk-usage/daily')) return opts.failDaily ? fail('boom-daily')
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.daily) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.apps) }));
+}
+
+/** 可选接口失败保留排查线索但给中文语境，健康状态用「未知」而非误导的「异常」。 */
+test('Storage 可选接口失败中文语境与健康状态未知', async ({ page }) => {
+  await signIn(page);
+  let failHealth = true;
+  await mockStorageStates(page);
+  await page.route('**/api/v2/observability/admin/health', route => failHealth
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom-health"}' })
+    : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STORAGE_FIXTURE.health) }));
+  await page.goto('/ui/storage');
+  const banner = page.locator('[data-slot="storage-load-error"] [role="alert"]');
+  await expect(banner).toContainText('存储状态加载失败：boom-health');
+  const health = page.locator('div.grid.grid-cols-1 > div').first();
+  await expect(health).toContainText('未知');
+  expect(await health.locator('span.h-2.w-2').getAttribute('class')).toContain('bg-line-strong');
+  expect(await health.textContent()).not.toContain('异常');
+  const retry = page.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible();
+  failHealth = false;
+  await retry.click();
+  await expect(banner).toHaveCount(0);
+  await expect(health).toContainText('健康');
+});
+
+/** 首屏骨架与按天用量失败横幅的既有语义不退化。 */
+test('Storage 加载骨架与按天失败横幅', async ({ page }) => {
+  await signIn(page);
+  await mockStorageStates(page, { slowStatus: true, failDaily: true });
+  await page.goto('/ui/storage');
+  const skeleton = page.locator('[data-slot="storage-loading"]');
+  await expect(skeleton).toHaveAttribute('aria-busy', 'true');
+  expect(await skeleton.locator('.skeleton-shimmer').count()).toBeGreaterThanOrEqual(6);
+  expect(await page.getByText('加载存储状态…').count()).toBe(0);
+  await expect(page.getByRole('heading', { name: '存储管理' })).toBeVisible({ timeout: 10_000 });
+  await expect(skeleton).toHaveCount(0);
+  const daily = page.locator('[role="alert"]').filter({ hasText: '按天用量加载失败' });
+  await expect(daily).toBeVisible();
+  await daily.getByRole('button', { name: '关闭' }).click();
+  await expect(daily).toHaveCount(0);
+});
+
+/** 深浅色 × 两视口的对比度、卡片与表格几何。 */
+test('Storage 深浅色与逐视口几何', async ({ page }) => {
+  await signIn(page);
+  await mockStorageStates(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/storage');
+      await expect(page.getByRole('heading', { name: '存储管理' })).toBeVisible();
+      const g = await page.evaluate(() => {
+        const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+        const lum = (c: number[]) => { const f = (v: number) => { v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!); };
+        const bg = (e: Element): number[] => { let n: Element | null = e;
+          while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+            if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+          return [255, 255, 255]; };
+        const bad = [...document.querySelectorAll('main h1,main h2,main h3,main p,main span,main td,main th,main label,main div,main button')]
+          .filter(e => (e.textContent || '').trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0
+            && !e.closest('.overflow-x-auto'))
+          .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+            const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+          .filter(r => r < 4.5);
+        const rect = (e: Element | null) => { if (!e) return null; const r = e.getBoundingClientRect();
+          return { l: Math.round(r.left), r: Math.round(r.right), sw: e.scrollWidth, cw: e.clientWidth }; };
+        return { bad, sw: document.documentElement.scrollWidth,
+          cards: [...document.querySelectorAll('div.grid.grid-cols-1 > div')].map(rect),
+          signal: [...document.querySelectorAll('.grid.grid-cols-3.gap-4 > div')].map(rect),
+          table: rect(document.querySelector('table')?.parentElement || null),
+          ranges: [...document.querySelectorAll('[aria-pressed]')].map(e => e.getAttribute('aria-pressed')) };
+      });
+      expect(g.bad, `dark=${dark} width=${width}`).toEqual([]);
+      expect(g.sw).toBeLessThanOrEqual(width);
+      expect(g.cards.every(c => c && c.l >= 0 && c.r <= width), `dark=${dark} width=${width} 卡片越界`).toBe(true);
+      expect(g.signal.length).toBe(3);
+      expect(g.signal.every(c => c && c.l >= 0 && c.r <= width)).toBe(true);
+      expect(g.table && g.table.sw >= g.table.cw, '索引表内部可滚动').toBe(true);
+      expect(g.ranges.filter(p => p === 'true').length).toBe(1);
+    }
+  }
+});

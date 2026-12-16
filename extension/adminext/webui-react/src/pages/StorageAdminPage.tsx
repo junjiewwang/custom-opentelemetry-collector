@@ -32,6 +32,7 @@ import { Card, CardDescription, CardHeader, CardTitle, CardContent } from '@/com
 import { Select } from '@/components/ui/select';
 import { PageShell } from '@/components/ui/page-shell';
 import { ErrorBanner } from '@/components/ui/error-banner';
+import { Skeleton } from '@/components/ui/skeleton';
 import { StatValue } from '@/components/ui/stat';
 import { cn } from '@/lib/utils';
 
@@ -101,8 +102,13 @@ export default function StorageAdminPage() {
       const failure = results.find(r => r.status === 'rejected');
       if (failure?.status === 'rejected') throw failure.reason;
     } catch (err: unknown) {
-      const e = err as { message?: string };
-      setError(e.message || '存储状态加载失败，请重试');
+      // 与按天用量同一口径：带 status 的后端消息保留排查线索，但前置中文语境；
+      // 客户端解析/网络异常统一不把技术细节推给用户。
+      const e = err as { status?: number; message?: string };
+      const readable = typeof e.status === 'number' && e.message && e.message !== 'Request failed';
+      setError(readable && e.message
+        ? `存储状态加载失败：${e.message}`
+        : '存储状态加载失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -178,9 +184,16 @@ export default function StorageAdminPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[300px] items-center justify-center bg-canvas">
-        <span className="animate-pulse text-sm text-ink-muted">加载存储状态…</span>
-      </div>
+      <PageShell>
+        <div aria-busy="true" className="space-y-3" data-slot="storage-loading">
+          <Skeleton className="h-8 w-48 rounded-ui" />
+          <Skeleton className="h-4 w-full max-w-2xl rounded-ui" />
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {[0, 1, 2].map(i => <Skeleton key={i} className="h-28 rounded-ui" />)}
+          </div>
+          <Skeleton className="h-64 rounded-ui" />
+        </div>
+      </PageShell>
     );
   }
 
@@ -215,8 +228,13 @@ export default function StorageAdminPage() {
         }
       />
 
-      {/* Error */}
-      {error && <ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner>}
+      {/* Error：横幅保留排查线索，同时给出就地重试入口。 */}
+      {error && (
+        <div className="flex flex-wrap items-center gap-2" data-slot="storage-load-error">
+          <div className="min-w-[12rem] flex-1"><ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner></div>
+          <Button variant="outline" onClick={handleRefresh}>重试</Button>
+        </div>
+      )}
       {dailyError && (
         <ErrorBanner onDismiss={() => setDailyError('')}>
           {dailyError}
@@ -228,8 +246,11 @@ export default function StorageAdminPage() {
         <Card className="p-4">
           <div className="text-xs font-medium text-ink-muted">健康状态</div>
           <div className="mt-2 flex items-center gap-2">
-            <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', health?.healthy ? 'bg-success-500' : 'bg-danger-500')} />
-            <Badge tone={health?.healthy ? 'green' : 'red'}>{health?.healthy ? '健康' : '异常'}</Badge>
+            <span aria-hidden="true" className={cn('h-2 w-2 rounded-full',
+              !health ? 'bg-line-strong' : health.healthy ? 'bg-success-500' : 'bg-danger-500')} />
+            <Badge tone={!health ? 'neutral' : health.healthy ? 'green' : 'red'}>
+              {!health ? '未知' : health.healthy ? '健康' : '异常'}
+            </Badge>
           </div>
           {health?.latency_ms !== undefined && (
             <p className="mt-2 font-mono text-xs text-ink-muted">latency · {health.latency_ms}ms</p>
