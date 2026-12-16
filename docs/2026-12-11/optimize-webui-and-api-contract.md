@@ -8619,3 +8619,128 @@ base/expanded/collapsed/search 共 16 态，按视口量计算色、对比度、
   `secondary` 仍只用于 112 批的对比 B 侧。
 - 既有英文文案、可访问名（`Close trace detail`/`Previous match`/`Copy value` 等）与
   历史护栏、既有 e2e 断言刻意保留，未改 `Modal`/`useDialogKeyboard` 等共享实现。
+
+## 第一百一十六批：TraceQL 组合框与 Span 结果表格精细打磨
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 `/ui/traces` 的**顶部 TraceQL 语句输入 + Span 平铺结果表格**
+（`src/features/traces/TraceQLInput.tsx`、`src/features/traces/SpanResultTable.tsx`；
+前者文档提及 4 次、后者 1 次，主体未收敛）。在真实 Ingress 用受控 TraceQL/2-span 夹具
+（ERROR/OK 状态、长 spanId、tag-values 候选）跑 `/tmp/b121-audit.mjs`：深浅色 × 390/1600 ×
+query/suggestions/search/spans/invalid 共 20 态，按视口量计算色、对比度、ARIA、焦点与几何。
+改动前的证据：
+
+- 渲染态 `hard=2/6/8/14`（`main` 口径，含共享 `filter-group` 的 2 处装饰图标；本表面自身
+  0/4/6/12），`faint` 同源：候选标签/元信息/占位符/加载与空态的 `text-ink-faint`、
+  Span 表的 `text-ink-faint` ID 列、`text-red-600`/`text-green-600` 状态列。
+- 低对比项：候选下拉浅色 10 项（2.36/2.56）、深色 10 项（3.07/4.37），
+  候选值态 4 项，Span 表浅色 5 项/深色 6 项（ID 2.56/3.07、OK 3.3/4.44、
+  ERROR 深色 3.03），无效语句态 2 项。
+- 输入框有 `aria-label`/`aria-invalid`，但**没有** `role="combobox"`/`aria-expanded`/
+  `aria-autocomplete`/`aria-controls`/`aria-activedescendant`；下拉无 `role="listbox"`，
+  候选项是普通 `<button>` 无 `role="option"`/`aria-selected`/`id`；校验消息无
+  `role`/`aria-live`、输入无 `aria-describedby`；Run 按钮无焦点环。
+- Span 表 `<tr onClick>` 只有 `focus-visible:ring` 死类（无 `role`/`tabIndex`/键盘处理），
+  `<table>` 无可访问名、`<th>` 无 `scope`，`overflow-x-auto` 滚动区不可聚焦，
+  状态/ID 列颜色无 dark 变体。
+
+### 改动
+
+- `src/features/traces/TraceQLInput.tsx`：主输入补 APG combobox 语义（`role`/`expanded`/
+  `autocomplete="list"`/`haspopup`/`controls`/`activedescendant`/`describedby`/
+  `autoComplete`/`spellCheck`）；下拉补 `aria-busy`、`role="listbox"` + `useId` 关联，
+  候选改 `role="option"` + `aria-selected` + `id` + `tabIndex=-1`，键盘 ↓/Enter 与
+  `aria-activedescendant` 联动；校验消息补 `id`/`role`（有效 status、无效 alert）；
+  6 处 `text-ink-faint` 收敛到 `text-ink-muted`/`text-ink-soft`，高亮候选项补
+  `dark:bg-primary-900/40` 与 dark 前景，Run 补 focus ring。
+- `src/features/traces/SpanResultTable.tsx`：状态列改 `danger-700/success-700`（+dark）、
+  ID 列改 `text-ink-muted`；`<table aria-label>` + `<th scope="col">`；滚动区改
+  `role="region" tabIndex=0` + 可访问名 + `focus-visible:ring-inset`；行改
+  `role="button" tabIndex=0 aria-label` + Enter/Space；服务色点 `aria-hidden`。
+- `tests/verify.spec.ts`：新增 3 例（TraceQL 组合框语义与键盘边界、Span 结果表格语义色与
+  键盘边界、候选过滤与校验清理回归），共 **218** 例；另对 114 批既有用例的
+  弹层骨架重渲染时序加一次 `expect.poll` 工具加固（断言未变）。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向两次、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-E-hiAxgn.js`（`f0292b22…`）+ `index-Cyd7lGJ2.css`（`8bcc0d0c…`）与 Ingress 取回字节 sha256 一致；两个组件都在主入口，无独立懒块；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 20 态；本表面口径 = 查询栏 + Span 表 innerHTML） | 正向 20 态：`hard` 0/4/6/12→**0**、`faint` 同→**0**、低对比 10/4/5/6/2→**0**、`errors=0`、`wide=0`；`role=combobox` 0→1、打开时 `listbox` 1 且 `option` 9/3 恰 1 个 `aria-selected=true` 并与 `aria-activedescendant` 一致；invalid 态 `role=alert` 1；spans 态 `role=region` 1、2 行均有 `role=button`、表 `aria-label` 到位 |
+| Playwright（Ingress） | **218/218 通过**（215 + 新增 3 例），既有 TraceQL 提示/校验、Span 列设置持久化、三段式布局等用例未退化；恢复后全量再跑仍 218/218 |
+| 真实页面护栏 `/tmp/b121-verify.mjs` | **180/180**：深浅色 × 390/1600 × query/suggestions/arrow/accept/search/filter/invalid/spans 共 32 组，每组 4 项基线（令牌/AA、几何、组合框/校验/Run、候选列表）+ 表格语义与滚动区聚焦、↓/Enter/过滤/校验播报等状态断言 |
+| 回归护栏（42 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 **6/7（U7 图表 `canvas:0`，同构建复跑 7/7）**、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 115 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 115 批字节一致：
+
+- 扰动入口 `index-TEhR8Sau.js`（`a508f288…`）+ `index-DXjQ583j.css`（`b92c983d…`），
+  Ingress 取回与 `dist` 逐字节 sha256 一致且与 115 批完全相同；入口 HTML
+  `d3f795ec…` 一致，Ingress 200。
+- 护栏 **68/180（112 FAIL，有完整 SUMMARY）**：`combobox.role=null`、
+  `aria-autocomplete/controls/describedby` 全空、`roles.listbox/option=0`、候选按钮无
+  `id`/`role`/`aria-selected`/`tabIndex=-1`；浅色 suggestions/arrow 态 `faint=12`、
+  `bad:[2.56,2.36,…]`；校验消息无 `id`/`role`、Run 无 focus ring；spans 态
+  `table.aria=null`、`scopes=0/heads=12`、滚动区无 `role`/`tabIndex`、行无
+  `role`/`tabIndex`/`aria-label`、`status` 还原 `text-red-600`/`text-green-600`、
+  ID 列 `text-ink-faint`、色点未 `aria-hidden`。68 项 PASS 都是扰动版本来就满足的
+  既有能力（几何、无表格态等），未当作修复证据。
+- 定向 e2e **3 failed**：组合框语义与键盘边界（`combobox` 角色/属性不匹配）、
+  Span 结果表格语义色（`hard dark=false width=390`）、候选过滤与校验清理
+  （`options[0].id` 为空且与 `aria-activedescendant` 不符）。
+- 恢复后入口/CSS 与正向 sha256 一致（`695042f5…` / `f0292b22…` / `8bcc0d0c…`），
+  护栏 **180/180**、Playwright **218/218**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- `/tmp/b121-audit.mjs` 首版 `STATE` 字符串把 `})()` 写成 `;)()`，
+  `page.evaluate` 报 `SyntaxError: Unexpected token ')'`；修正后 20 态完整跑完。
+  首版把 `hard`/`faint` 按整个 `main` 统计，把共享 `filter-group` 的 2 处装饰图标
+  `text-ink-faint` 算到本表面；改成只拼接查询栏 + Span 表的 innerHTML（下拉是查询栏子树），
+  并在文档里同时给出改动前后的两种口径，没有靠缩小口径掩盖本批缺陷。
+- **护栏/审计正向暴露了一个真实产品缺陷**：深色下高亮候选项仍是浅色
+  `bg-primary-50`，新增的 `text-ink-soft` 标签被量到 1.36；补
+  `dark:bg-primary-900/40 dark:text-primary-200` 与按高亮态取前景后 20 态全绿。
+- **全量 e2e 首轮 212 passed + 6 failed**：主输入补 `role="combobox"` 后，
+  6 个既有用例的 `getByRole('textbox', { name: 'TraceQL 语句' })` 不再匹配。
+  这是 APG 角色纠正的必然结果，把 7 处选择器改为 `getByRole('combobox', …)`
+  （可访问名与其余断言不变、强度不降），定向 8 例与恢复后全量再跑验证；
+  历史护栏集合（b76..b120）没有依赖 textbox 角色的用例，未改任何护栏。
+- 新增 e2e 首轮 `mockTraces` 没给 serviceNames 导致结果工具栏不渲染、`tag-values`
+  夹具缺省导致候选过滤 0 项；补齐夹具后 3 例通过。护栏首版把空候选列表当成
+  `expanded=true` 但 `option=0` 的违规，4 项失败；改为允许空 listbox（`active=null`）
+  后 180/180，两个版本都记录、未编造通过率。
+- 恢复后全量 e2e 前三次为 **217 passed + 1 failed**：第一次是 114 批既有用例
+  「Instrumentation 窄屏两栏堆叠与可访问名」的 `getByRole('button', {name:'Refresh'})`
+  与既有 `Refresh Snapshot` 按钮 strict-mode 冲突；第二、三次是 115 批文档已记录的
+  114 批「保留策略行语义」骨架重渲染（`toHaveCount(3)` 通过后 `RETENTION_STATE`
+  取到 `rows=0`）。两次单独复跑均 1 passed；为消除重复红，仅在该用例取快照前加
+  `expect.poll` 等行稳定（**只加固工具时序，未放宽任何产品断言、未改产品代码**），
+  第四次干净全量 **218/218**。定向 3 例在硬化前后都通过。
+- 负向版护栏与定向 e2e 均完整跑完，没有出现工具超时/无 SUMMARY 的情况。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 TraceQL 组合框与 Span 结果表格：语义令牌/小字 AA、APG 组合框与候选键盘、
+  校验播报、表格/行/滚动区可访问名与键盘边界；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，TraceQL 校验规则、tag-values 取值、列集合与
+  URL/localStorage 持久化、左侧筛选栏、结果视图切换保持原样。
+- 共享 `filter-group` 的装饰图标 `text-ink-faint`、111 批保留的深色 tooltip、
+  JSON 深色代码面、终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶，也没有改共享 UI 组件。
+- 既有英文/中文文案、可访问名（`TraceQL 语句`/`搜索语句候选`/`列设置` 等）与
+  历史护栏、既有 e2e 断言刻意保留，未改 `Modal`/`useDialogKeyboard` 等共享实现。

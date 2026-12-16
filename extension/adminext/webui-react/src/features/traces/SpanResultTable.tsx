@@ -67,7 +67,7 @@ const COLUMNS: SpanColumn[] = [
     key: 'name', label: '接口 / Span 名', required: true, width: 'min-w-[220px]',
     render: ({ span }) => (
       <div className="flex items-center gap-2">
-        <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ backgroundColor: getServiceColor(span.serviceName || span.name) }} />
+        <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full" style={{ backgroundColor: getServiceColor(span.serviceName || span.name) }} />
         <span className="truncate font-medium text-ink-soft" title={span.name}>{span.name}</span>
       </div>
     ),
@@ -81,13 +81,13 @@ const COLUMNS: SpanColumn[] = [
     render: ({ span }) => {
       const code = span.status?.code ?? 'STATUS_CODE_UNSET';
       const label = code.replace('STATUS_CODE_', '');
-      const color = code === 'STATUS_CODE_ERROR' ? 'text-red-600' : code === 'STATUS_CODE_OK' ? 'text-green-600' : 'text-ink-faint';
+      const color = code === 'STATUS_CODE_ERROR' ? 'text-danger-700 dark:text-danger-300' : code === 'STATUS_CODE_OK' ? 'text-success-700 dark:text-success-300' : 'text-ink-muted';
       return <span className={`text-xs font-medium ${color}`} title={span.status?.message}>{label}</span>;
     },
   },
   { key: 'kind', label: '调用角色', width: 'min-w-[90px]', render: ({ span }) => <span className="text-ink-muted">{String(span.kind ?? '').replace('SPAN_KIND_', '').toLowerCase() || '—'}</span> },
-  { key: 'traceId', label: 'Trace ID', width: 'min-w-[110px]', render: ({ traceId }) => <span className="font-mono text-[11px] text-ink-faint" title={traceId}>{traceId.substring(0, 12)}</span> },
-  { key: 'spanId', label: 'Span ID', width: 'min-w-[110px]', render: ({ span }) => <span className="font-mono text-[11px] text-ink-faint" title={span.spanId}>{span.spanId}</span> },
+  { key: 'traceId', label: 'Trace ID', width: 'min-w-[110px]', render: ({ traceId }) => <span className="font-mono text-[11px] text-ink-muted" title={traceId}>{traceId.substring(0, 12)}</span> },
+  { key: 'spanId', label: 'Span ID', width: 'min-w-[110px]', render: ({ span }) => <span className="font-mono text-[11px] text-ink-muted" title={span.spanId}>{span.spanId}</span> },
   { key: 'httpMethod', label: 'HTTP 方法', width: 'min-w-[90px]', render: ({ span }) => <span className="text-ink-muted">{attribute(span, ['http.method', 'http.request.method']) || '—'}</span> },
   { key: 'httpStatus', label: 'HTTP 状态码', width: 'min-w-[100px]', render: ({ span }) => <span className="tabular-nums text-ink-muted">{attribute(span, ['http.status_code', 'http.response.status_code']) || '—'}</span> },
   { key: 'instance', label: '实例', width: 'min-w-[120px]', render: ({ span }) => <span className="text-ink-muted">{attribute(span, ['service.instance.id', 'host.name'], 'resource') || '—'}</span> },
@@ -109,15 +109,22 @@ export function SpanResultTable({ rows, columns, onColumnsChange, onPick }: Span
       actions={<ColumnSetting options={SPAN_COLUMNS} selected={columns} onChange={onColumnsChange} placement="bottom" />}
       flush
     >
-      <div data-slot="span-result-table" className="overflow-x-auto">
+      <div
+        data-slot="span-result-table"
+        role="region"
+        aria-label="Span 结果表格（可横向滚动）"
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
+      >
         {rows.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-ink-muted">暂无 Span 数据</div>
         ) : (
-          <table className="w-full border-collapse text-xs">
+          <table aria-label="Span 查询结果" className="w-full border-collapse text-xs">
             <thead data-slot="span-result-head">
               <tr className="border-b border-line bg-canvas">
                 {visible.map(col => (
-                  <th key={col.key} data-column-key={col.key} className={`px-3 py-2 text-left font-medium text-ink-muted whitespace-nowrap ${col.width ?? ''}`}>
+                  <th key={col.key} data-column-key={col.key} scope="col"
+                    className={`px-3 py-2 text-left font-medium text-ink-muted whitespace-nowrap ${col.width ?? ''}`}>
                     {col.label}
                   </th>
                 ))}
@@ -128,7 +135,13 @@ export function SpanResultTable({ rows, columns, onColumnsChange, onPick }: Span
                 <tr
                   key={`${row.traceId}:${row.span.spanId}:${index}`}
                   data-slot="span-result-row"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`打开 Trace ${row.traceId} 的详情`}
                   onClick={() => onPick(row.traceId)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(row.traceId); }
+                  }}
                   className="cursor-pointer transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 >
                   {visible.map(col => (

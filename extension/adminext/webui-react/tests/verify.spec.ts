@@ -1061,7 +1061,7 @@ test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) =
 
   const statement = '{ resource.service.name = "customcol" && status = error }';
   await page.goto('/ui/traces');
-  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  const input = page.getByRole('combobox', { name: 'TraceQL 语句' });
   await expect(page.locator('[data-slot="trace-query-bar"]')).toBeVisible();
   await input.fill(statement);
   await page.locator('[data-slot="traceql-run"]').click();
@@ -1072,7 +1072,7 @@ test('Traces TraceQL 语句查询：q 参数与错误反馈', async ({ page }) =
   await expect(page.getByText('No Traces Found')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('Trace Storage Not Available')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' })).toHaveValue(statement);
+  await expect(page.getByRole('combobox', { name: 'TraceQL 语句' })).toHaveValue(statement);
   await expect.poll(() => queries.length, { timeout: 10_000 }).toBeGreaterThan(1);
 
   // 语法错误由后端 400 + 统一错误信封反馈到页面
@@ -1163,7 +1163,7 @@ test('Traces 左侧筛选栏：维度去重、搜索与点击即查', async ({ p
   // 点击候选值即写入语句并触发一次真实重查
   const before = requests.length;
   await methodFacet.locator('[data-slot="trace-facet-option"]').first().click();
-  await expect(page.getByRole('textbox', { name: 'TraceQL 语句' })).toHaveValue('{ http.method = "POST" }');
+  await expect(page.getByRole('combobox', { name: 'TraceQL 语句' })).toHaveValue('{ http.method = "POST" }');
   await expect(methodFacet.locator('[data-slot="trace-facet-selected"]')).toContainText('POST');
   await expect(page).toHaveURL(/q=/);
   await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
@@ -1186,7 +1186,7 @@ test('Traces 语句提示：字段映射取到真实候选值并可键入搜索'
 
   await page.goto('/ui/traces');
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
-  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  const input = page.getByRole('combobox', { name: 'TraceQL 语句' });
 
   // resource.service.name 是 TraceQL 字段名，真实 tag key 是 service.name
   await input.fill('{ resource.service.name = ');
@@ -1267,7 +1267,7 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   const barBox = (await bar.boundingBox())!;
   expect(headerBox.y).toBeLessThan(barBox.y);
   await expect(page.locator('[data-slot="page-time-controls"] [data-slot="app-filter-select"]')).toHaveCount(1);
-  const statementInput = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  const statementInput = page.getByRole('combobox', { name: 'TraceQL 语句' });
   await expect(statementInput).toBeVisible();
   expect((await statementInput.boundingBox())!.width).toBeGreaterThan(600);
   await expect(page.locator('[data-slot="traceql-toggle"]')).toHaveCount(0);
@@ -1317,7 +1317,7 @@ test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
   await expect(page.locator('[data-slot="trace-query-bar"] [data-slot="app-filter-select"]')).toHaveCount(0);
 
   // 智能提示下拉：聚焦后给出字段候选
-  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  const input = page.getByRole('combobox', { name: 'TraceQL 语句' });
   await input.fill('{ ');
   const suggestions = page.locator('[data-slot="traceql-suggestions"]');
   await expect(suggestions).toBeVisible();
@@ -1473,7 +1473,7 @@ test('Traces 筛选栏查询闭环：未完成语句与下拉遮挡', async ({ p
   await page.goto('/ui/traces?service=svc-a');
   await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
 
-  const input = page.getByRole('textbox', { name: 'TraceQL 语句' });
+  const input = page.getByRole('combobox', { name: 'TraceQL 语句' });
   await input.fill('{ http.method = ');
   await expect(page.locator('[data-slot="traceql-suggestions"]')).toBeVisible();
 
@@ -7938,6 +7938,8 @@ test('Applications 保留策略行语义与嵌套弹层键盘边界', async ({ p
       await configure.click();
       await expect(page.locator('[role="dialog"][aria-label="应用 acme 配置"]')).toBeVisible();
       await expect(page.locator('[role="dialog"] div[role="button"][class*="cursor-pointer"]')).toHaveCount(3);
+      // 配置弹层在骨架重渲染时会短暂清空行；等状态稳定再取快照，避免既有工具时序 flake
+      await expect.poll(async () => (await page.evaluate(RETENTION_STATE)).rows.length, { timeout: 5_000 }).toBe(3);
       const s = await page.evaluate(RETENTION_STATE);
       expect(s.sw, `sw dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
       expect(s.wide).toBe(0);
@@ -8242,4 +8244,193 @@ test('Trace 详情属性值与状态胶囊语义色回归', async ({ page }) => 
     expect(s!.wide).toBe(0);
     await expect.poll(async () => await page.evaluate(TIMELINE_CONTRAST), { timeout: 5_000 }).toEqual([]);
   }
+});
+
+// ============================================================================
+// 第一百一十六批：TraceQL 组合框与 Span 结果表格精细打磨
+// ============================================================================
+
+const QUERY_STATE = () => {
+  const bar = document.querySelector('[data-slot="trace-query-bar"]');
+  const tbl = document.querySelector('[data-slot="span-result-table"]');
+  const html = (bar?.innerHTML || '') + (tbl?.innerHTML || '');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const input = document.querySelector('[data-slot="traceql-input"]');
+  const listbox = document.querySelector('[role="listbox"]');
+  const options = [...document.querySelectorAll('[data-slot="traceql-suggestion"]')];
+  const rows = [...document.querySelectorAll('[data-slot="span-result-row"]')];
+  const wide = [...document.querySelectorAll('main *')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2 && (() => {
+      let n: Element | null = e;
+      while (n) { if (getComputedStyle(n).overflowX === 'auto') return false; n = n.parentElement; }
+      return true;
+    })();
+  }).length;
+  return {
+    sw: document.documentElement.scrollWidth, iw: innerWidth, wide,
+    hard: (html.match(hardRe) || []), faint: [...(bar?.querySelectorAll('[class*="text-ink-faint"]') || []),
+      ...(tbl?.querySelectorAll('[class*="text-ink-faint"]') || [])].length,
+    combobox: input ? { role: input.getAttribute('role'), expanded: input.getAttribute('aria-expanded'),
+      autocomplete: input.getAttribute('aria-autocomplete'), haspopup: input.getAttribute('aria-haspopup'),
+      controls: input.getAttribute('aria-controls'), active: input.getAttribute('aria-activedescendant'),
+      invalid: input.getAttribute('aria-invalid'), described: input.getAttribute('aria-describedby'),
+      label: input.getAttribute('aria-label'), ring: input.className.includes('focus:ring-primary-500') } : null,
+    listbox: listbox ? { id: listbox.id, label: listbox.getAttribute('aria-label'), busy: listbox.getAttribute('aria-busy') } : null,
+    options: options.map(e => ({ id: e.id, role: e.getAttribute('role'), sel: e.getAttribute('aria-selected'),
+      ti: e.getAttribute('tabindex'), cls: e.className.slice(0, 130) })),
+    validation: [...document.querySelectorAll('[data-slot="traceql-validation"]')].map(e => ({
+      id: e.id, role: e.getAttribute('role'), valid: e.getAttribute('data-valid'), t: e.textContent.trim() })),
+    run: [...document.querySelectorAll('[data-slot="traceql-run"]')].map(e => ({ ring: e.className.includes('focus-visible:ring-primary-500'),
+      ariaDisabled: e.getAttribute('aria-disabled') })),
+    table: tbl?.querySelector('table') ? { aria: tbl.querySelector('table')!.getAttribute('aria-label'),
+      scopes: [...tbl.querySelectorAll('th')].filter(e => e.getAttribute('scope') === 'col').length,
+      heads: tbl.querySelectorAll('th').length } : null,
+    scroller: tbl ? { role: tbl.getAttribute('role'), ti: tbl.getAttribute('tabindex'),
+      label: tbl.getAttribute('aria-label'), ring: tbl.className.includes('focus-visible:ring-primary-500') } : null,
+    rows: rows.map(e => ({ role: e.getAttribute('role'), ti: e.getAttribute('tabindex'),
+      label: e.getAttribute('aria-label'), ring: e.className.includes('focus-visible:ring-primary-500') })),
+    status: [...document.querySelectorAll('[data-column-key="status"] span')].map(e => ({ t: e.textContent.trim(), cls: e.className.slice(0, 100) })),
+    ids: [...document.querySelectorAll('[data-column-key="traceId"] span,[data-column-key="spanId"] span')].map(e => e.className.slice(0, 100)),
+    hiddenDots: [...document.querySelectorAll('[data-column-key="name"] span[aria-hidden="true"]')].length,
+    active: { tag: document.activeElement?.tagName, slot: document.activeElement?.getAttribute('data-slot') },
+  };
+};
+
+const QUERY_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const roots = [document.querySelector('[data-slot="trace-query-bar"]'), document.querySelector('[data-slot="span-result-table"]')].filter(Boolean) as Element[];
+  return roots.flatMap(r => [...r.querySelectorAll('span,button,div,p,label,i,td,th,input')]
+    .filter(e => ((e.textContent || '').trim() || e.tagName === 'INPUT') && e.children.length === 0
+      && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+      return +((x + 0.05) / (y + 0.05)).toFixed(2); }).filter(r => r < 4.5));
+};
+
+/** TraceQL 组合框语义、候选键盘与校验播报在深浅色/两视口都不退化。 */
+test('Traces TraceQL 组合框语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      const requests: string[] = [];
+      await mockTraces(page, requests);
+      await page.goto('/ui/traces');
+      const input = page.locator('[data-slot="traceql-input"]');
+      await expect(input).toBeVisible({ timeout: 10_000 });
+      await input.focus();
+      await expect(page.locator('[data-slot="traceql-suggestions"]')).toBeVisible();
+      let s = await page.evaluate(QUERY_STATE);
+      expect(s.sw, `sw dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.combobox).toMatchObject({ role: 'combobox', expanded: 'true', autocomplete: 'list',
+        haspopup: 'listbox', described: 'traceql-validation', label: 'TraceQL 语句', ring: true });
+      expect(s.combobox?.controls).toBe(s.listbox?.id);
+      expect(s.listbox?.label).toContain('候选');
+      expect(s.options.length).toBeGreaterThan(0);
+      expect(s.options.every(o => o.role === 'option' && o.ti === '-1' && o.id)).toBe(true);
+      expect(s.options.filter(o => o.sel === 'true').length).toBe(1);
+      expect(s.options.find(o => o.sel === 'true')?.id).toBe(s.combobox?.active);
+      expect(s.run.every(r => r.ring)).toBe(true);
+      expect(s.validation[0]).toMatchObject({ id: 'traceql-validation', role: 'status', valid: 'true' });
+      await expect.poll(async () => await page.evaluate(QUERY_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await input.press('ArrowDown');
+      s = await page.evaluate(QUERY_STATE);
+      expect(s.options.find(o => o.sel === 'true')?.id).toBe(s.combobox?.active);
+      expect(s.options[1]?.sel).toBe('true');
+      await input.press('Enter');
+      expect(await input.inputValue()).toContain('name');
+      await input.fill('{ unknown.field = 1 }');
+      s = await page.evaluate(QUERY_STATE);
+      expect(s.combobox?.invalid).toBe('true');
+      expect(s.validation[0]?.role).toBe('alert');
+      expect(s.validation[0]?.t).toContain('未知字段');
+      await expect.poll(async () => await page.evaluate(QUERY_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** Span 结果表格：语义色、区域/行键盘可达性与列头语义。 */
+test('Traces Span 结果表格语义色与键盘边界', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      const requests: string[] = [];
+      await mockTraces(page, requests, ['svc-a']);
+      await page.goto('/ui/traces');
+      await expect(page.locator('[data-slot="trace-result-toolbar"]')).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-slot="trace-result-view"] [data-view="spans"]').click();
+      await expect(page.locator('[data-slot="span-result-row"]').first()).toBeVisible();
+      const s = await page.evaluate(QUERY_STATE);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.table?.aria).toBe('Span 查询结果');
+      expect(s.table?.scopes).toBe(s.table?.heads);
+      expect(s.scroller).toEqual({ role: 'region', ti: '0', label: 'Span 结果表格（可横向滚动）', ring: true });
+      expect(s.rows.length).toBe(2);
+      expect(s.rows.every(r => r.role === 'button' && r.ti === '0' && r.ring && r.label?.startsWith('打开 Trace '))).toBe(true);
+      expect(s.status.every(x => /danger-|success-|ink-muted/.test(x.cls))).toBe(true);
+      expect(s.ids.every(x => /text-ink-muted/.test(x))).toBe(true);
+      expect(s.hiddenDots).toBe(2);
+      await expect.poll(async () => await page.evaluate(QUERY_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const scroller = page.locator('[data-slot="span-result-table"]');
+      await scroller.focus();
+      await expect(scroller).toBeFocused();
+      const row = page.locator('[data-slot="span-result-row"]').first();
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+    }
+  }
+});
+
+/** 候选过滤与校验清理回归，且不把技术串泄漏到页面。 */
+test('Traces 候选过滤与校验清理回归', async ({ page }) => {
+  await signIn(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setViewportSize({ width: 1600, height: 950 });
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/observability/traces/tags/**/values**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["GET","POST"]}' }));
+  await page.goto('/ui/traces');
+  const input = page.locator('[data-slot="traceql-input"]');
+  await expect(input).toBeVisible({ timeout: 10_000 });
+  await input.fill('{ http.method = ');
+  const search = page.locator('[data-slot="traceql-suggestion-search"]');
+  await expect(search).toBeVisible();
+  await search.fill('POST');
+  await expect(page.locator('[data-slot="traceql-suggestion"]')).toHaveCount(1);
+  let s = await page.evaluate(QUERY_STATE);
+  expect(s.options[0]?.id).toBe(s.combobox?.active);
+  expect(s.validation[0]?.role).toBe('status');
+  await input.fill('{ unknown.field = 1 }');
+  s = await page.evaluate(QUERY_STATE);
+  expect(s.combobox?.invalid).toBe('true');
+  expect(s.validation[0]?.role).toBe('alert');
+  await input.fill('');
+  s = await page.evaluate(QUERY_STATE);
+  expect(s.combobox?.invalid).toBe('false');
+  expect(s.validation[0]?.role).toBe('status');
+  expect(s.hard).toEqual([]);
+  expect(s.faint).toBe(0);
+  await expect.poll(async () => await page.evaluate(QUERY_CONTRAST), { timeout: 5_000 }).toEqual([]);
+  expect(errors).toEqual([]);
 });

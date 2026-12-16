@@ -9,7 +9,7 @@
  * 仍由后端 TraceQL parser 保证。
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { apiClient } from '@/api/client';
 
 interface FieldDef {
@@ -106,6 +106,7 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
   const [valueOptions, setValueOptions] = useState<string[]>([]);
   const [valuesLoading, setValuesLoading] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
   const validation = useMemo(() => validateTraceQL(value), [value]);
 
   // 当前输入所处阶段：字段 → 运算符 → 值
@@ -155,6 +156,7 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
   const filtered = filterText
     ? suggestions.filter(s => s.text.toLowerCase().includes(filterText))
     : suggestions;
+  const activeId = filtered.length ? `${listboxId}-opt-${active}` : undefined;
 
   const accept = (suggestion: Suggestion) => {
     if (suggestion.kind === 'field') {
@@ -215,6 +217,15 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
           onKeyDown={onKeyDown}
           placeholder='{ resource.service.name = "customcol" && duration > 1ms }'
           aria-label="TraceQL 语句"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-controls={open ? listboxId : undefined}
+          aria-activedescendant={open ? activeId : undefined}
+          aria-describedby="traceql-validation"
+          autoComplete="off"
+          spellCheck={false}
           data-slot="traceql-input"
           aria-invalid={!validation.ok}
           className={`min-w-0 flex-1 rounded-lg border bg-canvas px-3 py-2 font-mono text-sm text-ink focus:ring-2 focus:ring-primary-500 ${
@@ -226,7 +237,7 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
           data-slot="traceql-run"
           onClick={() => { if (!loading) onRun(); }}
           aria-disabled={loading || undefined}
-          className={`flex-shrink-0 rounded-lg bg-primary-600 px-5 py-2 text-sm font-medium text-white ${
+          className={`flex-shrink-0 rounded-lg bg-primary-600 px-5 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
             loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
           }`}
         >
@@ -234,7 +245,9 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
         </button>
       </div>
       <div
+        id="traceql-validation"
         data-slot="traceql-validation"
+        role={validation.ok ? 'status' : 'alert'}
         data-valid={validation.ok}
         className={`mt-1 text-xs ${validation.ok ? 'text-ink-muted' : 'text-danger-600 dark:text-danger-300'}`}
       >
@@ -243,30 +256,33 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
       {open && (
         <div
           data-slot="traceql-suggestions"
+          aria-busy={valuesLoading || undefined}
           className="absolute left-0 right-14 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line bg-surface shadow-lg"
         >
           <div className="flex items-center gap-2 border-b border-line px-2 py-1.5">
-            <i className="fas fa-search text-[10px] text-ink-faint" />
+            <i aria-hidden="true" className="fas fa-search text-[10px] text-ink-muted" />
             <input
               type="text"
               value={query}
               onChange={e => { setQuery(e.target.value); setActive(0); }}
               onKeyDown={onKeyDown}
               aria-label="搜索语句候选"
+              aria-controls={listboxId}
+              aria-activedescendant={activeId}
               data-slot="traceql-suggestion-search"
               placeholder={`搜索${stageLabel}（键入即过滤）`}
-              className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-faint"
+              className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-muted"
             />
-            <span className="whitespace-nowrap font-sans text-[10px] text-ink-faint" data-slot="traceql-suggestion-meta">
+            <span className="whitespace-nowrap font-sans text-[10px] text-ink-muted" data-slot="traceql-suggestion-meta">
               {stageLabel}{sourceLabel ? ` · ${sourceLabel}` : ''} · {filtered.length}
             </span>
           </div>
-          <div className="max-h-52 overflow-y-auto p-1">
+          <div id={listboxId} role="listbox" aria-label={`${stageLabel}候选`} aria-busy={valuesLoading || undefined} className="max-h-52 overflow-y-auto p-1">
             {valuesLoading && stage === 'value' && (
-              <div className="px-2 py-1.5 text-[11px] text-ink-faint">加载候选值…</div>
+              <div className="px-2 py-1.5 text-[11px] text-ink-muted">加载候选值…</div>
             )}
             {!valuesLoading && filtered.length === 0 && (
-              <div className="px-2 py-1.5 text-[11px] text-ink-faint">
+              <div className="px-2 py-1.5 text-[11px] text-ink-muted">
                 {stage === 'value' && !query && !tail ? '当前时间范围没有候选值' : '没有匹配的候选项'}
               </div>
             )}
@@ -274,16 +290,20 @@ export function TraceQLInput({ value, onChange, onRun, loading, start, end, appI
               <button
                 key={`${s.kind}:${s.text}`}
                 type="button"
+                id={`${listboxId}-opt-${i}`}
+                role="option"
+                aria-selected={i === active}
+                tabIndex={-1}
                 data-slot="traceql-suggestion"
                 data-suggest-kind={s.kind}
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => accept(s)}
                 className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-xs ${
-                  i === active ? 'bg-primary-50 text-primary-700' : 'text-ink-soft hover:bg-canvas'
+                  i === active ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200' : 'text-ink-soft hover:bg-canvas'
                 }`}
               >
                 <span>{s.text}</span>
-                <span className="ml-auto font-sans text-[10px] text-ink-faint">{s.label}</span>
+                <span className={`ml-auto font-sans text-[10px] ${i === active ? 'text-primary-800 dark:text-primary-200' : 'text-ink-soft'}`}>{s.label}</span>
               </button>
             ))}
           </div>
