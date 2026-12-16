@@ -6628,3 +6628,86 @@ builder cache 回收 10.11GB；`/data1` 28%（676G 可用），Ingress 200、pod
   轮询或数据源；`apiClient.getTrace` 与 Tempo 兼容端点未动。
 - A/B 装饰色点/进度条与紫色 B 侧强调保留；共享外壳、`ui/tabs`、`EmptyState` 未改；
   没有新增功能。
+
+## 第九十六批：共享 ConfirmDialog 的键盘边界与语义收敛
+
+### 起因
+
+主要页面逐页打磨已覆盖，本轮按"一个功能精细设计到极致"转向所有危险操作的共同入口
+**共享 ConfirmDialog**（`useConfirm` 的 6 个调用方：Services/Instrumentation/Ops Config/
+Instances/ServiceConfigTab/InstanceTasksTab）。用 `/tmp/b101-audit.mjs` 在真实 Ingress
+通过 Instrumentation 的 Pause 动作打开弹窗，按深浅色 × 390/1600 审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 完全没有对话框语义 | `dialogs:0`，卡片只有 `relative bg-surface ... w-full max-w-md p-6`，无 `role`/`aria-modal`/`aria-labelledby`/`tabIndex`；标题与消息无法被辅助技术关联 |
+| 初始焦点落在危险的确认按钮 | `autoFocus` 写在 confirm 按钮上，打开即 `active:{tag:'BUTTON',txt:'Pause'}`；此时按 Enter/Space 会直接执行暂停/删除 |
+| 焦点逃逸、Esc 无效、滚动不锁 | Tab 10/10 全在背景（首击 `BODY`，随后侧栏链接）；Esc 后 `stillOpen:true` 且焦点停在「Logs」；`bodyOverflow:visible`；Cancel 后焦点落 `BODY` |
+| 窄屏贴边与深色图标底 | 390px 卡片 `w:390,l:0`（外层无 padding、无 `max-h`）；深色下圆形图标底仍是浅色 `bg-primary-50`/`bg-danger-50` |
+| 经得起检查的部分 | 弹窗文案与按钮在深浅色下 0 处对比度失败；Promise 式 `confirm()` 解析为 true/false 的调用契约、遮罩点击取消、按钮文案/变体均正常 |
+
+### 改动
+
+- `src/components/ConfirmDialog.tsx`：复用第 92 批抽出的 `useDialogKeyboard(open, handleCancel, dialogRef)`
+  （按 ref 精确绑定），获得初始焦点、Tab 循环、Esc 取消、关闭后焦点归还、滚动锁定/恢复；
+  **移除 confirm 按钮的 `autoFocus`**，初始焦点由 hook 落到第一个可聚焦元素即安全的 Cancel。
+- 对话框语义：卡片加 `role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title"`
+  `aria-describedby="confirm-dialog-message" tabIndex={-1}`，标题/消息补对应 `id`；
+  两个按钮补 `focus-visible:ring-primary-500`。
+- 窄屏与深色：外层 `p-4`、卡片 `max-h-[88vh] w-full max-w-md overflow-y-auto p-4 sm:p-6`；
+  图标底补 `dark:bg-primary-900/40`/`dark:bg-danger-900/40`、图标色补
+  `dark:text-primary-300`/`dark:text-danger-300`。
+- `tests/verify.spec.ts`：新增 3 例（语义与键盘边界、深浅色与窄屏几何、Ops Config 另一调用方的
+  确认/取消 Promise 契约），共 158 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-C5wgkd0E.js` 与 `dist/index.html` 一致且 `cmp` 相同，含 `confirm-dialog-title`/`confirm-dialog-message` 各 1；扰动版 `index-BXVBx9FP.js` 为 0；恢复后再次 `ENTRY_IDENTICAL` |
+| Playwright（Ingress） | **158/158 通过**（155 + 新增 3 例） |
+| 真实页面护栏 `/tmp/b101-verify.mjs` | **27/27**：U1 语义齐全/初始 Cancel 焦点/滚动锁；U2 10 次 Tab 不逃、Esc 取消并归还焦点与滚动、不发确认请求；U3 深浅色 × 390/1600 对比度 0 失败、`358,16`/`448,576` 不贴边、无页面异常；U4 深色图标底 `rgba(30,58,138,0.4)` 与描述可访问；U5 Cancel 不发请求且归还焦点；U6 确认发请求且后端信封 `cannot pause active rule` 仍可读；U7 Ops Config 同套语义、取消 0 次 DELETE、确认 1 次 DELETE |
+| 回归护栏（22 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 `ConfirmDialog.tsx` 后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-BXVBx9FP.js` 上线：
+
+- 护栏 **10/27**：U1 三处（`DIALOG:null`、初始焦点是危险确认按钮、无滚动锁）；U2 复现
+  10 次 Tab 全逃、Esc 后焦点停在「Logs」；U3 深浅色 × 两视口共 8 项（无对话框与几何信息）；
+  U4 无深色图标底/描述 id；U5 Cancel 后焦点落 `BODY`；U7 Ops Config 弹窗无语义。
+  U2 不发确认请求、U5 Cancel 不发请求、U6 后端信封可读、U7 确认/取消 Promise 与 DELETE
+  次数等按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed**：新增三例各红一次（无 `role="dialog"`、窄屏几何、Cancel 焦点）。
+- 恢复后：护栏 27/27、Playwright **158/158**、入口 chunk 回到 `index-C5wgkd0E.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- e2e 第一版 `openConfirmDialog` 没等规则详情加载就 `filter({hasText:'Pause'}).last().click()`，
+  点时只存在「Paused」筛选胶囊，弹窗自然不出现；加上 `getByRole('tab',{name:'Targets'})`
+  可见性等待后 3/3。这是工具口径，不是产品结论。
+- 护栏 `CONTRAST` 在找不到 `[role="dialog"]` 时返回 `[0]` 作为失败哨兵，负向 U3 的 `[0]`
+  表示该页没有对话框语义，不是一个真实的 0 对比度数值；负向 U2 的 `dialog:false` 同理
+  依赖 `focused === 'Pause'` 与滚动状态判定，没有把哨兵当通过。
+- 本批只改共享组件，仍按既有口径跑 22 个历史护栏与全量 e2e，确认 6 个调用方的既有
+  交互（含第 99 批 U8 的 pause 流程、Ops Config 保存/删除）没有退化。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.819GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `confirm()` 的 Promise 契约、标题/消息/按钮文案、`variant` 的 danger 语义、遮罩点击取消、
+  `resolveRef` 与 `handleConfirm`/`handleCancel` 的解析结果全部未改；Esc 映射为 cancel（false）。
+- 只把初始焦点从「确认」改到安全的「取消」，不改按钮顺序、颜色语义或点击行为；
+  后端错误信封的可读 `message` 在确认后的动作里照常展示。
+- 共享 `useDialogKeyboard` 本身未改；其它调用方页面、应用筛选、Tempo 兼容端点与后端未动；
+  没有新增 API、数据源或功能。

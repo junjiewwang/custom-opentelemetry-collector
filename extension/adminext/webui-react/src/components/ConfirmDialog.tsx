@@ -17,6 +17,7 @@
  */
 
 import { createContext, useContext, useState, useCallback, useRef, type ReactNode } from 'react';
+import { useDialogKeyboard } from '@/hooks/useDialogKeyboard';
 
 // ── 类型定义 ──────────────────────────────────────────
 
@@ -52,6 +53,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   // 用 ref 存 resolve 函数，避免重渲染丢失
   const resolveRef = useRef<((value: boolean) => void) | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const confirm = useCallback<ConfirmFn>((options) => {
     return new Promise<boolean>((resolve) => {
@@ -73,6 +75,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const { open, options } = state;
+  // 与自绘模态同一套键盘边界：初始焦点（安全侧 Cancel）、Tab 循环、Esc 取消、焦点归还与滚动锁。
+  useDialogKeyboard(open, handleCancel, dialogRef);
   const {
     title = 'Confirm',
     message,
@@ -91,25 +95,35 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
       {/* 弹窗渲染 */}
       {open && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           {/* 遮罩层 */}
           <div className="fixed inset-0 bg-ink/60 backdrop-blur-sm" onClick={handleCancel} />
 
           {/* 弹窗卡片 */}
-          <div className="relative bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6 z-10 fade-in">
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-message"
+            tabIndex={-1}
+            className="relative max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-4 shadow-2xl z-10 fade-in sm:p-6"
+          >
             {/* 图标 */}
             <div className="flex items-start gap-4">
               <div className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center ${
-                variant === 'danger' ? 'bg-danger-50' : 'bg-primary-50'
+                variant === 'danger' ? 'bg-danger-50 dark:bg-danger-900/40' : 'bg-primary-50 dark:bg-primary-900/40'
               }`}>
                 <i className={`fas ${
-                  variant === 'danger' ? 'fa-exclamation-triangle text-danger-600' : 'fa-question-circle text-primary-600'
+                  variant === 'danger'
+                    ? 'fa-exclamation-triangle text-danger-600 dark:text-danger-300'
+                    : 'fa-question-circle text-primary-600 dark:text-primary-300'
                 }`} />
               </div>
 
               <div className="flex-1 min-w-0">
-                <h3 className="text-lg font-bold text-ink">{title}</h3>
-                <p className="mt-2 text-sm text-ink-soft whitespace-pre-line">{message}</p>
+                <h3 id="confirm-dialog-title" className="text-lg font-bold text-ink">{title}</h3>
+                <p id="confirm-dialog-message" className="mt-2 text-sm text-ink-soft whitespace-pre-line">{message}</p>
               </div>
             </div>
 
@@ -117,14 +131,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <div className="flex gap-3 mt-6">
               <button
                 onClick={handleCancel}
-                className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition text-sm font-medium"
+                className="flex-1 px-4 py-2 bg-canvas text-ink-soft rounded-lg hover:bg-line-strong transition text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               >
                 {cancelText}
               </button>
               <button
                 onClick={handleConfirm}
-                autoFocus
-                className={`flex-1 px-4 py-2 rounded-lg transition text-sm font-medium ${confirmBtnClass}`}
+                className={`flex-1 px-4 py-2 rounded-lg transition text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${confirmBtnClass}`}
               >
                 {confirmText}
               </button>

@@ -5322,3 +5322,135 @@ test('Trace Compare 失败中文错误与重试恢复', async ({ page }) => {
   await expect(page).toHaveURL(/traceB=trace-a/);
   expect(await page.getByRole('textbox', { name: 'Trace A' }).inputValue()).toBe('trace-b');
 });
+
+const CONFIRM_RULE = { rule_id: 'rule-1', name: 'rule-1', app_id: 'app-1', service_name: 'svc-1',
+  scope_type: 'service', class_name: 'com.example.X', method_name: 'handle', instrument_type: 'span',
+  desired_state: 'active', created_at_millis: 1, updated_at_millis: 2,
+  summary: { status: 'active', applied_targets: 1, total_targets: 1 } };
+
+/** 打开共享确认弹窗（Instrumentation 的 Pause 动作），不发真实的 pause 请求。 */
+async function openConfirmDialog(page: Page) {
+  await page.addInitScript(() => localStorage.removeItem('otel_admin_selected_app_id'));
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"services":[{"service_name":"svc-1","instance_count":2}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme"}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/v2/instrumentation/rules**', route => {
+    const u = new URL(route.request().url()).pathname;
+    if (u.endsWith('/targets')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"targets":[]}' });
+    if (u.includes('/runtime-snapshot')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"rule_id":"rule-1","desired_state":"active","generated_at_millis":3,"summary":{},"targets":[]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rules: [CONFIRM_RULE], total: 1 }) });
+  });
+  await page.goto('/ui/instrumentation');
+  // 规则详情加载完成后，Pause 才是动作按钮而不是筛选胶囊
+  await expect(page.getByRole('tab', { name: 'Targets' })).toBeVisible({ timeout: 10_000 });
+  await page.locator('button').filter({ hasText: 'Pause' }).last().click();
+  const dialog = page.getByRole('dialog', { name: 'Pause Instrumentation Rule' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** 共享确认弹窗的语义、安全初始焦点、Tab 循环与 Esc 取消。 */
+test('ConfirmDialog 语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  let pauseCalls = 0;
+  await page.route('**/api/v2/instrumentation/rules/rule-1/pause**', route => {
+    pauseCalls += 1;
+    return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"cannot pause"}' });
+  });
+  const dialog = await openConfirmDialog(page);
+  expect(await dialog.getAttribute('aria-modal')).toBe('true');
+  expect(await dialog.getAttribute('aria-labelledby')).toBe('confirm-dialog-title');
+  expect(await dialog.getAttribute('aria-describedby')).toBe('confirm-dialog-message');
+  expect(await dialog.getAttribute('tabindex')).toBe('-1');
+  // 初始焦点在安全的 Cancel，而不是危险的确认按钮
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('hidden');
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press('Tab');
+    expect(await dialog.evaluate(e => e.contains(document.activeElement)), `Tab ${i}`).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('button').filter({ hasText: 'Pause' }).last()).toBeFocused();
+  expect(pauseCalls).toBe(0);
+  expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('visible');
+});
+
+const CONFIRM_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element) => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  const dialog = document.querySelector('[role="dialog"]')!;
+  return [...dialog.querySelectorAll('span,button,p,h3,div')]
+    .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+      const [x, y] = [lum(bg(e)), lum(fg)].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/** 共享确认弹窗在深浅色/窄屏下的对比度、几何与暗色图标底色。 */
+test('ConfirmDialog 深浅色与窄屏几何', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      const dialog = await openConfirmDialog(page);
+      expect(await page.evaluate(CONFIRM_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      const g = await dialog.evaluate(e => ({ w: Math.round(e.getBoundingClientRect().width),
+        l: Math.round(e.getBoundingClientRect().left) }));
+      expect(g.w).toBeLessThanOrEqual(width - 32);
+      expect(g.l).toBeGreaterThanOrEqual(14);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (dark && width === 390) {
+        expect(await dialog.locator('div.rounded-full').first().evaluate(e => getComputedStyle(e).backgroundColor))
+          .not.toBe('rgb(239, 246, 255)');
+      }
+    }
+  }
+});
+
+/** 另一调用方（Ops Config）的确认/取消 Promise 契约与请求不退化。 */
+test('ConfirmDialog 确认与取消的既有契约不退化', async ({ page }) => {
+  await signIn(page);
+  let deletes = 0;
+  const CONFIGS = { revision: 7, configs: { 'ops.alpha': 'a-saved' },
+    schema: [{ key: 'ops.alpha', description: 'alpha', value_type: 'string' }] };
+  await page.route('**/api/v2/ops/configs', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(CONFIGS) }));
+  await page.route('**/api/v2/ops/configs/ops.alpha', route => {
+    if (route.request().method() === 'DELETE') deletes += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto('/ui/ops-config');
+  const del = page.getByRole('button', { name: 'Delete' });
+  await expect(del).toBeVisible();
+  await del.click();
+  const dialog = page.getByRole('dialog', { name: 'Delete ops config' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(deletes).toBe(0);
+  await del.click();
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await expect.poll(() => deletes, { timeout: 10_000 }).toBe(1);
+  await expect(dialog).toHaveCount(0);
+});
