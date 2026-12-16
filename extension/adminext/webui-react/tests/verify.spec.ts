@@ -8434,3 +8434,190 @@ test('Traces 候选过滤与校验清理回归', async ({ page }) => {
   await expect.poll(async () => await page.evaluate(QUERY_CONTRAST), { timeout: 5_000 }).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+/** Services Info 内联编辑夹具：可切换空标签态与 PUT 延迟，覆盖保存中状态。 */
+async function mockServiceInfoFlow(page: Page, state: { emptyTags?: boolean; delayPut?: boolean } = {}) {
+  const svcs = SERVICES_FIXTURE.map((s, i) => state.emptyTags && i === 0 ? { ...s, tags: {} } : s);
+  await page.route('**/api/v2/apps**', async route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services') && route.request().method() === 'PUT') {
+      if (state.delayPut) await new Promise(r => setTimeout(r, 900));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(svcs[0]) });
+    }
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ app_id: 'app-1', services: svcs, total: svcs.length }) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SERVICES_APPS) });
+  });
+  await page.route('**/api/v2/services**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ services: svcs, total: svcs.length }) }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+}
+async function openServiceInfo(page: Page) {
+  await page.goto('/ui/services');
+  await expect(page.getByRole('textbox', { name: 'Search services' })).toBeVisible({ timeout: 15_000 });
+  await page.locator('button').filter({ hasText: /service-name-that-is-extremely-long/ }).first().click();
+  await expect(page.locator('#service-tab-info')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: '编辑描述' })).toBeVisible();
+}
+const SERVICE_INFO_STATE = () => {
+  const panel = document.querySelector('[role="tabpanel"]');
+  if (!panel) return { none: true };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const slots = (sel: string) => [...panel.querySelectorAll(sel)];
+  return {
+    sw: document.documentElement.scrollWidth,
+    wide: [...panel.querySelectorAll('*')].filter(e => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.left >= 0 && r.right > innerWidth + 2;
+    }).length,
+    hard: [...new Set(panel.innerHTML.match(hardRe) || [])],
+    faint: slots('[class*="text-ink-faint"]').length,
+    groups: slots('[role="group"]').map(e => e.getAttribute('aria-label')),
+    alerts: slots('[role="alert"]').map(e => e.textContent?.trim()),
+    btns: slots('button').map(e => ({ slot: e.getAttribute('data-slot'),
+      label: e.getAttribute('aria-label'), busy: e.getAttribute('aria-busy'),
+      disabled: (e as HTMLButtonElement).disabled,
+      ring: (e.className || '').includes('focus-visible:ring-primary-500') })),
+    areas: slots('textarea').map(e => ({ slot: e.getAttribute('data-slot'),
+      label: e.getAttribute('aria-label'), invalid: e.getAttribute('aria-invalid'),
+      described: e.getAttribute('aria-describedby'),
+      ring: (e.className || '').includes('focus:ring-primary-500/40') })),
+    iconsHidden: slots('i').every(e => e.getAttribute('aria-hidden') === 'true'),
+    emptyIcon: (() => { const i = panel.querySelector('[data-slot="service-info-empty-tags"] i');
+      return i ? { cls: i.className, hidden: i.getAttribute('aria-hidden') } : null; })(),
+    active: { tag: document.activeElement?.tagName,
+      slot: document.activeElement?.getAttribute('data-slot'),
+      label: document.activeElement?.getAttribute('aria-label') },
+  };
+};
+
+/** 描述内联编辑：上下文可访问名、语义焦点环、Escape 与保存后的焦点归还。 */
+test('Services 描述内联编辑可访问名与键盘归还焦点', async ({ page }) => {
+  await signIn(page);
+  await mockServiceInfoFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      expect(await page.getByRole('button', { name: '编辑描述' }).count()).toBe(1);
+      expect(await page.getByRole('button', { name: '编辑标签' }).count()).toBe(1);
+      let s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard, `info hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.btns.every(b => b.label && b.ring)).toBe(true);
+      expect(s.iconsHidden).toBe(true);
+      await page.getByRole('button', { name: '编辑描述' }).click();
+      const editor = page.getByRole('textbox', { name: '服务描述编辑器' });
+      await expect(editor).toBeVisible();
+      await expect(page.locator('[role="group"][aria-label="描述编辑操作"]')).toBeVisible();
+      await expect(page.getByRole('button', { name: '保存描述' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '取消编辑描述' })).toBeVisible();
+      s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard, `edit hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.groups).toEqual(['描述编辑操作']);
+      expect(s.areas.length).toBe(1);
+      expect(s.areas[0]?.ring).toBe(true);
+      expect(s.btns.every(b => b.label && b.ring)).toBe(true);
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(editor).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '编辑描述' })).toBeFocused();
+      await page.getByRole('button', { name: '编辑描述' }).click();
+      await editor.fill('new description');
+      await page.getByRole('button', { name: '保存描述' }).click();
+      await expect(page.locator('[aria-live="polite"]')).toContainText('Description updated');
+      await expect(editor).toHaveCount(0);
+      await expect.poll(async () => (await page.evaluate(SERVICE_INFO_STATE)).active.slot).toBe('service-info-desc-edit');
+    }
+  }
+});
+
+/** 标签内联编辑：格式错误就地播报、错误清理与 Escape 键盘边界。 */
+test('Services 标签内联编辑校验播报与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockServiceInfoFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      await page.getByRole('button', { name: '编辑标签' }).click();
+      const editor = page.getByRole('textbox', { name: '服务标签编辑器' });
+      await expect(editor).toBeVisible();
+      await expect(page.locator('[role="group"][aria-label="标签编辑操作"]')).toBeVisible();
+      expect(await editor.getAttribute('aria-describedby')).toBe('service-info-tags-help');
+      expect(await page.locator('#service-info-tags-help').textContent()).toContain('key=value');
+      let s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard, `tags hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.btns.every(b => b.label && b.ring)).toBe(true);
+      expect(s.areas[0]?.ring).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      await editor.fill('env=prod\nbroken-tag');
+      await page.getByRole('button', { name: '保存标签' }).click();
+      const alert = page.locator('[data-slot="service-info-tags-error"]');
+      await expect(alert).toHaveAttribute('role', 'alert');
+      await expect(alert).toContainText('标签格式错误');
+      await expect(editor).toHaveAttribute('aria-invalid', 'true');
+      expect(await editor.getAttribute('aria-describedby')).toBe('service-info-tags-help service-info-tags-error');
+      await expect(editor).toBeFocused();
+      s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.alerts.length).toBe(1);
+      expect(await page.locator('[aria-live="assertive"]').textContent()).not.toContain('Invalid tag format');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await editor.fill('env=staging');
+      await expect(alert).toHaveCount(0);
+      expect(await editor.getAttribute('aria-invalid')).toBeNull();
+      await page.keyboard.press('Escape');
+      await expect(editor).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '编辑标签' })).toBeFocused();
+    }
+  }
+});
+
+/** Info 页签：空标签态语义图标、保存中忙碌播报与深浅色窄屏几何回归。 */
+test('Services Info 空标签态与保存中语义回归', async ({ page }) => {
+  await signIn(page);
+  const state: { emptyTags?: boolean; delayPut?: boolean } = { emptyTags: true, delayPut: true };
+  await mockServiceInfoFlow(page, state);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      await expect(page.locator('[data-slot="service-info-empty-tags"]')).toBeVisible();
+      let s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard, `empty hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.emptyIcon?.hidden).toBe('true');
+      expect(s.emptyIcon?.cls).toContain('text-ink-muted');
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.getByRole('button', { name: '编辑描述' }).click();
+      await page.getByRole('textbox', { name: '服务描述编辑器' }).fill('saving state');
+      await page.getByRole('button', { name: '保存描述' }).click();
+      const save = page.getByRole('button', { name: '保存描述' });
+      await expect(save).toHaveAttribute('aria-busy', 'true');
+      await expect(save).toBeDisabled();
+      await expect(page.getByRole('button', { name: '取消编辑描述' })).toBeDisabled();
+      s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.groups).toEqual(['描述编辑操作']);
+      await expect(page.locator('[aria-live="polite"]')).toContainText('Description updated', { timeout: 10_000 });
+      await expect(page.getByRole('textbox', { name: '服务描述编辑器' })).toHaveCount(0);
+    }
+  }
+});

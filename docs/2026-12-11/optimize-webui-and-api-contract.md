@@ -8744,3 +8744,123 @@ query/suggestions/search/spans/invalid 共 20 态，按视口量计算色、对�
   本批没有引入新色阶，也没有改共享 UI 组件。
 - 既有英文/中文文案、可访问名（`TraceQL 语句`/`搜索语句候选`/`列设置` 等）与
   历史护栏、既有 e2e 断言刻意保留，未改 `Modal`/`useDialogKeyboard` 等共享实现。
+
+## 第一百一十七批：Services Info 描述/标签内联编辑精细打磨
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 `/ui/services` 详情 Info 页签里**同一功能的两处内联编辑**
+（`src/components/ServiceInfoTab.tsx` 的 Description / Tags；88 批只处理了小字与选中态，
+107 批收敛了三个页签、Instances 与 Config，Info 的两段编辑表单一直没量过）。
+在真实 Ingress 用受控长服务名/长标签夹具（可切换空标签态、PUT 延迟、非法标签行）跑
+`/tmp/b122-audit.mjs`：深浅色 × 390/1600 × info/desc/desc-saving/desc-escape/tags/
+tags-invalid/empty-tags 共 28 态，按视口量计算色、对比度、ARIA、焦点与几何。改动前的证据：
+
+- 渲染态 `hard`：编辑中 20 态为 `ring-blue-500/40`/`border-blue-400`/`bg-blue-600`/
+  `bg-blue-700` 各 1；空标签态 4 态为 `text-gray-200` 空态图标；info/save 完成态 0。
+  `faint=0`、低对比项 0、`wide=0`、页面异常 0（88/107 批的小字基线保持）。
+- 两个 Edit 按钮可访问名都只是 `Edit`，无 `aria-label`；textarea 只有 placeholder、
+  无 `aria-label`/`aria-invalid`/`aria-describedby`；Save/Cancel 无上下文可访问名、
+  无 `aria-busy`，编辑操作行无 `role="group"`；所有按钮与 textarea 都无
+  `focus-visible:ring-primary-500`，`focus:ring-blue-500/40` 是唯一且硬编码的焦点提示。
+- 面板内 `role=alert/status/group/region` 全部为 0；标签格式错误只在浮层
+  `aria-live="assertive"` toast 里一闪而过，编辑器无 `aria-invalid`、`aria-describedby`，
+  焦点不回到编辑器；Escape 对两段内联编辑无效（desc-escape 4 态编辑器仍在），
+  取消后焦点丢给 `<body>`；保存中只有 `Saving...` 文案与 `disabled`，无 `aria-busy`。
+- 编辑区装饰图标、标题图标、空态图标都没有 `aria-hidden`；帮助文案
+  `One tag per line, format: key=value` 无 `id` 也没有与编辑器关联。
+
+### 改动
+
+- `src/components/ServiceInfoTab.tsx`：两处编辑器焦点环/保存按钮颜色收敛到
+  `primary` 语义族（`focus:border-primary-500`/`focus:ring-primary-500/40`、
+  `bg-primary-700 dark:bg-primary-600`），空态图标改 `text-ink-muted` 且 `aria-hidden`；
+  两处表单统一 `FOCUS_RING`/`EDITOR_RING` 常量，不引入新色阶。
+- Edit/Save/Cancel 补上下文可访问名（`编辑描述`/`保存描述`/`取消编辑描述`、
+  `编辑标签`/`保存标签`/`取消编辑标签`），textarea 补
+  `服务描述编辑器`/`服务标签编辑器`，操作行补 `role="group"` + 可访问名，
+  保存按钮补 `aria-busy`，装饰图标全部 `aria-hidden`。
+- 标签编辑器补 `#service-info-tags-help` 关联（`aria-describedby`）；格式错误改为
+  **就地** `role="alert"` 播报 + `aria-invalid` + 错误 id 追加到 `aria-describedby`
+  + 焦点送回编辑器，输入时清除错误；不再靠转瞬即逝的英文 toast 报告格式问题。
+- Escape 取消当前内联编辑并把焦点还给触发按钮；保存成功后同样归还焦点
+  （rAF 与共享弹层同口径）；保存中禁用 Cancel 并忽略 Escape。
+- `tests/verify.spec.ts`：新增 3 例（描述内联编辑可访问名与键盘归还焦点、
+  标签内联编辑校验播报与键盘边界、空标签态与保存中语义回归），共 **221** 例；
+  配套 `mockServiceInfoFlow`/`openServiceInfo`/`SERVICE_INFO_STATE` 独立夹具，
+  未改 107 批的 `mockServiceDetail`/`openServiceDetail`。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-DzX6VLKh.js`（`eb739a2e…`）+ `index-DkR7phFQ.css`（`68752781…`）、入口 HTML `c5922ccd…` 与 Ingress 取回逐字节 sha256 一致；ServiceInfoTab 在主入口，无独立懒块；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 28 态） | 正向 28 态：`hard` 编辑态 4 项/空标签态 1 项→**0**、`faint=0`、低对比 0、`errors=0`、`wide=0`；编辑态 `role=group` 0→1、`aria-busy` 在 PUT 延迟态为 `true`；tags-invalid 态 `role=alert` 0→1、`aria-invalid=true`、`aria-describedby` 含错误 id 且焦点在编辑器；desc-escape 4 态由「编辑器仍在」变为「已关闭且焦点在 `编辑描述`」；空态图标 `text-gray-200`→`text-ink-muted` + `aria-hidden` |
+| Playwright（Ingress） | **221/221 通过**（218 + 新增 3 例），107 批页签/Instances/Config、116 批 TraceQL 组合框等既有用例未退化；恢复后全量再跑仍 221/221 |
+| 真实页面护栏 `/tmp/b122-verify.mjs` | **236/236**：深浅色 × 390/1600 × 7 态共 28 组，每组 4 项基线（令牌/AA、几何、图标装饰化、控件语义与焦点环）+ 编辑状态/分组/编辑器身份/保存播报/Escape 归还焦点/标签帮助与就地校验/空态图标等状态断言 |
+| 回归护栏（43 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 116 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 116 批字节一致：
+
+- 扰动入口 `index-E-hiAxgn.js`（`f0292b22…`）+ `index-Cyd7lGJ2.css`（`8bcc0d0c…`），
+  与 116 批正向字节完全相同；入口 HTML `695042f5…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **76/236（160 FAIL，有完整 SUMMARY）**：编辑态 `hard` 还原成
+  `ring-blue-500/40`/`border-blue-400`/`bg-blue-600`/`bg-blue-700`，空标签态
+  `text-gray-200`；两个 Edit 按钮 `label=null`、`ring=false`，所有图标
+  `aria-hidden=null`；textarea 无 `aria-label`/焦点环、`role=group` 为 0、
+  Save 无 `aria-busy`；tags-invalid 态 `role=alert=0`、无 `aria-invalid`、
+  `aria-describedby` 为空且焦点在按钮；desc-escape 态编辑器仍在、焦点未归还；
+  desc-saving 态 `busy=null`。76 项 PASS 都是扰动版本来就满足的既有能力
+  （几何、AA、无空态图标态等），未当作修复证据。
+- 定向 e2e **3 failed**：三例都在 `编辑描述`/`编辑标签` 上下文可访问名或
+  就地校验节点上 `element(s) not found` / `toBeVisible()` 失败。
+- 恢复后入口/CSS/HTML 与正向 sha256 一致（`c5922ccd…` / `eb739a2e…` / `68752781…`），
+  护栏 **236/236**、Playwright **221/221**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- `/tmp/b122-audit.mjs` 首版用 `getByRole('button', { name: 'Edit' })` 进入编辑；补了
+  上下文 `aria-label` 后第一态过后 30s 超时，改为「Description/Tags section 内首个
+  button」这一对两个版本都成立的选择器，28 态完整跑完。这是可访问名纠正的必然结果，
+  改的是审计工具，不是产品断言。
+- 首版 `tags-invalid` 夹具把 `\n` 写成字面的 `\\n`，实际是一行合法 tag，
+  编辑器直接保存关闭、`toasts=[]`；改成 `String.fromCharCode(10)` 后才真正触发
+  格式错误分支。首版 `desc-save` 态 PUT 立即返回，抓不到保存中状态；改成
+  `desc-saving` + 延迟 700ms PUT 并在 160ms 取快照，才有 `aria-busy` 证据。
+- 审计脚本把前后两次结果都写进 `/tmp/b122-audit.json`，第二次覆盖了第一次；
+  发现后把正向结果另存 `/tmp/b122-audit-after.json`，改动前证据以
+  `/tmp/b122-audit.log` 的 28 行完整 console 快照为准，未编造改动前数值。
+- 护栏首版即 236/236，没有靠放宽断言掩盖缺陷；负向版护栏与定向 e2e 都完整跑完，
+  无工具超时/无 SUMMARY 的情况。43 个历史护栏串行转后台执行，核对 43 行后才开始扰动；
+  首次后台命令用 zsh 的 `for n in $LIST` 未做单词切分，整串被当成一个编号而只留下
+  1 行 `rc=MISSING`，改用 `${=LIST}` 重跑得到完整 43 行，首次无效结果未计入证据。
+  `b82` 本轮 2/3 仍是 `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+- 负向版首次定向 e2e 因工作目录漂到 `/root/go/src/...`，Playwright 在配置阶段报
+  `Playwright Test did not expect test() to be called here` 且 `No tests found`；
+  固定 `cd .../webui-react` 后才是真正的 3 failed，工具错误如实记录、未当作负向证据。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Services Info 的描述/标签内联编辑：语义令牌与焦点环、上下文可访问名、
+  就地校验播报、Escape/焦点归还、保存中忙碌态、空标签图标；没有新增 API、
+  数据源或功能，Tempo 兼容端点与 Go 后端未动，PUT 载荷、`key=value` 解析规则、
+  成功 toast 文案、服务详情三个页签与 URL/localStorage 持久化保持原样。
+- 既有英文文案（`Edit`/`Save`/`Cancel`/`No tags`/`Description updated` 等）、
+  107 批页签可访问名、共享 `ToastContext`/`useDialogKeyboard`/`ui/*` 组件，
+  以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；本批没有引入新色阶。
+- 88/107 批已收敛的 9–11px 小字与语义色未再改动；本批 28 态的低对比项改动前后都是 0，
+  没有把「已经达标」写成修复证据。

@@ -5,7 +5,7 @@
  * 支持编辑 description 和 tags，提交后调用 API 更新。
  */
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import type { ServiceDetail, ApiError } from '@/types/api';
@@ -46,12 +46,16 @@ function formatRelativeTime(ts: string | undefined): string {
   }
 }
 
+// 内联编辑器的控件统一用语义焦点环，键盘用户看得见落点。
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
+const EDITOR_RING = 'focus:border-primary-500 focus:ring-2 focus:ring-primary-500/40 focus-visible:outline-none';
+
 // ── 子组件 ──────────────────────────────────────────────
 
 function SectionTitle({ icon, title }: { icon: string; title: string }) {
   return (
     <h4 className="text-[10px] font-bold text-ink-muted uppercase tracking-widest mb-2 flex items-center gap-1.5">
-      <i className={`${icon} text-[8px]`} /> {title}
+      <i aria-hidden="true" className={`${icon} text-[8px]`} /> {title}
     </h4>
   );
 }
@@ -71,6 +75,14 @@ function InfoCard({ label, value, mono = false }: { label: string; value: string
 
 export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInfoTabProps) {
   const { showToast } = useToast();
+  const descEditRef = useRef<HTMLButtonElement>(null);
+  const tagsEditRef = useRef<HTMLButtonElement>(null);
+  const tagsAreaRef = useRef<HTMLTextAreaElement>(null);
+
+  // 关闭内联编辑器后把焦点还给触发按钮，与共享弹层同一键盘口径。
+  const returnFocus = useCallback((ref: React.RefObject<HTMLButtonElement | null>) => {
+    requestAnimationFrame(() => ref.current?.focus());
+  }, []);
 
   // ── 编辑 Description ────────────────────────────────
   const [editingDesc, setEditingDesc] = useState(false);
@@ -82,6 +94,11 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
     setEditingDesc(true);
   }, [service.description]);
 
+  const cancelDesc = useCallback(() => {
+    setEditingDesc(false);
+    returnFocus(descEditRef);
+  }, [returnFocus]);
+
   const saveDesc = useCallback(async () => {
     setSavingDesc(true);
     try {
@@ -91,17 +108,19 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       onServiceUpdated(updated);
       setEditingDesc(false);
       showToast('Description updated', 'success');
+      returnFocus(descEditRef);
     } catch (e) {
       showToast(`Failed to update: ${(e as ApiError).message}`, 'error');
     } finally {
       setSavingDesc(false);
     }
-  }, [service.app_id, service.service_name, descDraft, onServiceUpdated, showToast]);
+  }, [service.app_id, service.service_name, descDraft, onServiceUpdated, showToast, returnFocus]);
 
   // ── 编辑 Tags ────────────────────────────────────────
   const [editingTags, setEditingTags] = useState(false);
   const [tagsDraft, setTagsDraft] = useState('');
   const [savingTags, setSavingTags] = useState(false);
+  const [tagsError, setTagsError] = useState('');
 
   const startEditTags = useCallback(() => {
     const tags = service.tags || {};
@@ -110,8 +129,15 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
         .map(([k, v]) => `${k}=${v}`)
         .join('\n')
     );
+    setTagsError('');
     setEditingTags(true);
   }, [service.tags]);
+
+  const cancelTags = useCallback(() => {
+    setEditingTags(false);
+    setTagsError('');
+    returnFocus(tagsEditRef);
+  }, [returnFocus]);
 
   const saveTags = useCallback(async () => {
     setSavingTags(true);
@@ -122,8 +148,10 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
         if (!trimmed) continue;
         const eqIdx = trimmed.indexOf('=');
         if (eqIdx <= 0) {
-          showToast(`Invalid tag format: "${trimmed}" (expected key=value)`, 'error');
+          // 就地播报并聚焦回编辑器，避免只在浮层 toast 里一闪而过。
+          setTagsError(`标签格式错误："${trimmed}"（应为 key=value）`);
           setSavingTags(false);
+          requestAnimationFrame(() => tagsAreaRef.current?.focus());
           return;
         }
         tags[trimmed.substring(0, eqIdx).trim()] = trimmed.substring(eqIdx + 1).trim();
@@ -131,13 +159,15 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       const updated = await apiClient.updateService(service.app_id, service.service_name, { tags });
       onServiceUpdated(updated);
       setEditingTags(false);
+      setTagsError('');
       showToast('Tags updated', 'success');
+      returnFocus(tagsEditRef);
     } catch (e) {
       showToast(`Failed to update: ${(e as ApiError).message}`, 'error');
     } finally {
       setSavingTags(false);
     }
-  }, [service.app_id, service.service_name, tagsDraft, onServiceUpdated, showToast]);
+  }, [service.app_id, service.service_name, tagsDraft, onServiceUpdated, showToast, returnFocus]);
 
   // ── Render ──────────────────────────────────────────
 
@@ -169,35 +199,52 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
           <SectionTitle icon="fas fa-align-left" title="Description" />
           {!editingDesc && (
             <button
+              ref={descEditRef}
+              data-slot="service-info-desc-edit"
               onClick={startEditDesc}
-              className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
+              aria-label="编辑描述"
+              className={`text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition ${FOCUS_RING}`}
             >
-              <i className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
+              <i aria-hidden="true" className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
             </button>
           )}
         </div>
         {editingDesc ? (
-          <div className="space-y-2">
+          <div className="space-y-2" id="service-info-desc-form" data-slot="service-info-desc-form"
+            onKeyDown={e => {
+              if (e.key === 'Escape' && !savingDesc) {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelDesc();
+              }
+            }}>
             <textarea
               value={descDraft}
               onChange={e => setDescDraft(e.target.value)}
               rows={3}
-              className="w-full px-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs bg-canvas/50 transition resize-none"
+              aria-label="服务描述编辑器"
+              data-slot="service-info-desc-editor"
+              className={`w-full px-3 py-2 border border-line rounded-lg text-xs bg-canvas/50 transition resize-none ${EDITOR_RING}`}
               placeholder="Enter service description..."
               autoFocus
             />
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2" role="group" aria-label="描述编辑操作" data-slot="service-info-desc-actions">
               <button
                 onClick={saveDesc}
                 disabled={savingDesc}
-                className="px-3 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-semibold hover:bg-blue-700 transition disabled:opacity-50"
+                aria-busy={savingDesc}
+                aria-label="保存描述"
+                data-slot="service-info-desc-save"
+                className={`px-3 py-1 rounded-lg text-[11px] font-semibold text-white bg-primary-700 hover:bg-primary-800 dark:bg-primary-600 dark:hover:bg-primary-700 transition disabled:opacity-50 ${FOCUS_RING}`}
               >
-                {savingDesc ? <><i className="fas fa-spinner fa-spin mr-1" />Saving...</> : 'Save'}
+                {savingDesc ? <><i aria-hidden="true" className="fas fa-spinner fa-spin mr-1" />Saving...</> : 'Save'}
               </button>
               <button
-                onClick={() => setEditingDesc(false)}
+                onClick={cancelDesc}
                 disabled={savingDesc}
-                className="px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition"
+                aria-label="取消编辑描述"
+                data-slot="service-info-desc-cancel"
+                className={`px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition ${FOCUS_RING}`}
               >
                 Cancel
               </button>
@@ -218,36 +265,62 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
           <SectionTitle icon="fas fa-tags" title="Tags" />
           {!editingTags && (
             <button
+              ref={tagsEditRef}
+              data-slot="service-info-tags-edit"
               onClick={startEditTags}
-              className="text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition"
+              aria-label="编辑标签"
+              className={`text-[10px] text-primary-700 hover:text-primary-800 dark:text-primary-200 dark:hover:text-primary-100 font-medium transition ${FOCUS_RING}`}
             >
-              <i className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
+              <i aria-hidden="true" className="fas fa-pencil-alt mr-1 text-[8px]" />Edit
             </button>
           )}
         </div>
         {editingTags ? (
-          <div className="space-y-2">
+          <div className="space-y-2" id="service-info-tags-form" data-slot="service-info-tags-form"
+            onKeyDown={e => {
+              if (e.key === 'Escape' && !savingTags) {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelTags();
+              }
+            }}>
             <textarea
+              ref={tagsAreaRef}
               value={tagsDraft}
-              onChange={e => setTagsDraft(e.target.value)}
+              onChange={e => { setTagsDraft(e.target.value); if (tagsError) setTagsError(''); }}
               rows={Math.max(3, Object.keys(tags).length + 1)}
-              className="w-full px-3 py-2 border border-line rounded-lg focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 text-xs font-mono bg-canvas/50 transition resize-none"
+              aria-label="服务标签编辑器"
+              aria-invalid={tagsError ? 'true' : undefined}
+              aria-describedby={tagsError ? 'service-info-tags-help service-info-tags-error' : 'service-info-tags-help'}
+              data-slot="service-info-tags-editor"
+              className={`w-full px-3 py-2 border border-line rounded-lg text-xs font-mono bg-canvas/50 transition resize-none ${EDITOR_RING}`}
               placeholder="key=value (one per line)"
               autoFocus
             />
-            <p className="text-[9px] text-ink-muted">One tag per line, format: <code className="bg-canvas px-1 rounded">key=value</code></p>
-            <div className="flex items-center gap-2">
+            <p id="service-info-tags-help" data-slot="service-info-tags-help" className="text-[9px] text-ink-muted">
+              One tag per line, format: <code className="bg-canvas px-1 rounded">key=value</code>
+            </p>
+            {tagsError && (
+              <p id="service-info-tags-error" role="alert" data-slot="service-info-tags-error"
+                className="text-[10px] font-medium text-danger-700 dark:text-danger-300">{tagsError}</p>
+            )}
+            <div className="flex items-center gap-2" role="group" aria-label="标签编辑操作" data-slot="service-info-tags-actions">
               <button
                 onClick={saveTags}
                 disabled={savingTags}
-                className="px-3 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-semibold hover:bg-blue-700 transition disabled:opacity-50"
+                aria-busy={savingTags}
+                aria-label="保存标签"
+                data-slot="service-info-tags-save"
+                className={`px-3 py-1 rounded-lg text-[11px] font-semibold text-white bg-primary-700 hover:bg-primary-800 dark:bg-primary-600 dark:hover:bg-primary-700 transition disabled:opacity-50 ${FOCUS_RING}`}
               >
-                {savingTags ? <><i className="fas fa-spinner fa-spin mr-1" />Saving...</> : 'Save'}
+                {savingTags ? <><i aria-hidden="true" className="fas fa-spinner fa-spin mr-1" />Saving...</> : 'Save'}
               </button>
               <button
-                onClick={() => setEditingTags(false)}
+                onClick={cancelTags}
                 disabled={savingTags}
-                className="px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition"
+                aria-label="取消编辑标签"
+                data-slot="service-info-tags-cancel"
+                className={`px-3 py-1 bg-canvas text-ink-soft rounded-lg text-[11px] font-medium hover:bg-line-strong transition ${FOCUS_RING}`}
               >
                 Cancel
               </button>
@@ -263,8 +336,8 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-ink-muted bg-canvas border border-line rounded-lg p-3 text-center">
-            <i className="fas fa-inbox text-gray-200 text-sm block mb-1" />
+          <div className="text-[11px] text-ink-muted bg-canvas border border-line rounded-lg p-3 text-center" data-slot="service-info-empty-tags">
+            <i aria-hidden="true" className="fas fa-inbox text-ink-muted text-sm block mb-1" />
             No tags
           </div>
         )}
