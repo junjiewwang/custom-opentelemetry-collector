@@ -9141,3 +9141,156 @@ test('共享筛选分组全折叠态不留悬空引用', async ({ page }) => {
     }
   }
 });
+
+/** 共享表单原语夹具：Tenants / Ops Config 两页的受控响应。 */
+async function mockFormPrimitives(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"instances":[]}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/tenants**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ tenants: [
+      { id: 't-alpha', name: 'Alpha', status: 'active', created_at: '2026-01-01T00:00:00Z' },
+    ], total: 1 }) }));
+  await page.route('**/api/v2/ops/configs**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ revision: 7,
+      configs: { 'ops.alpha': 'a-saved' },
+      schema: [{ key: 'ops.alpha', description: 'alpha', value_type: 'string' },
+        { key: 'ops.beta', description: 'beta', value_type: 'number' }] }) }));
+}
+const FORM_PRIMITIVE_STATE = () => {
+  const root = document.querySelector('[role="dialog"]') || document.querySelector('main');
+  if (!root) return { none: true };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b|\bplaceholder:text-ink-faint\b|\bdisabled:text-ink-faint\b/g;
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element, fg: number[]) => { const [x, y] = [lum(fg), lum(bg(e))].sort((p, q) => q - p);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.innerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    inputs: [...root.querySelectorAll('input')].map(e => ({ id: e.id, cls: e.className,
+      phColor: getComputedStyle(e, '::placeholder').color,
+      phRatio: ratio(e, parse(getComputedStyle(e, '::placeholder').color)!),
+      ring: getComputedStyle(e).boxShadow, invalid: e.getAttribute('aria-invalid'),
+      described: e.getAttribute('aria-describedby') })),
+    switches: [...root.querySelectorAll('[role="switch"]')].map(e => {
+      const wrap = e.parentElement;
+      const label = wrap?.querySelector('div.text-sm');
+      const desc = wrap?.querySelector('div.text-xs');
+      return { label: e.getAttribute('aria-label'), checked: e.getAttribute('aria-checked'),
+        disabled: e.hasAttribute('disabled'), described: e.getAttribute('aria-describedby'),
+        descId: desc?.id || null, labelCls: label?.className,
+        labelRatio: label ? ratio(label, parse(getComputedStyle(label).color)!) : null };
+    }),
+    heading: (() => { const e = [...root.querySelectorAll('div')].find(x => x.textContent?.trim() === 'Tenant settings');
+      return e ? { cls: e.className, ratio: ratio(e, parse(getComputedStyle(e).color)!) } : null; })(),
+  };
+};
+
+/** 共享 Input：占位符达 AA、语义焦点环与错误关联基线。 */
+test('共享 Input 占位符与焦点环语义', async ({ page }) => {
+  await signIn(page);
+  await mockFormPrimitives(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/tenants');
+      await page.getByRole('button', { name: '+ New Tenant' }).click();
+      await expect(page.locator('#tenant-name')).toBeVisible();
+      let s = await page.evaluate(FORM_PRIMITIVE_STATE);
+      expect(s.hard, `tenants hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.inputs.length).toBe(2);
+      expect(s.inputs.every(i => i.cls.includes('placeholder:text-ink-muted')
+        && i.cls.includes('disabled:text-ink-muted')
+        && i.cls.includes('focus-visible:ring-primary-500/40')
+        && i.phRatio >= 4.5 && i.invalid === null && i.described === null)).toBe(true);
+      expect(s.heading?.cls).toContain('dark:text-primary-200');
+      expect(s.heading?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.goto('/ui/ops-config');
+      await expect(page.locator('input[aria-label="Value for ops.alpha"]')).toBeVisible();
+      s = await page.evaluate(FORM_PRIMITIVE_STATE);
+      expect(s.hard, `ops hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.inputs.length).toBe(2);
+      expect(s.inputs.every(i => i.phRatio >= 4.5)).toBe(true);
+      const input = page.locator('input[aria-label="Value for ops.alpha"]');
+      await input.focus();
+      await page.keyboard.press('Shift');
+      await page.keyboard.press('Shift');
+      await expect.poll(async () => (await page.evaluate(FORM_PRIMITIVE_STATE)).inputs[0]?.ring,
+        { timeout: 5_000 }).toContain('rgba(59, 130, 246, 0.4)');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 共享 Switch：描述 aria-describedby 关联、禁用小字 AA 与启用切换。 */
+test('共享 Switch 描述关联与禁用小字', async ({ page }) => {
+  await signIn(page);
+  await mockFormPrimitives(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/tenants');
+      await page.getByRole('button', { name: 'Edit' }).first().click();
+      const tabs = page.locator('[role="tablist"][aria-label="Tenant settings sections"] [role="tab"]');
+      await expect(tabs).toHaveCount(3);
+      await tabs.nth(1).click();
+      const sw = page.locator('[role="switch"][aria-label="Inherit deployment default"]');
+      await expect(sw).toBeVisible();
+      let s = await page.evaluate(FORM_PRIMITIVE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.switches.length).toBe(2);
+      expect(s.switches.every(x => x.descId && x.described === x.descId && x.labelRatio >= 4.5)).toBe(true);
+      expect(s.switches.some(x => x.disabled && x.labelCls?.includes('text-ink-muted'))).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await sw.click();
+      s = await page.evaluate(FORM_PRIMITIVE_STATE);
+      expect(s.switches.every(x => !x.disabled && !x.labelCls?.includes('text-ink-muted'))).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 租户弹层：深色小字、表单原语与 Escape 焦点归还回归。 */
+test('租户弹层深色小字与表单键盘回归', async ({ page }) => {
+  await signIn(page);
+  await mockFormPrimitives(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/tenants');
+      await page.getByRole('button', { name: 'Edit' }).first().click();
+      const dialog = page.locator('[role="dialog"][aria-label="Edit tenant"]');
+      await expect(dialog).toBeVisible();
+      const s = await page.evaluate(FORM_PRIMITIVE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.heading?.cls).toContain('dark:text-primary-200');
+      expect(s.heading?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.inputs.every(i => i.phRatio >= 4.5)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+  }
+});

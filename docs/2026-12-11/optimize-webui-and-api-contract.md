@@ -9200,3 +9200,110 @@ logs-open/logs-collapsed/metrics-open 共 24 态，按视口量计算色、对�
 - 118/119 批刚收敛的 `MetricNameCombobox`/`MetricVariableBar`、116/117 批的
   TraceQL/Services 编辑未再改动；本批 24 态改动前后 `wide=0`、页面异常 0，
   没有把「已经达标」写成修复证据。
+
+## 第一百二十一批：Tenants / Ops Config 共享表单原语与弹层小字收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选租户与配置页共用的两个表单原语
+（`src/components/ui/input.tsx`、`src/components/ui/switch.tsx`）以及租户弹层标题小字
+（`src/pages/TenantsPage.tsx`；91/100/101/102 批处理过页面失败态与模态键盘，
+这两个原语没有单独量过占位符/禁用态/描述关联）。在真实 Ingress 用受控
+tenants/ops-configs 夹具跑 `/tmp/b126-audit.mjs`：深浅色 × 390/1600 ×
+tenants-create/tenants-edit/tenants-disabled/tenants-enabled/ops-idle/ops-focus 共 24 态，
+按视口量计算色、对比度（含 `::placeholder` 伪元素）、ARIA、焦点与几何。改动前的证据：
+
+- `hard`：Input 的 `placeholder:text-ink-faint`/`disabled:text-ink-faint` 两处，
+  禁用 Switch 标题 `text-ink-faint` 一处；`faint` 相应 2/1。
+- 占位符计算色浅色 `rgb(148,163,184)` = **2.56**、深色 `rgb(100,116,139)` = **3.07**
+  （Tenants 的 `e.g. acme`/`Optional`、Ops Config 的 `Enter a value`/`15000`）；
+  禁用态 Switch 标题浅色 **2.45**、深色 **3.75**。
+- 租户弹层 `Tenant settings` 11px 小标题 `text-primary-700` 在深色只有 **2.18**
+  （与 79 批记下的深色激活态同源），是本批审计顺带量到的同页缺陷。
+- Input 焦点环是 `focus-visible:ring-primary-100`（计算色 `rgb(219,234,254)`），
+  深色下几乎看不见；错误文案 `text-danger-600` 无 dark 变体，且只有传入 `id`
+  时 `aria-describedby` 才与错误文案关联（没 id 就静默丢弃）。
+- Switch 的 description 渲染了却没有 `id`/`aria-describedby`，辅助技术读不到
+  「Disabled tenants cannot authenticate.」这类上下文说明。
+
+### 改动
+
+- `src/components/ui/input.tsx`：占位符/禁用态改 `text-ink-muted`，焦点环改
+  `focus-visible:border-primary-500` + `focus-visible:ring-primary-500/40`
+  （错误态同步 `focus-visible:ring-danger-500/40`），错误文案改
+  `text-danger-700 dark:text-danger-300`；用 `useId` 兜底生成错误文案 id，
+  让 `aria-describedby` 不依赖调用方传 `id`。
+- `src/components/ui/switch.tsx`：禁用标题改 `text-ink-muted`，用 `useId` 给
+  description 补 `id` 并挂到 `role="switch"` 的 `aria-describedby`，保留原生
+  `disabled`、焦点环与 `aria-checked`。
+- `src/pages/TenantsPage.tsx`：弹层小标题补 `dark:text-primary-200`。
+- `tests/verify.spec.ts`：新增 3 例（共享 Input 占位符与焦点环语义、
+  共享 Switch 描述关联与禁用小字、租户弹层深色小字与表单键盘回归），
+  共 **233** 例；配套 `mockFormPrimitives`/`FORM_PRIMITIVE_STATE` 独立夹具。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-CpzZte9H.js`（`21e2ade8…`）+ `index-CmUi4SUe.css`（`bf309c82…`）、入口 HTML `371a5605…` 与 Ingress 取回逐字节 sha256 一致；共享原语随入口与 `TracesPage`/`LogsPage` 懒块分布（入口含 `placeholder:text-ink-muted`/`Tenant settings`/`text-danger-700 dark:text-danger-300` 标记）；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard`/`faint`→**0**、低对比 2.56/3.07/2.45/3.75/2.18→**0**、`errors=0`、`wide=0`；占位符计算色浅/深统一为 `ink-muted`（4.76/5.71）；ops-focus 态焦点环由 `rgb(219,234,254)` 变为 `rgba(59,130,246,.4)`；Switch description 的 `aria-describedby === desc.id`；租户小标题深色 `rgb(191,219,254)` |
+| Playwright（Ingress） | **233/233 通过**（230 + 新增 3 例），既有 Tenants 三页签/模态键盘、Ops Config 失败态与就地重试、91/101/102 批用例未退化；恢复后全量再跑仍 233/233 |
+| 真实页面护栏 `/tmp/b126-verify.mjs` | **132/132**：深浅色 × 390/1600 × 6 态共 24 组，每组 5 项基线（令牌/AA、几何、输入语义、开关语义与描述关联、弹层小字深色变体）+ 焦点环、禁用/启用开关状态断言 |
+| 回归护栏（47 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回 120 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 120 批字节一致：
+
+- 扰动入口 `index-9R2YLjvy.js`（`b3f0c5f0…`）+ `index-DsmWr8F5.css`（`500cb45f…`），
+  与 120 批正向字节完全相同；入口 HTML `e36fa463…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **66/132（66 FAIL，有完整 SUMMARY）**：`placeholder:text-ink-faint`/
+  `disabled:text-ink-faint`/`text-ink-faint` 还原，占位符浅色 2.56、
+  禁用标题 2.45、深色小标题 2.18；`focus-visible:ring-primary-100`、
+  Switch description 无 `aria-describedby`/`id`、租户小标题无 dark 变体；
+  ops-focus 态焦点环仍 `rgb(219,234,254)`。66 项 PASS 都是扰动版本来就满足的
+  既有能力（几何、页面异常、开关原生状态等），未当作修复证据。
+- 定向 e2e **3 failed**：共享 Input（`tenants hard dark=false width=390`）、
+  共享 Switch（`hard dark=false width=390`）、租户弹层深色小字（同口径）。
+- 恢复后入口/CSS/HTML sha256 全部与正向一致，护栏 **132/132**、
+  Playwright **233/233**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计脚本把页面异常写进 console 的 `errors2` 键、JSON 里却是 `errors`，
+  首版汇总代码读 `errors2.length` 抛 `TypeError`；改为读 JSON 实际键后 24 态完整汇总，
+  没有编造页面异常数。
+- 护栏首版 124/132，8 项失败是把 `dark:text-primary-200` 误当成
+  `primary-300`（`rgb(147,197,253)`），实际为 `rgb(191,219,254)`；
+  修正工具里的期望色后 132/132，产品未改、断言未放宽。
+- 47 个历史护栏串行转后台执行、核对 47 行后才开始扰动；`b82` 本轮 2/3 仍是
+  `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+  负向版护栏与定向 e2e 都完整跑完，无工具超时/无 SUMMARY 的情况。
+- `::placeholder` 的对比度用 `getComputedStyle(e,'::placeholder').color` 量，
+  不拿输入框的 `color` 代替；焦点环用 `boxShadow` 计算值验证
+  `rgba(59,130,246,.4)`，避免只看类名。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛两个共享表单原语与租户弹层小标题：占位符/禁用态小字 AA、
+  焦点环与错误播报语义、描述关联、深色小标题；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，Tenants 三页签与模态 Escape/焦点归还、
+  Ops Config 草稿/保存/失败重试、`Input`/`Switch` 的 props 契约与
+  URL/localStorage 持久化保持原样。
+- 既有英文文案、可访问名、`data-slot` 与共享 `Modal`/`useDialogKeyboard`/
+  `ui/*` 其余组件，以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶。
+- 120 批共享筛选分组、118/119 批 Metrics 组合框/变量栏未再改动；
+  本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。

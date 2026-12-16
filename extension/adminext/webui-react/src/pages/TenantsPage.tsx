@@ -381,7 +381,7 @@ export default function TenantsPage() {
           >
             <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary-700 dark:text-primary-200">
                   Tenant settings
                 </div>
                 <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-ink">

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface SwitchProps {
@@ -10,6 +11,7 @@ export interface SwitchProps {
 
 /** Accessible switch with a visible focus ring and a full-click target. */
 export function Switch({ checked, onChange, label, description, disabled }: SwitchProps) {
+  const descriptionId = useId();
   return (
     <div className="flex items-start gap-3">
       <button
@@ -17,6 +19,7 @@ export function Switch({ checked, onChange, label, description, disabled }: Swit
         role="switch"
         aria-checked={checked}
         aria-label={label}
+        aria-describedby={description ? descriptionId : undefined}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
@@ -34,9 +37,13 @@ export function Switch({ checked, onChange, label, description, disabled }: Swit
         />
       </button>
       <div className="min-w-0">
-        <div className={cn('text-sm font-medium', disabled ? 'text-ink-faint' : 'text-ink')}>{label}</div>
-        {description && <div className="mt-0.5 text-xs leading-relaxed text-ink-muted">{description}</div>}
+        <div className={cn('text-sm font-medium', disabled ? 'text-ink-muted' : 'text-ink')}>{label}</div>
+        {description && (
+          <div id={descriptionId} className="mt-0.5 text-xs leading-relaxed text-ink-muted">{description}</div>
+        )}
       </div>
     </div>
   );
 }
+
+export default Switch;
