@@ -7009,3 +7009,140 @@ test('Instances 加载失败语义与就地重试', async ({ page }) => {
     }
   }
 });
+
+/** Tasks 页签夹具：六种状态覆盖状态色，叠加可切换的列表失败态。 */
+const TASKS_FIXTURE = ([['task-1', 2, 'arthas_attach'], ['task-2', 1, 'async-profiler'],
+  ['task-3', 3, 'arthas_detach'], ['task-4', 5, 'arthas_attach'],
+  ['task-5', 6, 'async-profiler'], ['task-6', 4, 'arthas_attach']] as [string, number, string][])
+  .map(([id, status, type], i) => ({ task_id: id, agent_id: 'agent-1', service_name: 'svc-alpha',
+    status, created_at_millis: Date.now() - 60000 * (i + 1),
+    task: { task_id: id, task_type: type, task_type_name: type, parameters_json: '{}', timeout_millis: 60000 } }));
+async function mockTasksFlow(page: Page, state: { fail?: boolean } = {}) {
+  await page.route('**/api/v2/instances**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname !== '/api/v2/instances') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ instances: DETAIL_INSTANCES, total: DETAIL_INSTANCES.length }) });
+  });
+  await page.route('**/api/v2/apps**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/v2/apps/app-1/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ app_id: 'app-1', services: [
+        { id: 's1', app_id: 'app-1', service_name: 'svc-alpha', instance_count: 2, online_count: 1 },
+      ], total: 1 }) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(INSTANCES_APPS) });
+  });
+  await page.route('**/api/v2/tasks**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname !== '/api/v2/tasks') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ ...TASKS_FIXTURE[0], result: null }) });
+    if (state.fail) return route.fulfill({ status: 500, contentType: 'application/json',
+      body: '{"error":"boom-tasks"}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ tasks: TASKS_FIXTURE, total: TASKS_FIXTURE.length }) });
+  });
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+}
+async function openTasksTab(page: Page) {
+  await page.goto('/ui/instances');
+  await page.locator('#instance-tab-tasks').click();
+  await expect(page.locator('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', 'instance-tab-tasks');
+}
+
+/** 任务行键盘可达、取消按钮聚焦可见、状态色达 AA 且详情抽屉键盘契约不退化。 */
+test('Tasks 列表键盘与状态语义色', async ({ page }) => {
+  await signIn(page);
+  await mockTasksFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openTasksTab(page);
+      const rows = page.locator('[role="tabpanel"] [role="button"]');
+      await expect(rows).toHaveCount(6);
+      expect(await rows.first().getAttribute('tabindex')).toBe('0');
+      expect(await rows.first().getAttribute('aria-label')).toContain('查看任务');
+      const badge = page.locator('[role="tabpanel"] span').filter({ hasText: /^pending$/ }).first();
+      expect(await badge.getAttribute('class')).toContain('dark:text-warning-200');
+      const cancel = page.locator('button[title="Cancel Task"]').first();
+      expect(await cancel.getAttribute('aria-label')).toContain('取消任务');
+      expect(await cancel.getAttribute('class')).toContain('focus-visible:opacity-100');
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await rows.first().focus();
+      await page.keyboard.press('Tab');
+      await expect.poll(() => cancel.evaluate(e => Number(getComputedStyle(e).opacity))).toBeGreaterThan(0.99);
+      await rows.first().focus();
+      await page.keyboard.press('Enter');
+      const drawer = page.locator('[role="dialog"][aria-label="Task Detail"]');
+      await expect(drawer).toBeVisible();
+      // Drawer 打开后 requestAnimationFrame 才把焦点移入面板；等焦点落定再按 Escape，
+      // 避免键盘事件早于面板的 Escape effect 注册。
+      await expect.poll(() => drawer.evaluate(e => e.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+    }
+  }
+});
+
+/** 创建任务弹层：dialog 语义、可访问名、Tab 焦点陷阱与 Escape 焦点归还。 */
+test('Tasks 创建弹层语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockTasksFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openTasksTab(page);
+      const trigger = page.getByRole('button', { name: /Create Task/ }).first();
+      await trigger.click();
+      const dialog = page.locator('[role="dialog"][aria-labelledby="create-task-title"]');
+      await expect(dialog).toHaveAttribute('aria-modal', 'true');
+      await expect(dialog).toHaveAttribute('tabindex', '-1');
+      await expect.poll(() => dialog.evaluate(e => e.contains(document.activeElement))).toBe(true);
+      expect(await page.getByRole('button', { name: '关闭创建任务弹窗' }).count()).toBe(1);
+      const unnamed = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] input,[role="dialog"] textarea,[role="dialog"] select')]
+        .filter(e => !(e.getAttribute('aria-label') || (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.closest('label'))).length);
+      expect(unnamed).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} modal`).toEqual([]);
+      const box = await dialog.evaluate(e => { const x = e.getBoundingClientRect();
+        return { l: Math.round(x.left), r: Math.round(x.right) }; });
+      expect(box.l).toBeGreaterThanOrEqual(0);
+      expect(box.r).toBeLessThanOrEqual(width);
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        expect(await dialog.evaluate(e => e.contains(document.activeElement)), `Tab ${i}`).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  }
+});
+
+/** 任务列表加载失败：中文语境、就地重试，且不伪装成无任务空态。 */
+test('Tasks 加载失败语义与就地重试', async ({ page }) => {
+  await signIn(page);
+  const state: { fail?: boolean } = { fail: true };
+  await mockTasksFlow(page, state);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      state.fail = true;
+      await openTasksTab(page);
+      const banner = page.locator('[data-slot="instance-tasks-load-error"] [role="alert"]');
+      await expect(banner).toContainText('任务列表加载失败：boom-tasks');
+      expect(await page.locator('main').textContent()).not.toContain('No tasks for this instance');
+      expect(await page.locator('[role="alert"]').filter({ hasText: 'Failed to load tasks' }).count()).toBe(0);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} fail`).toEqual([]);
+      state.fail = false;
+      await page.locator('[data-slot="instance-tasks-load-error"] button').click();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator('[role="tabpanel"] [role="button"]')).toHaveCount(6);
+      expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} recovered`).toEqual([]);
+    }
+  }
+});

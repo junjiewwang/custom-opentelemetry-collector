@@ -7858,3 +7858,105 @@ builder cache 回收 7.835GB；`/data1` 28%（676G 可用）；Ingress 200、pod
   终端 Suspense 兜底的 `bg-gray-900`/`text-gray-300` 是刻意保留的深色终端底色。
 - 应用/服务列表加载失败仍沿用既有 toast；面板英文文案（Overview/Tasks/
   Basic Information 等）保持原样；共享 `ui/tabs.tsx` 未改。
+
+## 第一百零九批：Tasks 列表键盘、状态色与创建弹层语义精细打磨
+
+### 起因
+
+继续严苛，接着第一百零八批的边界往下打磨同一个 Instances 页的 Tasks 页签：
+`InstanceTasksTab.tsx` 及其自绘创建弹层此前完全没做过 ARIA/键盘审计。
+`/tmp/b114-audit.mjs` 在真实 Ingress 用六种任务状态夹具，按深浅色 × 390/1600 ×
+列表正常/加载失败/创建弹层/详情抽屉共 16 态测量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 任务行只能鼠标点 | 6 行都是 `div` + `onClick`，`role:null`/`tabindex:null`，键盘无法打开任务详情；行内取消按钮 `opacity:0` 且只有 `group-hover:opacity-100`，聚焦后仍不可见，也没有 `aria-label` |
+| 状态徽标真实低于 AA | `1 pending` 统计胶囊与 `pending` 徽标 `text-yellow-600 bg-yellow-50` 仅 **2.84**，`timeout` 的 `text-orange-600 bg-orange-50` **3.35**；六个状态里 pending/timeout 两族无深色变体，列表态 `hard=12` |
+| 创建弹层不是 dialog | 打开后 `[role="dialog"]` 为空数组，`active` 仍是触发按钮 `Create Task`；无 `aria-modal`/`aria-labelledby`、无初始焦点/焦点陷阱/Escape；3 个控件（Timeout/Priority/Parameters）没有可访问名，关闭按钮仅图标；`hard=20` |
+| 加载失败伪装成无任务 | `/api/v2/tasks` 500 后仅 toast 抛 `Failed to load tasks: boom-tasks`，`PageStateBoundary` 渲染 `No tasks for this instance`，没有就地重试 |
+
+### 改动
+
+- `components/InstanceTasksTab.tsx`：`getStatusColor`/`getStatusIconBg` 的 pending/timeout
+  改 `warning` 语义族并补深色变体；统计胶囊、创建/刷新/提交按钮、抽屉页脚与结果区、
+  两组动态表单渐变与 focus ring 全部收敛到 `primary`/`success`/`warning`/`danger`
+  语义族并补 `dark:` 变体；装饰图标 `aria-hidden`。
+- 任务行补 `role="button"`、`tabIndex=0`、`aria-label="查看任务 …"`、Enter/Space
+  打开详情与 focus ring；取消按钮补 `aria-label`、`focus-visible:opacity-100`、
+  `onKeyDown` 阻止冒泡，避免 Space 同时触发行；刷新按钮补 `aria-label="刷新任务"`。
+- 创建弹层复用共享 `useDialogKeyboard`：`role="dialog" aria-modal="true"
+  aria-labelledby="create-task-title" tabIndex=-1`，初始焦点、Tab 循环、Escape 关闭、
+  关闭后归还焦点与背景滚动锁；关闭按钮补可访问名；16 个表单控件全部补
+  `aria-label`（含动态 Instrument/Uninstrument 字段），Cancel/Submit/关闭按钮补 focus ring。
+- 新增 `loadError`：用 `readableError` 生成 `任务列表加载失败：…` /
+  `任务列表加载失败，请重试`，`ErrorBanner` + `重试` 就地呈现；有旧任务时保留列表，
+  无任务时不再把失败画成 `No tasks for this instance`。
+- `tests/verify.spec.ts`：新增 `TASKS_FIXTURE`/`mockTasksFlow` 与 3 例
+  （Tasks 列表键盘与状态语义色、Tasks 创建弹层语义与键盘边界、
+  Tasks 加载失败语义与就地重试），共 **197** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像 `Built` / pod 就绪 / Ingress 200 | 全通过（正向、扰动、恢复各一次） |
+| 部署扰动证据 | 正向入口 `index-DtUWBfK0.js` 与 Ingress 取回字节 sha256 `310faeb6…` 一致，含 `任务列表加载失败`×2、`instance-tasks-load-error`×1、`create-task-title`×2、`关闭创建任务弹窗`×1；扰动入口 `index-BeLoiCt8.js`（`23016db5…`，即上一批入口）四个标记均为 0；InstanceTasksTab 在入口块内 |
+| 真实页面审计（正向前/后各 16 态） | 正向：6 行 `role=button`/`tabindex=0`、取消按钮带可访问名与 `focus-visible:opacity-100`；徽标 `pending` 浅色 `rgb(180,83,9)`、深色 `rgb(253,230,138)` 且带 `dark:text-warning-200`；列表/失败态 `hard=0`、低对比 0、`sw===iw`；创建弹层 `aria-modal=true`/`aria-labelledby=create-task-title`/`tabindex=-1`、初始焦点在弹层内、`inputsUnnamed=0`、390px 弹层 `l:16,r:374`、1600px `l:464,r:1136`。弹层态 `hard=2`、抽屉态 `hard=5` 是刻意保留的深色代码面板 |
+| Playwright（Ingress） | **197/197 通过**（194 + 新增 3 例），恢复后全量再跑仍 197/197；第一百零八批 Instances 页签/筛选、第一百零四批 DetailDrawer 等用例未退化 |
+| 真实页面护栏 `/tmp/b114-verify.mjs` | **53/53**：U1 深浅色 × 390/1600 列表 24 项（行键盘语义、状态色/AA/几何、取消按钮键盘模态可见、Enter 开抽屉、Escape 关抽屉）；U2 创建弹层 16 项（dialog 语义、初始焦点、0 未命名控件、几何/AA/语义色、10 次 Tab 不脱出、Escape 焦点归还）；U3 失败态 9 项（中文播报、无英文原始 toast、不伪装空态、重试恢复）；U4 详情抽屉 4 项 |
+| 回归护栏（35 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（环境数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份本批产品文件后用 `git show HEAD:extension/adminext/webui-react/src/components/InstanceTasksTab.tsx`
+精确退回上一批实现（保留 3 个新用例），严格重建 + 重新部署，抓到 `index-BeLoiCt8.js`：
+
+- 扰动版重跑 16 态审计复原起因：列表 `hard=12`、低对比 3 项（2.84/2.84/3.35）、
+  6 行 `rowRole null`、创建弹层 `dialog []`、`inputsUnnamed=3`、`hard=20`、
+  `active` 仍在 `Create Task` 触发按钮、失败 toast 仍是
+  `Failed to load tasks: boom-tasks`。
+- 护栏 **34 项失败后崩溃**（缺失重试按钮导致 `locator.click` 30s 超时，无 SUMMARY）：
+  U1 四组「行可键盘操作/状态语义色与 AA/取消按钮聚焦可见/Enter 打开详情抽屉」、
+  U2 四组「dialog 语义与初始焦点/几何对比度与语义色/Tab 焦点不脱出/
+  Escape 关闭并归还焦点」、U3 两组失败态断言都没通过；未编造通过率。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- `b82-verify.mjs` 在扰动版同样 2/3，证明其 `/logs` 数据抖动与本批无关。
+- 恢复后：入口字节 sha256 与正向完全一致，护栏 **53/53**、Playwright
+  **197/197**、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 护栏首版 45/53：`cancelled` 中性徽标不带 `dark:text-` 变体，口径过严；改为
+  「语义徽标必带深色变体，或明确为 `text-ink-soft` 中性色」并加硬编码色反断言。
+  取消按钮用 `locator.focus()` 得到 `opacity:0`（程序式聚焦不触发 `:focus-visible`），
+  改为用 Tab 从行进到行内按钮再量；随后两次因 150ms `transition` 读到 0.9929，
+  加 320ms 落定等待并用 `>=0.99` 容差，未改产品代码。
+- e2e 首轮 `Tasks 列表键盘与状态语义色` 一次 Escape 未关抽屉（drawer 有 250ms
+  退出动画且用 `requestAnimationFrame` 把焦点移入面板）；加「等焦点落入面板再按
+  Escape」的自动等待后连跑 3 次均通过，随后全量 197/197。
+- `b82-verify.mjs` 仍是 `/logs` 数据依赖（0 条日志时
+  `[data-slot="log-severity-count"]` 不渲染）；本轮正向 2/3、扰动版 2/3，
+  按环境抖动记录，未据此改产品代码或把失败写成通过。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制；用
+  `tsc --noEmit` + 严格 build 覆盖类型/编译。
+- 35 个历史护栏串行超过前台上限，转后台等 `completed` 并核对 35 行后才开始扰动。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.837GB；`/data1` 28%（676G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只补任务列表/创建弹层的语义与键盘、状态色、加载失败态；没有新增 API、数据源
+  或功能，Tempo 兼容端点与 Go 后端未动；`DetailDrawer` 共享组件未改，
+  任务详情请求竞态（`detailReqSeq`）、取消/创建操作既有英文 toast 与面板文案保持原样。
+- 三处刻意使用 `bg-gray-900` + `text-blue-300` 的深色代码/JSON 面板保留原样
+  （与 Arthas 终端同口径）；因此弹层态 `hard=2`、抽屉态 `hard=5`，护栏按
+  `hard<=2`/不设 0 值断言，未把刻意设计当作缺陷改掉。
+- 动态 Instrument/Uninstrument 表单只补可访问名与语义色，字段校验、默认值、
+  提交参数拼装与任务类型候选列表未改；应用/服务级联与第一百零八批的
+  `load_error` 状态未动。
