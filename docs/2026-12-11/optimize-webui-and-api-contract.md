@@ -6888,3 +6888,97 @@ builder cache 回收 10.12GB；`/data1` 28%（676G 可用），Ingress 200、pod
   页面未改；≥640px 的 compact 单行布局不变。
 - 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好；Tempo 兼容端点与后端未动；
   没有新增 API、数据源或功能。
+
+## 第九十九批：全站 Toast 提示层的播报语义、对比度与长文案窄屏边界
+
+### 起因
+
+继续严苛，转向所有页面共用的 **Toast 提示层**（`src/contexts/ToastContext.tsx`，
+`useToast` 被 20+ 处成功/失败反馈复用）。`/tmp/b104-audit.mjs` 在真实 Ingress
+按深浅色 × 390/1600 触发提示，并单独触发错误通道、长文案、键盘序列：
+
+| 现象 | 真实证据 |
+|---|---|
+| 提示完全不被辅助技术播报 | 空闲 `live:0/status:0/alerts:0`；出现时 `role:null`、`aria-live:null`、`aria-atomic:null`，只在 `toast.show` 时才挂载 DOM，常驻 live region 缺失 |
+| 成功提示白字对比度不足 | `bg-success-600` = `rgb(22,163,74)`，白字 **3.3**（AA 需 4.5）；错误 `bg-danger-600` 4.83、info `bg-primary-600` 5.7 达标 |
+| 纯时间限制且无操作入口 | 3s 后 `gone:null` 自动消失，`buttons:[]` 无关闭按钮，Tab 序列 6 次均未到达提示，既不能暂停也不能手动关闭（WCAG 2.2.1） |
+| 窄屏无宽度约束 | 外层只有 `fixed bottom-6 right-6`，无 `left`/`max-w`，长文案由内容决定宽度 |
+| 长文案越到视口左侧（本批写用例时发现） | `/tmp/b104-long.mjs` 用 194 字符后端错误在 390px 量到 `card:{l:-1703,r:366,w:2069}`；父链显示内层 `pointer-events-auto animate-slide-up` 是 `min-width:auto`/`max-width:none` 的 flex 子项，`min-content` 被不可断长词撑到 2069px，`justify-end` 把它推到负坐标；卡片自身 `max-w-full` 相对已被撑大的父级因而失效，文档 `scrollWidth` 仍是 390（静默裁切） |
+
+### 改动
+
+- `src/contexts/ToastContext.tsx`：Provider 末尾常驻两个 `aria-live` + `aria-atomic="true"`
+  的容器（`polite` / `assertive`），提示出现时才在其中插入卡片；成功/info 走 polite，
+  错误走 assertive。两者都是常驻容器，不新增 `role="status"`/`role="alert"`，避免影响
+  既有按 role 计数的回归用例。
+- 成功底色 `bg-success-600`→`bg-success-700`（白字 3.3→**5.02**）；错误保留
+  `bg-danger-600`（4.83），info 保留 `bg-primary-600`（5.7）。
+- 卡片补 `关闭提示` 按钮（`focus-visible:ring-2` 焦点环）与卡片内 `Escape` 关闭；
+  `remainingRef`/`startedRef` 实现悬停或键盘聚焦时暂停 3s 计时、离开后按剩余时间恢复，
+  不采用会打断既有自动消失契约的「永久停留」。
+- 布局：外层 `left-6 right-6 sm:left-auto` 给窄屏左右留白；内层
+  `pointer-events-auto min-w-0 max-w-full animate-slide-up` 让 flex 子项可被压缩；
+  文案 `min-w-0 [overflow-wrap:anywhere]` 允许长无空格串在任意位置折行。
+  卡片保留 `max-w-full`，按钮 `shrink-0` 保证关闭入口不被压缩。
+- `tests/verify.spec.ts`：新增 3 例（常驻 live region 与深浅色对比度、可关闭且悬停/聚焦
+  暂停计时、长文案窄屏换行不溢出），共 **167** 例；复用既有的 `mockApps` 受控 fixture
+  触发提示，不依赖真实实例数据。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（长文案修复前后各一次，恢复后又一次） |
+| 部署扰动证据（入口 chunk） | 正向 `index-UgQbWyXB.js` 与 `dist/index.html` 资产清单一致，内容含 `aria-live`×2、`关闭提示`×1、`bg-success-700`×1、`overflow-wrap:anywhere`×1；扰动版 `index-DHYel2HU.js` 前三项均 0、`bg-success-600`×1；恢复后再次 `INDEX_MATCH` 且四个标记逐一复核 |
+| Playwright（Ingress） | **167/167 通过**（164 + 新增 3 例），恢复后全量再跑仍 167/167 |
+| 真实页面护栏 `/tmp/b104-verify.mjs` | **41/41**：U1 常驻 polite/assertive 两 region、`aria-atomic`、空闲无卡片、不新增 role；U2 成功走 polite、`bg-success-700`/`rgb(21,128,61)`、5.02、关闭按钮焦点环；U3 错误走 assertive、`rgb(220,38,38)`/4.83；U4 深浅色 × 390/1600 × 成功/错误共 16 项（越界/AA/页面异常）；U5 Tab 可达、Escape 与点击关闭；U6 悬停/聚焦暂停与失焦/移开恢复；U7 长文案 `minWidth:0px`/`maxWidth:100%`/`overflow-wrap:anywhere`、卡片 `l:24,r:366,h:264` 且文档 `scrollWidth:390` |
+| 回归护栏（25 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33 |
+| Go 测试（12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份正向文件后用 `git show HEAD:<path>` 精确退回上一批 `ToastContext.tsx`
+（保留 3 个新用例），严格重建 + 重新部署，抓入口 chunk 确认
+`index-DHYel2HU.js` 上线、`aria-live`/`关闭提示`/`bg-success-700` 均 0：
+
+- 护栏 **7 通过 / 24 失败**：U1 `regions:[]`，U2/U3 通道、底色与对比度全空
+  （`ratio:undefined`），U4 八个视口/主题组合的卡片几何与 AA 全部失败，
+  U5 Tab 序列 `inCard:false`。随后在 U5 点击 `关闭提示` 时因按钮不存在而
+  `locator.click: Timeout 30000ms exceeded` 退出（**没有 SUMMARY**）——
+  这是扰动下应有的缺失控件，不是把崩溃算作通过；7 项通过的是「无页面异常」、
+  空闲态、role 计数等按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 41/41、Playwright **167/167**、入口 chunk 回到
+  `index-UgQbWyXB.js` 且四个标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 第一版新用例用 `/ui/instances` 的 `Copy agent ID` 触发成功提示，跑出
+  `ratio:undefined`；`/tmp/b104-diag.mjs` 逐视口复用同一 page 量到
+  `copy:1/0/0/1`，确认是真实实例数据与详情抽屉时序导致的闪烁，不是产品回归；
+  改用既有 `mockApps` 受控 fixture（`POST /api/v2/apps` 200）触发，3/3 稳定通过。
+- 本批最重要的边界是**写用例时才暴露**的：初次正向审计只测短文案，长后端错误
+  在 390px 出现 `l:-1703`。用 `/tmp/b104-long.mjs` 量完整父链，并在浏览器内先注入
+  `min-width:0/max-width:100%/overflow-wrap:anywhere` 得到 `l:24,r:366,h:264` 后才改产品代码，
+  没有把「短文案达标」误报成整体达标。
+- 新增用例里曾重复声明 `mockApps`（文件 4879 行已有同名 helper），Playwright 直接
+  `Identifier 'mockApps' has already been declared`；删掉重复声明复用既有 fixture。
+- 护栏 U6 第一版聚焦暂停后用 `mouse.move` 期待恢复失败（40/41）：鼠标移动不会让
+  已聚焦的按钮失焦，暂停是**正确行为**；改为点击 `h1` 真正 `blur` 后 41/41。
+- 扰动阶段护栏未跑完（超时退出），报告中如实写出 7/24 与崩溃原因，不补写一个
+  看似完整的 SUMMARY。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.12GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `useToast` 的调用方、3s 默认时长、类型枚举、动画 `animate-slide-up`、图标与
+  成功/错误/info 文案均未改；只补播报语义、可操作性与布局约束。
+- 不新增 `role="status"`/`role="alert"`，既有 `ErrorBanner` 的 alert 计数契约不变；
+  没有改动任何 API、数据源、后端或 Tempo 兼容端点。
+- 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好；没有新增功能。

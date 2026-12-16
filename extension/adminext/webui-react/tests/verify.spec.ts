@@ -5701,3 +5701,108 @@ test('紧凑页头 390px 操作区不溢出且下拉可达', async ({ page }) =>
   expect(r.l).toBeGreaterThanOrEqual(0);
   expect(r.right).toBeLessThanOrEqual(390);
 });
+
+const TOAST_STATE = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const regions = [...document.querySelectorAll('[aria-live]')].map(e => ({ live: e.getAttribute('aria-live'),
+    atomic: e.getAttribute('aria-atomic'), text: e.textContent?.trim() || '' }));
+  const card = document.querySelector('[aria-live] div.rounded-lg');
+  if (card) {
+    const fg = parse(getComputedStyle(card).color), bg = parse(getComputedStyle(card).backgroundColor);
+    const [x, y] = fg && bg ? [lum(fg), lum(bg)].sort((a, b) => b - a) : [0, 0];
+    const r = card.getBoundingClientRect();
+    return { regions, card: { text: card.textContent?.trim(), ratio: (x + 0.05) / (y + 0.05),
+      l: Math.round(r.left), right: Math.round(r.right), h: Math.round(r.height),
+      dismiss: card.querySelectorAll('button[aria-label="关闭提示"]').length } };
+  }
+  return { regions, card: null };
+};
+
+/** 用受控 fixture 触发 Toast，避免依赖真实实例数据。 */
+async function createAppToast(page: Page) {
+  await page.getByRole('button', { name: /Create App/ }).first().click();
+  await page.locator('#app-name').fill('beta');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+}
+
+/** 常驻 live region 的语义、深浅色对比度与错误通道分离。 */
+test('Toast 常驻 live region 与深浅色对比度', async ({ page }) => {
+  await signIn(page);
+  await mockApps(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/apps');
+      await page.locator('table').waitFor();
+      const before = await page.evaluate(TOAST_STATE);
+      expect(before.regions.map(r => r.live).sort(), `dark=${dark} width=${width}`).toEqual(['assertive', 'polite']);
+      expect(before.regions.every(r => r.atomic === 'true')).toBe(true);
+      expect(before.card).toBeNull();
+      await createAppToast(page);
+      await page.waitForTimeout(160);
+      const after = await page.evaluate(TOAST_STATE);
+      expect(after.card?.ratio, `success dark=${dark} width=${width}`).toBeGreaterThanOrEqual(4.5);
+      expect(after.regions.find(r => r.live === 'polite')?.text).toContain('Application created successfully');
+      expect(after.regions.find(r => r.live === 'assertive')?.text).toBe('');
+      expect(after.card?.l).toBeGreaterThanOrEqual(0);
+      expect(after.card?.right).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 可关闭、聚焦/悬停暂停计时、Escape 关闭与键盘可达。 */
+test('Toast 可关闭且悬停/聚焦暂停计时', async ({ page }) => {
+  await signIn(page);
+  await mockApps(page);
+  await page.goto('/ui/apps');
+  await page.locator('table').waitFor();
+  await createAppToast(page);
+  const dismiss = page.getByRole('button', { name: '关闭提示' });
+  await expect(dismiss).toBeVisible();
+  await dismiss.click();
+  await expect(dismiss).toHaveCount(0);
+  // 聚焦关闭按钮时暂停 3s 计时
+  await createAppToast(page);
+  await dismiss.focus();
+  await page.waitForTimeout(3300);
+  await expect(dismiss).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dismiss).toHaveCount(0);
+  // 悬停时同样暂停，移开后恢复
+  await createAppToast(page);
+  await dismiss.hover();
+  await page.waitForTimeout(3300);
+  await expect(dismiss).toBeVisible();
+  await page.locator('h1, h2').first().hover();
+  await expect(dismiss).toHaveCount(0, { timeout: 8_000 });
+});
+
+/** 长后端错误文案在 390px 换行且不撑宽页面。 */
+test('Toast 长文案窄屏换行不溢出', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 950 });
+  const long = 'backend-error-' + 'X'.repeat(180);
+  page.on('dialog', d => d.accept());
+  await page.route('**/api/v2/apps**', route => {
+    if (route.request().method() === 'DELETE') return route.fulfill({ status: 409, contentType: 'application/json',
+      body: JSON.stringify({ error: long }) });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme","created_at":"2026-12-01T00:00:00Z"}],"total":1}' });
+  });
+  await page.goto('/ui/apps');
+  await page.getByRole('button', { name: 'Delete' }).first().click();
+  await page.waitForTimeout(250);
+  const d = await page.evaluate(TOAST_STATE);
+  expect(d.regions.find(r => r.live === 'assertive')?.text).toContain('backend-error-');
+  expect(d.card?.dismiss).toBe(1);
+  expect(d.card?.ratio, 'error toast 达 AA').toBeGreaterThanOrEqual(4.5);
+  expect(d.card?.l).toBeGreaterThanOrEqual(0);
+  expect(d.card?.right).toBeLessThanOrEqual(390);
+  expect(d.card?.h).toBeGreaterThan(56);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
