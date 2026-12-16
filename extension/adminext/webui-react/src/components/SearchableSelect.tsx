@@ -13,7 +13,7 @@
  *   - 允许自定义输入 (Custom 选项)
  */
 
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
 
 // ── 类型定义 ──────────────────────────────────────────
 
@@ -105,7 +105,12 @@ export default function SearchableSelect({
   const [lazyLoaded, setLazyLoaded] = useState(false);
   const [internalLoading, setInternalLoading] = useState(false);
 
+  const baseId = useId().replace(/:/g, '');
+  const panelId = `${baseId}-listbox`;
+  const optionId = (idx: number): string => `${baseId}-option-${idx}`;
+
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const customInputRef = useRef<HTMLInputElement>(null);
@@ -239,6 +244,7 @@ export default function SearchableSelect({
     setCustomValue('');
     onChange(option.value);
     close();
+    requestAnimationFrame(() => triggerRef.current?.focus());
   }, [onChange, close]);
 
   // ── 自定义输入值变更 ──────────────────────────────
@@ -286,6 +292,7 @@ export default function SearchableSelect({
       case 'Escape':
         event.preventDefault();
         close();
+        requestAnimationFrame(() => triggerRef.current?.focus());
         break;
     }
   }, [flatOptions, isOpen, highlightIdx, open, close, selectOption]);
@@ -326,7 +333,7 @@ export default function SearchableSelect({
     const regex = new RegExp(`(${escapeRegex(query)})`, 'gi');
     const markClass = sidebar
       ? 'bg-primary-400/30 text-gray-100 rounded px-0.5'
-      : 'bg-yellow-200 text-yellow-900 rounded px-0.5';
+      : 'bg-warning-200 text-warning-900 dark:bg-warning-900/40 dark:text-warning-200 rounded px-0.5';
     return escaped.replace(regex, `<mark class="${markClass}">$1</mark>`);
   }, [search, sidebar]);
 
@@ -345,15 +352,16 @@ export default function SearchableSelect({
             placeholder="Enter custom value..."
             className={sidebar
               ? 'flex-1 px-3 py-2 bg-gray-900 border border-gray-700 rounded-md text-gray-200 text-sm focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-400/40'
-              : 'flex-1 px-4 py-2.5 border border-line rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm'}
+              : 'flex-1 bg-surface px-4 py-2.5 text-ink border border-line rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 text-sm'}
           />
           <button
             type="button"
             onClick={exitCustomMode}
             className={sidebar
               ? 'px-3 py-2 text-gray-400 hover:text-gray-200 border border-gray-700 rounded-md hover:bg-gray-700/60 transition'
-              : 'px-3 py-2.5 text-ink-faint hover:text-ink border border-line rounded-lg hover:bg-canvas transition'}
+              : 'px-3 py-2.5 text-ink-muted hover:text-ink border border-line rounded-lg hover:bg-canvas transition'}
             title="Back to selection"
+            aria-label="Back to selection"
           >
             <i className="fas fa-times" />
           </button>
@@ -362,9 +370,11 @@ export default function SearchableSelect({
         /* 选择器按钮 */
         <button
           type="button"
+          ref={triggerRef}
           id={id}
           aria-haspopup="listbox"
           aria-expanded={isOpen}
+          aria-controls={isOpen ? panelId : undefined}
           aria-label={ariaLabel}
           data-slot="select-trigger"
           onClick={toggle}
@@ -381,9 +391,9 @@ export default function SearchableSelect({
             }`
             : `w-full flex items-center justify-between px-4 py-2.5 border rounded-lg transition text-left text-sm ${
               disabled
-                ? 'bg-canvas text-ink-faint cursor-not-allowed border-line'
+                ? 'bg-canvas text-ink-muted cursor-not-allowed border-line'
                 : isOpen
-                  ? 'border-blue-500 ring-2 ring-blue-500 bg-surface'
+                  ? 'border-primary-500 ring-2 ring-primary-500 bg-surface'
                   : 'border-line bg-surface hover:border-line'
             }`}
         >
@@ -394,9 +404,9 @@ export default function SearchableSelect({
           </span>
           <div className="flex items-center gap-1">
             {isLoading && (
-              <i className={`fas fa-spinner fa-spin text-xs ${sidebar ? 'text-gray-400' : 'text-ink-faint'}`} />
+              <i className={`fas fa-spinner fa-spin text-xs ${sidebar ? 'text-gray-400' : 'text-ink-muted'}`} />
             )}
-            <i className={`fas fa-chevron-down text-xs transition-transform ${isOpen ? 'rotate-180' : ''} ${sidebar ? 'text-gray-400' : 'text-ink-faint'}`} />
+            <i className={`fas fa-chevron-down text-xs transition-transform ${isOpen ? 'rotate-180' : ''} ${sidebar ? 'text-gray-400' : 'text-ink-muted'}`} />
           </div>
         </button>
       )}
@@ -405,14 +415,17 @@ export default function SearchableSelect({
       {isOpen && (
         <div
           data-slot="select-panel"
+          id={panelId}
+          role="listbox"
+          aria-label={ariaLabel || placeholder}
           className={sidebar
-            ? 'absolute z-50 mt-1 min-w-full w-max max-w-[360px] bg-gray-800 border border-gray-700 rounded-ui shadow-xl overflow-hidden fade-in'
-            : 'absolute z-50 mt-1 min-w-full w-max max-w-[360px] bg-surface border border-line rounded-lg shadow-lg overflow-hidden fade-in'}
+            ? 'absolute z-50 mt-1 w-full max-w-[360px] bg-gray-800 border border-gray-700 rounded-ui shadow-xl overflow-hidden fade-in'
+            : 'absolute z-50 mt-1 w-full max-w-[360px] bg-surface border border-line rounded-lg shadow-lg overflow-hidden fade-in'}
         >
           {/* 搜索框 */}
-          <div className={sidebar ? 'p-2 border-b border-gray-700' : 'p-2 border-b border-gray-100'}>
+          <div className={sidebar ? 'p-2 border-b border-gray-700' : 'p-2 border-b border-line'}>
             <div className="relative">
-              <i className={`fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-xs ${sidebar ? 'text-gray-500' : 'text-ink-faint'}`} />
+              <i className={`fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-xs ${sidebar ? 'text-gray-500' : 'text-ink-muted'}`} />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -423,9 +436,12 @@ export default function SearchableSelect({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
+                aria-label={`${ariaLabel || placeholder} search`}
+                aria-controls={panelId}
+                aria-activedescendant={highlightIdx >= 0 ? optionId(highlightIdx) : undefined}
                 className={sidebar
                   ? 'w-full pl-8 pr-3 py-2 text-sm bg-gray-900 border border-gray-700 rounded-md text-gray-200 placeholder:text-gray-500 focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-400/40'
-                  : 'w-full pl-8 pr-3 py-2 text-sm border border-line rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500'}
+                  : 'w-full bg-surface pl-8 pr-3 py-2 text-ink text-sm border border-line rounded-md focus:ring-2 focus:ring-primary-500 focus:border-primary-500'}
               />
             </div>
           </div>
@@ -433,12 +449,12 @@ export default function SearchableSelect({
           {/* 选项列表 */}
           <div ref={dropdownRef} className="max-h-60 overflow-y-auto">
             {isLoading ? (
-              <div className={`px-4 py-6 text-center text-sm ${sidebar ? 'text-gray-400' : 'text-ink-faint'}`}>
+              <div className={`px-4 py-6 text-center text-sm ${sidebar ? 'text-gray-400' : 'text-ink-muted'}`}>
                 <i className="fas fa-spinner fa-spin mr-2" />
                 Loading...
               </div>
             ) : flatOptions.length === 0 ? (
-              <div className={`px-4 py-6 text-center text-sm ${sidebar ? 'text-gray-400' : 'text-ink-faint'}`}>
+              <div className={`px-4 py-6 text-center text-sm ${sidebar ? 'text-gray-400' : 'text-ink-muted'}`}>
                 {emptyText}
               </div>
             ) : (
@@ -447,7 +463,7 @@ export default function SearchableSelect({
                   <div key={gi}>
                     {/* 分组标题 */}
                     {group.group && (
-                      <div className={`px-3 py-1.5 text-xs font-semibold uppercase tracking-wider sticky top-0 ${sidebar ? 'text-gray-400 bg-gray-900' : 'text-ink-faint bg-canvas'}`}>
+                      <div className={`px-3 py-1.5 text-xs font-semibold uppercase tracking-wider sticky top-0 ${sidebar ? 'text-gray-400 bg-gray-900' : 'text-ink-muted bg-canvas'}`}>
                         {group.group}
                       </div>
                     )}
@@ -464,13 +480,16 @@ export default function SearchableSelect({
                           data-slot="select-option"
                           data-selected={isSelected ? 'true' : 'false'}
                           data-highlighted={isHighlighted ? 'true' : 'false'}
+                          role="option"
+                          id={optionId(flatIdx)}
+                          tabIndex={-1}
                           aria-selected={isSelected}
                           onClick={() => selectOption(opt)}
                           className={`w-full flex items-center gap-2 px-4 py-2 text-sm text-left transition ${
                             isHighlighted
-                              ? (sidebar ? 'bg-gray-700 text-gray-100' : 'bg-blue-50 text-blue-700')
+                              ? (sidebar ? 'bg-gray-700 text-gray-100' : 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-200')
                               : isSelected
-                                ? (sidebar ? 'bg-gray-700/60 text-primary-300' : 'bg-blue-50 text-blue-600')
+                                ? (sidebar ? 'bg-gray-700/60 text-primary-300' : 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-200')
                                 : (sidebar ? 'text-gray-300 hover:bg-gray-700/60' : 'text-ink-soft hover:bg-canvas')
                           }`}
                         >
@@ -480,7 +499,7 @@ export default function SearchableSelect({
                             dangerouslySetInnerHTML={{ __html: highlightText(opt.label) }}
                           />
                           {isSelected && (
-                            <i className={`fas fa-check text-xs ${sidebar ? 'text-primary-400' : 'text-blue-500'}`} />
+                            <i className={`fas fa-check text-xs ${sidebar ? 'text-primary-400' : 'text-primary-600 dark:text-primary-300'}`} />
                           )}
                         </button>
                       );
@@ -493,12 +512,16 @@ export default function SearchableSelect({
                   <button
                     type="button"
                     data-highlighted={highlightIdx === flatOptions.length - 1 ? 'true' : 'false'}
+                    role="option"
+                    id={optionId(flatOptions.length - 1)}
+                    tabIndex={-1}
+                    aria-selected={false}
                     onClick={() => selectOption({ value: '__custom__', label: customLabel, _isCustom: true })}
                   className={`w-full flex items-center gap-2 px-4 py-2 text-sm text-left border-t transition ${
-                    sidebar ? 'border-gray-700' : 'border-gray-100'
+                    sidebar ? 'border-gray-700' : 'border-line'
                   } ${
                     highlightIdx === flatOptions.length - 1
-                      ? (sidebar ? 'bg-gray-700 text-gray-100' : 'bg-blue-50 text-blue-700')
+                      ? (sidebar ? 'bg-gray-700 text-gray-100' : 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-200')
                       : (sidebar ? 'text-gray-400 hover:bg-gray-700/60' : 'text-ink-muted hover:bg-canvas')
                   }`}
                   >

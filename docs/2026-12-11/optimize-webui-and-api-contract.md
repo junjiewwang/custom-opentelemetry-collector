@@ -6797,3 +6797,94 @@ builder cache 回收 7.82GB；`/data1` 28%（676G 可用），Ingress 200、pod 
 - `onChange`、受控 `value`、URL `tab` 深链、图标/徽标渲染、三种视觉形态与
   `focus-visible:ring` 均未改；点击行为保持原样。
 - 应用筛选、Tempo 兼容端点与后端未动；没有新增 API、数据源或功能。
+
+## 第九十八批：共享 SearchableSelect 与紧凑页头的 390px 可达性
+
+### 起因
+
+继续严苛，审计全站复用的 **SearchableSelect**（7 处调用，default/sidebar 两变体）。
+`/tmp/b103-audit.mjs`、`/tmp/b103-geom.mjs`、`/tmp/b103-headers.mjs` 在真实 Ingress
+打开 `/ui/instances` 的 default 下拉，按深浅色 × 390/1600 与三个工作台页头逐项量：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 下拉面板与触发按钮都被挤到负坐标 | `panel:{l:-146,right:92,w:238}`、`trigger:{l:-146,r:30}`；根因是紧凑 PageHeader 的 `flex min-w-0 flex-1 items-center justify-end gap-3` 操作区只有 231px，却塞了宽 421px 的双筛选行；`main overflow-hidden` 静默裁掉，文档 `scrollWidth` 仍是 390 |
+| 三个工作台页头都有负坐标控件 | Instances `l:-159/-146`、Instrumentation `l:-127/-114`、Services 操作区仅 240px；Instrumentation 的第二个筛选器甚至 `l:-2` 贴边 |
+| 没有 listbox/option 语义 | 面板 `role:null`、无 `id`/`aria-controls`，3 个选项 `<button aria-selected>` 却无 `role="option"`，搜索输入无 `aria-label`/`aria-activedescendant`，触发器只有 `aria-haspopup`/`aria-expanded` |
+| Esc 后焦点丢失 | `Escape` 关闭面板，焦点落到 `BODY`；键盘用户失去位置；方向键高亮本身可用（既有实现），但辅助技术无法知道高亮项 |
+| 默认变体硬编码色与深色分隔线 | `border-gray-100` 在深色下仍 `rgb(243,244,246)`；`focus:ring-blue-500`、`border-blue-500 ring-2`、`bg-blue-50 text-blue-700`、`bg-yellow-200`、`text-ink-faint` 9 处；sidebar 变体的既有计算样式基线正常 |
+
+### 改动
+
+- `src/components/SearchableSelect.tsx`：面板加 `role="listbox"`、`id`、`aria-label`，
+  触发器加 `aria-controls`，搜索输入加 `aria-label`/`aria-controls`/`aria-activedescendant`，
+  选项加 `role="option"`、`id`、`tabIndex={-1}`（用 `useId` 生成稳定关联）；
+  `Escape` 与选中后用 `requestAnimationFrame` 把焦点归还触发器，**点击外部关闭不抢焦点**。
+- 面板改 `w-full max-w-[360px]`（去掉 `min-w-full w-max`），避免内容把面板撑出容器；
+  default 变体的 `text-ink-faint`→`text-ink-muted`、`border-gray-100`→`border-line`、
+  `blue`→`primary` 并补 `dark:` 变体（激活/选中态、`mark` 高亮、勾选图标、自定义输入），
+  sidebar 变体的既有配色一律不动。自定义模式的返回按钮补 `aria-label`。
+- `src/components/PageHeader.tsx`：compact 形态改
+  `flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:gap-4`，操作区改
+  `flex min-w-0 flex-1 flex-wrap items-center justify-end gap-3`；窄屏标题与操作区各占一行，
+  操作区拿到整行宽度（358px），≥640px 仍是原来的单行布局。
+- `src/pages/InstancesPage.tsx`：双筛选行改 `flex min-w-0 flex-wrap ... lg:flex-nowrap`，
+  两个 select `w-full sm:w-44`/`w-full sm:w-56`，中间箭头窄屏隐藏；
+  `src/pages/InstrumentationPage.tsx` 的两个头部 select 改 `w-full sm:w-48`/`w-full sm:w-56`。
+- `tests/verify.spec.ts`：新增 3 例（listbox 语义与 Esc 焦点归还、深浅色与窄屏几何、
+  三个紧凑页头 390px 不溢出且下拉可达），共 164 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-DHYel2HU.js` 与 `dist/index.html` 一致且 `cmp` 相同，含 `aria-activedescendant`/`flex-col gap-3 sm:flex-row` 各 1；扰动版 `index-DiI0_1wQ.js` 两者均 0；恢复后再次 `ENTRY_IDENTICAL` |
+| Playwright（Ingress） | **164/164 通过**（161 + 新增 3 例），含既有的 sidebar TenantSwitcher 计算样式、default 变体浅色面板、主要页面操作区无横向溢出、Metrics/Tenants Tabs 等契约 |
+| 真实页面护栏 `/tmp/b103-verify.mjs` | **33/33**：U1 listbox/id 关联、option 语义与 tabIndex、搜索框可访问名、Esc 归还焦点；U2 ArrowDown 写 `aria-activedescendant`、Enter 选中后焦点回触发器；U3 深浅色 × 390/1600 面板不越界/达 AA/0 硬编码/分隔线与底色令牌/无页面异常；U4 sidebar 面板 `rgb(31,41,55)`/`rgb(55,65,81)`/10px、选中态 `rgba(55,65,81,0.6)`、勾选 `rgb(96,165,250)` 不变且也获 listbox；U5 三页 390px 操作区 `358px` 且无负坐标；U6 点击外部关闭不抢焦点 |
+| 回归护栏（24 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 4 个产品文件后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-DiI0_1wQ.js` 上线：
+
+- 护栏 **13/33**：U1 复现 `role:null`/`optRoles:[null,null]`/无搜索可访问名/Esc 后
+  `focused:false`；U2 `activeDescendant:null` 与 Enter 后不归还焦点；U3 两视口 × 两主题
+  共 12 项（390px `l:-146`、`hard:7`、深色分隔线仍浅灰）；U4 sidebar 无 listbox；
+  U5 三页操作区 `231/240/70px` 与负坐标控件。U3 的对比度、U4 sidebar 计算样式、
+  U6 点击外部关闭、各段「无页面异常」按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed / 1 passed**：新增三例各红一次，既有的
+  `SearchableSelect 的 default 变体仍保持浅色面板` 仍通过。
+- 恢复后：护栏 33/33、Playwright **164/164**、入口 chunk 回到 `index-DHYel2HU.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 审计第一版把 `panel.getAttribute('aria-activedescendant')` 当作高亮关联证据，实际
+  属性在搜索输入上；面板取到 `null` 不足以判断实现，护栏改为读 input 的属性。
+- 只把 SearchableSelect 面板宽度从 `w-max` 改成 `w-full` 后，390px 面板仍是 `l:-146`；
+  用 `/tmp/b103-geom.mjs` 沿父链量到**触发器本身**已在负坐标，才定位到紧凑 PageHeader
+  与两个消费方的布局问题，没有把组件级修复误报成整体修复。
+- 护栏 U2 第一版用 `activeDescendant === hlId` 判定，扰动下两者都是 `null` 竟然通过；
+  加上 `!!hlId` 后负向从 14/33 修正为 13/33，正向仍 33/33。
+- 390px 面板宽度在不同采样时刻出现 `273`/`358`（操作区换行与数据加载时序不同），
+  两者都在视口内；证据里只断言 `l>=0 && right<=viewport`，不写死单一宽度。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 10.12GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- `onChange`、受控 `value`、懒加载、分组、自定义输入、高亮匹配转义（`escapeHtml`/
+  `escapeRegex`）、`allowCustom`、方向键/Enter 既有键盘逻辑、点击外部关闭语义均未改；
+  只补 ARIA 关联与焦点归还。
+- sidebar 变体的配色计算样式保持原样；PageHeader 的 default/token 形态与非 compact
+  页面未改；≥640px 的 compact 单行布局不变。
+- 应用筛选仍是全站单选 + 默认第一个 + localStorage 偏好；Tempo 兼容端点与后端未动；
+  没有新增 API、数据源或功能。

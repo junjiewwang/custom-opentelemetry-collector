@@ -1277,7 +1277,7 @@ export default function InstrumentationPage() {
               placeholder="Select App"
               searchKeys={['label', 'description']}
               loading={appsLoading}
-              className="w-48"
+              className="w-full sm:w-48"
             />
             <SearchableSelect
               options={serviceOptions}
@@ -1287,7 +1287,7 @@ export default function InstrumentationPage() {
               searchKeys={['label', 'description']}
               loading={servicesLoading}
               disabled={!selectedAppId || serviceOptions.length === 0}
-              className="w-56"
+              className="w-full sm:w-56"
             />
             <div className="hidden xl:flex items-center gap-2 text-[11px] text-ink-muted">
               <span className="px-2 py-1 rounded-full bg-surface border border-line">{counts.total} rules</span>

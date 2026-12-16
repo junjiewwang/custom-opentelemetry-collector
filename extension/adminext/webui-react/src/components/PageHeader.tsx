@@ -94,9 +94,9 @@ export default function PageHeader({
   if (compact) {
     if (!actions) return <div className={`min-w-0 ${className}`}>{compactTitle}</div>;
     return (
-      <div className={`flex min-w-0 items-center gap-4 ${className}`}>
+      <div className={`flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:gap-4 ${className}`}>
         {compactTitle}
-        <div data-slot="actions" className="flex min-w-0 flex-1 items-center justify-end gap-3">
+        <div data-slot="actions" className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-3">
           {actions}
         </div>
       </div>

@@ -5591,3 +5591,113 @@ test('Tabs 方向键与 roving tabindex', async ({ page }) => {
     await waitFor((await tabs.first().textContent())?.trim() ?? '', 0);
   }
 });
+
+/** 共享 SearchableSelect 的 listbox 语义、键盘高亮与 Esc 焦点归还。 */
+test('SearchableSelect listbox 语义与 Esc 焦点归还', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ui/instances');
+  await page.waitForLoadState('networkidle');
+  const trigger = page.locator('main [data-slot="select-trigger"]').first();
+  await trigger.click();
+  const panel = page.locator('main [data-slot="select-panel"]').first();
+  await expect(panel).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+  const controlsId = await trigger.getAttribute('aria-controls');
+  expect(controlsId).toBeTruthy();
+  expect(await panel.getAttribute('role')).toBe('listbox');
+  expect(await panel.getAttribute('id')).toBe(controlsId);
+  const opts = panel.locator('[data-slot="select-option"]');
+  expect(await opts.count()).toBeGreaterThan(0);
+  expect(await opts.first().getAttribute('role')).toBe('option');
+  expect(await opts.first().getAttribute('tabindex')).toBe('-1');
+  const search = panel.locator('input');
+  await expect(search).toHaveAttribute('aria-controls', controlsId!);
+  expect(await search.getAttribute('aria-label')).toContain('search');
+  await page.keyboard.press('ArrowDown');
+  await expect(panel.locator('[data-highlighted="true"]')).toHaveCount(1);
+  const activeId = await search.getAttribute('aria-activedescendant');
+  expect(activeId).toBe(await panel.locator('[data-highlighted="true"]').getAttribute('id'));
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+const SELECT_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element) => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  const panel = document.querySelector('[data-slot="select-panel"]')!;
+  return [...panel.querySelectorAll('span,button,div,input,i,mark')]
+    .filter(e => e.textContent?.trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 0;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/** 下拉面板深浅色/窄屏几何与语义令牌，sidebar 变体基线不变。 */
+test('SearchableSelect 深浅色与窄屏几何', async ({ page }) => {
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instances');
+      await page.locator('main [data-slot="select-trigger"]').first().click();
+      const panel = page.locator('main [data-slot="select-panel"]').first();
+      await expect(panel).toBeVisible();
+      const g = await panel.evaluate(e => ({ l: Math.round(e.getBoundingClientRect().left),
+        r: Math.round(e.getBoundingClientRect().right),
+        border: getComputedStyle(e.querySelector('div.p-2')!).borderBottomColor,
+        bg: getComputedStyle(e).backgroundColor,
+        hard: (e.innerHTML.match(/(?:bg|text|border|ring)-(?:blue|gray)-\d+|\btext-ink-faint\b/g) || []).length }));
+      expect(g.l, `dark=${dark} width=${width}`).toBeGreaterThanOrEqual(0);
+      expect(g.r, `dark=${dark} width=${width}`).toBeLessThanOrEqual(width);
+      expect(g.border).toBe(dark ? 'rgb(51, 65, 85)' : 'rgb(226, 232, 240)');
+      expect(g.bg).toBe(dark ? 'rgb(30, 41, 59)' : 'rgb(255, 255, 255)');
+      expect(g.hard, `hardcoded tokens dark=${dark}`).toBe(0);
+      expect(await page.evaluate(SELECT_CONTRAST), `contrast dark=${dark} width=${width}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 三个紧凑工作台页头在 390px 不再把筛选控件挤到负坐标。 */
+test('紧凑页头 390px 操作区不溢出且下拉可达', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 950 });
+  for (const path of ['/ui/instances', '/ui/services', '/ui/instrumentation']) {
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    const g = await page.evaluate(() => {
+      const actions = document.querySelector('[data-slot="actions"]')!;
+      const kids = [...actions.children].map(e => ({ l: Math.round(e.getBoundingClientRect().left),
+        r: Math.round(e.getBoundingClientRect().right) }));
+      return { w: actions.clientWidth, sw: actions.scrollWidth, kids,
+        doc: document.documentElement.scrollWidth };
+    });
+    expect(g.w, path).toBeGreaterThan(300);
+    expect(g.sw, `${path} 操作区横向溢出`).toBeLessThanOrEqual(g.w);
+    expect(g.kids.every(k => k.l >= 0 && k.r <= 390), `${path} 负坐标控件`).toBe(true);
+    expect(g.doc).toBeLessThanOrEqual(390);
+  }
+  await page.goto('/ui/instances');
+  await page.locator('main [data-slot="select-trigger"]').first().click();
+  const panel = page.locator('main [data-slot="select-panel"]').first();
+  await expect(panel).toBeVisible();
+  const r = await panel.evaluate(e => ({ l: Math.round(e.getBoundingClientRect().left),
+    right: Math.round(e.getBoundingClientRect().right) }));
+  expect(r.l).toBeGreaterThanOrEqual(0);
+  expect(r.right).toBeLessThanOrEqual(390);
+});

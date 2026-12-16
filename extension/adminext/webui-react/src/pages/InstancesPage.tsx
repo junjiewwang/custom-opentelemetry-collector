@@ -355,7 +355,7 @@ export default function InstancesPage() {
         actions={
           <>
             <div className="w-px h-5 bg-line flex-shrink-0" />
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-nowrap">
               <SearchableSelect
                 options={appOptions}
                 value={selectedAppId}
@@ -363,9 +363,9 @@ export default function InstancesPage() {
                 placeholder="App..."
                 searchKeys={['label', 'description']}
                 loading={appsLoading}
-                className="w-44"
+                className="w-full sm:w-44"
               />
-              <i className="fas fa-chevron-right text-ink-muted text-[8px] flex-shrink-0" />
+              <i className="fas fa-chevron-right text-ink-muted text-[8px] flex-shrink-0 hidden lg:block" />
               <SearchableSelect
                 options={serviceOptions}
                 value={selectedServiceName}
@@ -374,7 +374,7 @@ export default function InstancesPage() {
                 searchKeys={['label', 'description']}
                 loading={servicesLoading}
                 disabled={!selectedAppId}
-                className="w-56"
+                className="w-full sm:w-56"
               />
             </div>
             <span className="text-[11px] text-ink-muted tabular-nums whitespace-nowrap">
