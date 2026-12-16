@@ -5454,3 +5454,140 @@ test('ConfirmDialog 确认与取消的既有契约不退化', async ({ page }) =
   await expect.poll(() => deletes, { timeout: 10_000 }).toBe(1);
   await expect(dialog).toHaveCount(0);
 });
+
+const TABS_CONFIG = { revision: 7, configs: {}, schema: [
+  { key: 'alpha.one', description: 'a', value_type: 'string' },
+  { key: 'alpha.two', description: 'b', value_type: 'string' },
+  { key: 'beta.one', description: 'c', value_type: 'string' }] };
+
+/** 为 Tabs 三个形态准备受控页面（compact 需要一条规则才有详情 tablist）。 */
+async function mockTabsPages(page: Page) {
+  await page.addInitScript(() => localStorage.removeItem('otel_admin_selected_app_id'));
+  await page.route('**/api/v2/ops/configs', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(TABS_CONFIG) }));
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"services":[{"service_name":"svc-1","instance_count":2}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme"}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/v2/instrumentation/rules**', route => {
+    const u = new URL(route.request().url()).pathname;
+    if (u.endsWith('/targets')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"targets":[]}' });
+    if (u.includes('/runtime-snapshot')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"rule_id":"rule-1","desired_state":"active","generated_at_millis":3,"summary":{},"targets":[]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rules: [CONFIRM_RULE], total: 1 }) });
+  });
+}
+
+const TAB_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element) => {
+    let n: Element | null = e;
+    while (n) {
+      const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c;
+      n = n.parentElement;
+    }
+    return [255, 255, 255];
+  };
+  const list = document.querySelector('[role="tablist"]')!;
+  return { border: getComputedStyle(list).borderBottomColor,
+    ratios: [...list.querySelectorAll('[role="tab"]')].map(e => {
+      const fg = parse(getComputedStyle(e).color);
+      if (!fg) return 0;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+      return (x + 0.05) / (y + 0.05);
+    }) };
+};
+
+/** 三个形态在深浅色下激活/非激活页签都达 AA，compact 边框走 line 令牌。 */
+test('Tabs 深浅色激活态对比度与语义令牌', async ({ page }) => {
+  await signIn(page);
+  await mockTabsPages(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const [path, label] of [
+      ['/ui/instrumentation', 'Rule detail sections'],
+      ['/ui/ops-config', 'Ops config domains'],
+      ['/ui/metrics', 'Metrics views'],
+    ] as const) {
+      await page.goto(path);
+      const list = page.locator(`[role="tablist"][aria-label="${label}"]`);
+      await expect(list).toBeVisible({ timeout: 10_000 });
+      const d = await page.evaluate(TAB_CONTRAST);
+      expect(d.ratios.every(r => r >= 4.5), `dark=${dark} ${label}`).toBe(true);
+      if (label === 'Rule detail sections') {
+        expect(d.border, `dark=${dark} compact border`).toBe(dark ? 'rgb(51, 65, 85)' : 'rgb(226, 232, 240)');
+      }
+    }
+  }
+});
+
+/** 390px compact 四个页签不再被裁掉，可横向滚动并选中末项。 */
+test('Tabs 窄屏 compact 页签可滚动到达', async ({ page }) => {
+  await signIn(page);
+  await mockTabsPages(page);
+  await page.setViewportSize({ width: 390, height: 950 });
+  await page.goto('/ui/instrumentation');
+  const list = page.locator('[role="tablist"][aria-label="Rule detail sections"]');
+  await expect(list).toBeVisible({ timeout: 10_000 });
+  const before = await list.evaluate(e => ({ overflowX: getComputedStyle(e).overflowX,
+    cw: e.clientWidth, sw: e.scrollWidth }));
+  expect(before.overflowX).toBe('auto');
+  expect(before.sw).toBeGreaterThan(before.cw);
+  const last = list.getByRole('tab').last();
+  await last.click();
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  const after = await list.evaluate(e => { const t = [...e.querySelectorAll('[role="tab"]')].pop()!;
+    const r = t.getBoundingClientRect(), c = e.getBoundingClientRect();
+    return { visible: r.right <= c.right + 2 && r.left >= c.left - 2,
+      scrollLeft: (e as HTMLElement).scrollLeft }; });
+  expect(after.visible, JSON.stringify(after)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+/** APG 键盘子集：方向键/Home/End 自动激活，roving tabindex 随选中项移动。 */
+test('Tabs 方向键与 roving tabindex', async ({ page }) => {
+  await signIn(page);
+  await mockTabsPages(page);
+  const state = () => page.evaluate(() => {
+    const tabs = [...document.querySelectorAll('[role="tablist"] [role="tab"]')];
+    return { active: (document.activeElement?.textContent || '').trim(),
+      selected: tabs.find(e => e.getAttribute('aria-selected') === 'true')?.textContent?.trim(),
+      indices: tabs.map(e => e.getAttribute('tabindex')) };
+  });
+  for (const [path, label] of [
+    ['/ui/instrumentation', 'Rule detail sections'],
+    ['/ui/ops-config', 'Ops config domains'],
+    ['/ui/metrics', 'Metrics views'],
+  ] as const) {
+    await page.goto(path);
+    const list = page.locator(`[role="tablist"][aria-label="${label}"]`);
+    await expect(list).toBeVisible({ timeout: 10_000 });
+    const tabs = list.getByRole('tab');
+    await expect(tabs.first()).toHaveAttribute('tabindex', '0');
+    await expect(tabs.nth(1)).toHaveAttribute('tabindex', '-1');
+    await tabs.first().focus();
+    // 选中与焦点由 requestAnimationFrame 落地，用轮询等两者一致再断言。
+    const waitFor = async (expected: string, index: number) => {
+      await expect.poll(async () => (await state()).selected, { timeout: 8_000 }).toBe(expected);
+      await expect.poll(async () => {
+        const st = await state();
+        return st.active.includes(expected.slice(0, 4)) && st.indices[index] === '0';
+      }, { timeout: 8_000 }).toBe(true);
+    };
+    await page.keyboard.press('ArrowRight');
+    await waitFor((await tabs.nth(1).textContent())?.trim() ?? '', 1);
+    await page.keyboard.press('End');
+    await waitFor((await tabs.last().textContent())?.trim() ?? '', (await tabs.count()) - 1);
+    await page.keyboard.press('Home');
+    await waitFor((await tabs.first().textContent())?.trim() ?? '', 0);
+  }
+});

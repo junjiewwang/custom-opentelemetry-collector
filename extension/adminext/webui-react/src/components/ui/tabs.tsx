@@ -1,3 +1,4 @@
+import { useId, useRef, type KeyboardEvent } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface TabItem {
@@ -26,7 +27,7 @@ export interface TabsProps {
 const containerClass: Record<TabsVariant, string> = {
   underline: 'flex gap-1 border-b border-line',
   segmented: 'flex items-center gap-1 bg-canvas rounded-lg p-1 w-fit',
-  compact: 'flex border-b border-gray-100 bg-canvas/50',
+  compact: 'flex overflow-x-auto border-b border-line bg-canvas/50',
 };
 
 const buttonClass: Record<TabsVariant, string> = {
@@ -36,9 +37,9 @@ const buttonClass: Record<TabsVariant, string> = {
 };
 
 const activeClass: Record<TabsVariant, string> = {
-  underline: 'border-primary-600 text-primary-700',
+  underline: 'border-primary-600 text-primary-700 dark:border-primary-300 dark:text-primary-200',
   segmented: 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm',
-  compact: 'border-blue-500 text-blue-700 bg-surface',
+  compact: 'border-primary-600 text-primary-700 bg-surface dark:border-primary-300 dark:text-primary-200',
 };
 
 const inactiveClass: Record<TabsVariant, string> = {
@@ -53,8 +54,34 @@ export function Tabs({
   const iconClass = (icon: string): string =>
     cn(icon, variant === 'compact' ? 'text-[10px]' : 'mr-2');
 
+  // APG tabs 的键盘子集：roving tabIndex + 方向键/Home/End 自动激活。
+  const baseId = useId().replace(/:/g, '');
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (items.length === 0) return;
+    const index = items.findIndex(item => item.id === value);
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight': next = (index + 1) % items.length; break;
+      case 'ArrowLeft': next = (index - 1 + items.length) % items.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = items.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    const item = items[next];
+    if (!item) return;
+    onChange(item.id);
+    requestAnimationFrame(() => tabRefs.current[item.id]?.focus());
+  };
+
   return (
-    <div role="tablist" aria-label={ariaLabel} className={cn(containerClass[variant], className)}>
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
+      className={cn(containerClass[variant], className)}
+    >
       {items.map((item) => {
         const isActive = value === item.id;
         return (
@@ -62,7 +89,10 @@ export function Tabs({
             key={item.id}
             type="button"
             role="tab"
+            id={`${baseId}-tab-${item.id}`}
+            ref={el => { tabRefs.current[item.id] = el; }}
             aria-selected={isActive}
+            tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(item.id)}
             className={cn(
               buttonClass[variant],
@@ -75,7 +105,9 @@ export function Tabs({
             {typeof item.badge === 'number' && item.badge > 0 && (
               <span className={cn(
                 'px-1.5 py-0.5 rounded-full text-[10px] font-bold',
-                isActive ? 'bg-blue-100 text-blue-700' : 'bg-line text-ink-soft',
+                isActive
+                  ? 'bg-primary-100 text-primary-800 dark:bg-primary-900/40 dark:text-primary-200'
+                  : 'bg-line text-ink-soft',
               )}>
                 {item.badge}
               </span>

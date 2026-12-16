@@ -6711,3 +6711,89 @@ builder cache 回收 7.819GB；`/data1` 28%（676G 可用），Ingress 200、pod
   后端错误信封的可读 `message` 在确认后的动作里照常展示。
 - 共享 `useDialogKeyboard` 本身未改；其它调用方页面、应用筛选、Tempo 兼容端点与后端未动；
   没有新增 API、数据源或功能。
+
+## 第九十七批：共享 Tabs 三形态的深色激活态、窄屏与键盘模式
+
+### 起因
+
+继续严苛，转向另一个跨页共享组件 **`ui/tabs`（underline/segmented/compact 三形态）**，
+4 个消费方：Ops Config 域切换、Metrics 视图切换、Instrumentation 详情、Tenants 设置模态。
+用 `/tmp/b102-audit.mjs`、`/tmp/b102-contrast.mjs`、`/tmp/b102-keys.mjs` 在真实 Ingress
+对三形态 × 深浅色 × 390/1600 逐项审计：
+
+| 现象 | 真实证据 |
+|---|---|
+| 深色激活页签几乎不可读 | compact `border-blue-500 text-blue-700` 在 `rgb(30,41,59)` 底上 **2.18**，underline `text-primary-700` 在 `rgb(15,23,42)` 底上 **2.66**；segmented 已有 `dark:text-primary-200`（10.3）。通用对比度脚本因页签含 `<i>` 子元素把它们排除，专项量页签按钮才暴露 |
+| 390px compact 末项被裁 | `border-gray-100` 容器 `overflow:visible`，`sw:390` vs `cw:314`，第 4 项 `Audit` 的 `r:428 > 390`（扰动版夹具下 `sw:417`），父级 `overflow-hidden` 静默裁掉，文档级 `scrollWidth` 仍等于 390 |
+| 无 APG tabs 键盘模式 | 4 个页签都没有 `id`/`tabindex`/`aria-controls`；聚焦首项后 `ArrowRight`/`End`/`Home`/`ArrowLeft` 五次操作，`selected` 始终 `Targets`、焦点不动 |
+| 硬编码色与暗色徽标 | compact 容器 `border-gray-100` 在深色下仍 `rgb(243,244,246)`；激活徽标 `bg-blue-100 text-blue-700` 浅色专用 |
+| 经得起检查的部分 | 三形态在浅色下 6.41~6.7（激活）、4.55（非激活）达 AA；`aria-selected`、点击受控切换、Ops Config/Metrics 的 `tab` URL 深链、既有视觉基线都正常 |
+
+### 改动
+
+- `src/components/ui/tabs.tsx`：underline 与 compact 激活态补
+  `dark:border-primary-300 dark:text-primary-200`（compact 同时把 `border-blue-500 text-blue-700` 收敛到 `primary`），
+  容器 `border-gray-100`→`border-line`，激活徽标改
+  `bg-primary-100 text-primary-800 dark:bg-primary-900/40 dark:text-primary-200`。
+- compact 容器加 `overflow-x-auto`，窄屏四个页签可横向滚动到末项；underline/segmented 在
+  390px 本就容得下，不改（避免 `-mb-px` 下划线被新滚动容器裁掉）。
+- APG tabs 键盘子集：`useId` 生成稳定 tab `id`，`tabIndex={isActive ? 0 : -1}` 的
+  roving tabindex，`onKeyDown` 处理 `ArrowRight`/`ArrowLeft`/`Home`/`End` 自动激活并用
+  `requestAnimationFrame` 把焦点落到新页签；不改 `onChange`/URL 契约与受控行为。
+- `tests/verify.spec.ts`：新增 3 例（三形态深浅色激活态对比度与令牌、390px compact 滚动可达、
+  方向键与 roving tabindex），共 161 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过 |
+| 部署扰动证据（入口 chunk） | 正向 `index-DiI0_1wQ.js` 与 `dist/index.html` 一致且 `cmp` 相同，含 `overflow-x-auto border-b border-line bg-canvas/50` 1；扰动版 `index-C5wgkd0E.js` 为 0；恢复后再次 `ENTRY_IDENTICAL`。`dark:text-primary-200` 在扰动版仍有 5 命中（其它组件），不能当本批专属标记 |
+| Playwright（Ingress） | **161/161 通过**（158 + 新增 3 例），含既有的 Metrics segmented / Tenants underline 计算样式与受控行为、Ops Config 域深链、Metrics 视图深链等用例 |
+| 真实页面护栏 `/tmp/b102-verify.mjs` | **28/28**：U1 深浅色 × 三形态 6 组达 AA + compact 边框令牌 + 无页面异常；U2 compact 390px `overflow:auto`/`sw>cw`、末项可点击滚动进可视区、文档不溢出；U3 三形态 roving 初态与 4 个方向键序列；U4 可访问名/tab id/焦点环；U5 Ops Config `tab=beta` 与 Metrics `tab=query` 深链；U6 tablist 0 处硬编码 blue/gray、深色激活徽标 `rgba(30,58,138,0.4)` |
+| 回归护栏（23 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27 |
+| Go 测试（`GO_TEST_RC=0`，12 包 ok）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 `tabs.tsx` 后用 `git show HEAD:<path>` 精确退回上一批实现（保留 3 个新用例），
+严格重建 + 重新部署，抓入口 chunk 确认 `index-C5wgkd0E.js` 上线：
+
+- 护栏 **13/28**：U1 复现深色 compact 2.18、underline 2.66 与浅灰边框
+  `rgb(243,244,246)`；U2 `overflow:visible` 且末项 `visible:false`；U3 三形态
+  `tabindex:[null,...]` 与 12 个方向键序列全 false；U4 无 tab id；U6 `hard:4` 与浅蓝徽标。
+  U5 两个 URL 深链、浅色对比度、各段「无页面异常」按设计保留的回归检查通过不算扰动失效。
+- 定向 e2e **3 failed / 2 passed**：新增三例各红一次，`-g 'Tabs '` 命中的既有
+  Metrics/Tenants Tabs 用例仍通过。
+- 恢复后：护栏 28/28、Playwright **161/161**、入口 chunk 回到 `index-DiI0_1wQ.js`
+  且与 `dist` 逐字节一致、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 通用对比度脚本只统计 `children.length===0` 的元素，页签按钮含图标 `<i>` 被整批排除，
+  第一版审计给出"0 处失败"的假象；补 `/tmp/b102-contrast.mjs` 直接量 `[role="tab"]`
+  才拿到 2.18/2.66 的真实缺陷。
+- 键盘审计第一版在 `keyboard.press` 后立即读焦点，而本批实现用 `requestAnimationFrame`
+  落地焦点，`selected` 已变但 `active` 滞后；补 120ms 有界等待后三形态 4 个按键序列全对。
+  全量 e2e 首次仍因同类时序 flake 红了 1 例（单跑 3/3），把断言改为
+  `expect.poll` 同时等选中/焦点/roving tabindex 后 161/161，没有改产品代码。
+- 护栏 U4 第一版把 className 截到 120 字符，焦点环类名被截掉导致假失败；U6 第一版
+  取了第一个数字徽标（非激活的 `bg-line`），改用受控夹具给激活页签一个徽标并只在
+  `[aria-selected="true"]` 内找，才拿到 `dark:bg-primary-900/40`；两处都是工具口径。
+- 扰动版入口 chunk 仍有 5 处 `dark:text-primary-200`，故改用 compact 容器专属类串
+  作为部署标记，没有把非专属命中当成扰动证据。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 7.82GB；`/data1` 28%（676G 可用），Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只实现 APG tabs 的键盘子集（roving tabindex + 方向键/Home/End 自动激活）与稳定 tab id；
+  没有给 4 个消费页面新增 `role="tabpanel"` 容器，因此**不加 `aria-controls`**，避免悬空引用。
+- `onChange`、受控 `value`、URL `tab` 深链、图标/徽标渲染、三种视觉形态与
+  `focus-visible:ring` 均未改；点击行为保持原样。
+- 应用筛选、Tempo 兼容端点与后端未动；没有新增 API、数据源或功能。
