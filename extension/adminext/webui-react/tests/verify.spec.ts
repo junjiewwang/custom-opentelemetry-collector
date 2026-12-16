@@ -6157,3 +6157,143 @@ test('Storage 深浅色与逐视口几何', async ({ page }) => {
     }
   }
 });
+
+/** Arthas 终端：用受控实例与 WebSocket 打开真实面板，避免依赖在线探针。 */
+async function mockTerminalRoutes(page: Page) {
+  await page.route('**/api/v2/apps**', route => new URL(route.request().url()).pathname.endsWith('/services')
+    ? route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"services":[{"service_name":"svc-1","instance_count":1}],"total":1}' })
+    : route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"apps":[{"id":"app-1","name":"acme"}],"total":1}' }));
+  await page.route('**/api/v2/instances**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ instances: [
+      { agent_id: 'agent-1', service_name: 'svc-1', hostname: 'host-1', ip: '10.0.0.7',
+        version: '1.2.3', status: { state: 'online' }, arthas_tunnel_agent_id: 'tunnel-1' },
+    ] }) }));
+  await page.route('**/api/v2/auth/ws-token', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"token":"verify-token"}' }));
+  await page.routeWebSocket('**/api/v2/arthas/ws**', ws => {
+    ws.send('\x1b[32m[+] relay ready\x1b[0m\r\n');
+    setTimeout(() => ws.send('Arthas interactive session\r\n'), 100);
+  });
+}
+
+async function openTerminal(page: Page) {
+  const trigger = page.locator('[title="Connect to Arthas diagnostic console"]').first();
+  await trigger.waitFor({ state: 'visible', timeout: 12_000 });
+  await trigger.click();
+  await expect(page.getByRole('dialog', { name: 'Arthas 诊断终端' })).toBeVisible({ timeout: 12_000 });
+  await page.waitForTimeout(900);
+  return trigger;
+}
+
+const TERMINAL_STATE = () => {
+  const panel = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement | null;
+  if (!panel) return null;
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => { const f = (v: number) => { v /= 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!); };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const bad = [...panel.querySelectorAll('span,button,div,label')]
+    .filter(e => (e.textContent || '').trim() && e.children.length === 0 && e.getBoundingClientRect().width > 0
+      && !(e as HTMLElement).className.toString().includes('xterm-char-measure-element'))
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+  const rect = (e: Element | null) => { if (!e) return null; const r = e.getBoundingClientRect();
+    return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) }; };
+  const header = panel.firstElementChild;
+  const status = panel.querySelector('.xterm-fg-8');
+  const statusFg = status ? parse(getComputedStyle(status).color) : null;
+  const statusBg = status ? bg(status) : null;
+  return { iw: innerWidth, sw: document.documentElement.scrollWidth, bad,
+    panel: rect(panel), panelSW: panel.scrollWidth, panelCW: panel.clientWidth,
+    header: rect(header), headerSW: header?.scrollWidth ?? 0, headerCW: header?.clientWidth ?? 0,
+    dims: panel.querySelector('[data-testid="terminal-dimensions"]')?.textContent?.trim() || null,
+    buttons: [...panel.querySelectorAll('button')].map(e => ({ t: e.textContent?.trim(),
+      aria: e.getAttribute('aria-label'), rect: rect(e) })),
+    statusRatio: statusFg && statusBg ? (() => { const [x, y] = [lum(statusFg), lum(statusBg)].sort((a, b) => b - a);
+      return (x + 0.05) / (y + 0.05); })() : null,
+    search: panel.querySelector('input[type="text"]')?.getAttribute('aria-label') ?? null,
+    active: { tag: document.activeElement?.tagName, txt: (document.activeElement?.textContent || '').trim().slice(0, 20),
+      inPanel: !!document.activeElement?.closest('[role="dialog"]') } };
+};
+
+/** 390px 操作区不再被 overflow-hidden 裁掉，深浅色文本达 AA。 */
+test('Terminal 面板窄屏操作区与 dialog 语义', async ({ page }) => {
+  await signIn(page);
+  await mockTerminalRoutes(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/instances');
+      await openTerminal(page);
+      const s = await page.evaluate(TERMINAL_STATE);
+      expect(s?.panelSW, `dark=${dark} ${width}px 面板溢出`).toBeLessThanOrEqual(s?.panelCW ?? 0);
+      expect(s?.headerSW, `dark=${dark} ${width}px 头部溢出`).toBeLessThanOrEqual(s?.headerCW ?? 0);
+      expect(s?.buttons.every(x => x.rect && x.rect.l >= 0 && x.rect.r <= width),
+        `dark=${dark} ${width}px 按钮越界`).toBe(true);
+      expect(s?.bad, `dark=${dark} ${width}px 低对比`).toEqual([]);
+      expect(s?.statusRatio, `dark=${dark} ${width}px ANSI 状态行`).toBeGreaterThanOrEqual(4.5);
+      expect(s?.dims).toMatch(/\d+ × \d+/);
+      expect(s?.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** Tab 不逃到背后侧栏，Escape 关闭并归还焦点，搜索控件有可访问名。 */
+test('Terminal 键盘边界与搜索可访问名', async ({ page }) => {
+  await signIn(page);
+  await mockTerminalRoutes(page);
+  await page.goto('/ui/instances');
+  const trigger = await openTerminal(page);
+  let s = await page.evaluate(TERMINAL_STATE);
+  expect(s?.active.tag).toBe('TEXTAREA');
+  await page.keyboard.press('Tab');
+  s = await page.evaluate(TERMINAL_STATE);
+  expect(s?.active.tag).toBe('BUTTON');
+  expect(s?.active.inPanel).toBe(true);
+  await page.keyboard.press('Shift+Tab');
+  s = await page.evaluate(TERMINAL_STATE);
+  expect(s?.active.tag).toBe('TEXTAREA');
+  await page.getByRole('button', { name: 'Search' }).click();
+  s = await page.evaluate(TERMINAL_STATE);
+  expect(s?.search).toBe('Search terminal output');
+  expect(s?.buttons.some(x => x.aria === 'Previous match')).toBe(true);
+  expect(s?.buttons.some(x => x.aria === 'Next match')).toBe(true);
+  expect(s?.buttons.some(x => x.aria === 'Close search')).toBe(true);
+  expect(s?.panel).not.toBeNull();
+  await page.keyboard.press('Escape'); // 先只关搜索
+  await page.waitForTimeout(150);
+  s = await page.evaluate(TERMINAL_STATE);
+  expect(s?.search).toBeNull();
+  expect(s?.panel).not.toBeNull();
+  await page.keyboard.press('Escape'); // 再关面板
+  await expect(page.getByRole('dialog', { name: 'Arthas 诊断终端' })).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+/** 懒加载回退文字在深色背景上达 AA，加载完成后回退消失。 */
+test('Terminal 懒加载回退对比度与消失', async ({ page }) => {
+  await signIn(page);
+  await mockTerminalRoutes(page);
+  await page.route('**/assets/TerminalPanel-*.js', async route => {
+    await new Promise(r => setTimeout(r, 900));
+    await route.continue();
+  });
+  await page.goto('/ui/instances');
+  const trigger = page.locator('[title="Connect to Arthas diagnostic console"]').first();
+  await trigger.waitFor({ state: 'visible', timeout: 12_000 });
+  await trigger.click();
+  const fallback = page.getByText('Loading terminal...');
+  await expect(fallback).toBeVisible({ timeout: 5000 });
+  const color = await fallback.evaluate(e => getComputedStyle(e.parentElement!).color);
+  expect(color).toBe('rgb(209, 213, 219)');
+  await expect(page.getByRole('dialog', { name: 'Arthas 诊断终端' })).toBeVisible({ timeout: 12_000 });
+  await expect(fallback).toHaveCount(0);
+});

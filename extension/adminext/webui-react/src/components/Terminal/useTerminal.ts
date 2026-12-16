@@ -77,7 +77,8 @@ const DARK_THEME = {
   magenta: '#bc3fbc',
   cyan: '#11a8cd',
   white: '#e5e5e5',
-  brightBlack: '#666666',
+  // ANSI 90（brightBlack）用于 [System] 状态行；取可读性达 AA 的灰而非 #666（2.9:1）。
+  brightBlack: '#9ca3af',
   brightRed: '#f14c4c',
   brightGreen: '#23d18b',
   brightYellow: '#f5f543',

@@ -729,8 +729,8 @@ export default function InstancesPage() {
       {terminalInstance && (
         <Suspense fallback={
           <div className="fixed inset-4 z-[80] bg-gray-900 rounded-xl shadow-2xl flex items-center justify-center">
-            <div className="text-ink-muted flex items-center gap-3">
-              <i className="fas fa-spinner fa-spin text-xl" />
+            <div className="text-gray-300 flex items-center gap-3">
+              <i aria-hidden="true" className="fas fa-spinner fa-spin text-xl" />
               <span className="text-sm">Loading terminal...</span>
             </div>
           </div>

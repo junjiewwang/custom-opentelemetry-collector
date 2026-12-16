@@ -7261,3 +7261,107 @@ builder cache 回收 7.827GB；`/data1` 28%（677G 可用）；Ingress 200、pod
 - `3 signals` 徽标、页面英文 eyebrow 与中文标题/描述、`Filter by app` 选择器、
   时间范围 `aria-pressed` 语义保持原样；没有新增 API、数据源或功能。
 - Tempo 兼容端点、后端与全站应用筛选契约未动；没有改 Grafana 口令或使用 port-forward。
+
+## 第一百零三批：Arthas 终端面板窄屏、键盘边界与状态行可读性
+
+### 起因
+
+继续严苛，转向从 Instances 页懒加载的 **Arthas 终端面板**
+（`src/components/Terminal/TerminalPanel.tsx`、`useTerminal.ts` 与
+`InstancesPage` 的 Suspense 回退），此前百余批从未审计。
+`/tmp/b108-audit.mjs` 用受控实例 + `page.routeWebSocket` 模拟 relay 帧，
+在真实 Ingress 按深浅色 × 390/1600 打开面板，另用 `/tmp/b108-keys.mjs`
+抓 keydown 传播链：
+
+| 现象 | 真实证据 |
+|---|---|
+| 390px 操作区被 `overflow-hidden` 静默裁掉 | `panel:{sw:441,cw:356}`、`header:{sw:441,cw:356}`；Close 按钮 `l:388,r:458` 超出面板右边界 374，Search 行 `Close search` 在 `l:428,r:445`，文档 `scrollWidth` 仍只有 390 |
+| 全屏覆盖面板没有 dialog 语义与键盘边界 | `role:null`/`aria-modal:null`/`aria-label:null`、`dialogs:0`；连续 9 次 Tab 全部停在 xterm 的 `TEXTAREA`（xterm 对 Tab/Escape `stopPropagation`），Escape 不关面板，关闭后 `activeElement` 落 `BODY` |
+| 搜索行控件无可访问名 | 搜索输入只有 placeholder，Previous/Next/Close 三个图标按钮只有 `title`；`@` 分隔符 `text-gray-500` 仅 **3.04** |
+| 终端系统状态行不可读 | ANSI 90（`brightBlack:#666666`）写在 `#1e1e1e` 上，`Service:`/`Instance:`/`[System] …` 的 `.xterm-fg-8` 仅 **2.9**；懒加载回退 `text-ink-muted` 在 `bg-gray-900` 上也只有 **2.9**（`rgb(100,116,139)`） |
+| 搜索打开时 Escape 不总能关搜索 | 点击 Search 后 50ms 才把焦点放进输入，期间 Escape 落在按钮上；面板捕获处理又因 `searchOpen` 什么都不做 |
+
+### 改动
+
+- `TerminalPanel.tsx`：面板补 `role="dialog" aria-modal="true" aria-label="Arthas 诊断终端"`
+  `tabIndex={-1}`；在 **捕获阶段**（`onKeyDownCapture`）实现 Escape 两阶段
+  （搜索开 → 只关搜索并把焦点还给终端；否则 `handleClose`）与 Tab/Shift+Tab
+  焦点环，绕过 xterm textarea 的 `stopPropagation`；卸载时把焦点归还打开按钮。
+- 头部改 `flex flex-wrap ... gap-2 px-3 py-2 sm:px-5 sm:py-3`，左侧
+  `min-w-0 flex-wrap`，按钮组 `flex-wrap`；搜索行同样 `flex-wrap` +
+  `role="search"`，输入 `min-w-[8rem]`；390px 变为两行且所有控件在面板内。
+- 搜索输入补 `aria-label="Search terminal output"`，三个图标按钮补
+  `Previous match`/`Next match`/`Close search` 与 `focus-visible:ring-2`；
+  `@` 分隔符与空态提示 `text-gray-500`→`text-gray-400`。
+- `useTerminal.ts`：ANSI `brightBlack` `#666666`→`#9ca3af`（2.9→约 6.6），
+  只影响作为 `[System]` 状态行使用的 ANSI 90，其它 15 个调色值不动。
+- `InstancesPage.tsx`：懒加载回退文字 `text-ink-muted`→`text-gray-300`。
+- `tests/verify.spec.ts`：新增 3 例（窄屏操作区与 dialog 语义、键盘边界与搜索
+  可访问名、懒加载回退对比度与消失），共 **179** 例；用
+  `mockTerminalRoutes`/`openTerminal` 与 `routeWebSocket` 构造可控 WS。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ 镜像构建 `Built` / pod 重建就绪 / Ingress 200 | 全通过（含捕获阶段修复、焦点归还、扰动、恢复共多次） |
+| 部署扰动证据（**懒加载块** + 入口） | 正向入口 `index-CoGkiQjw.js` + 懒块 `TerminalPanel-Dymg6Y_l.js`，块内 `aria-modal`/`Arthas 诊断终端`/`Previous match`/`Search terminal output`/`#9ca3af` 各 1，入口含 `text-gray-300` 回退；扰动版入口 `index-CFqJ1veg.js` + 懒块 `TerminalPanel-XNhVGeyM.js` 五标记全 0；恢复后 `INDEX_MATCH` 且五标记逐一复核 |
+| Playwright（Ingress） | **179/179 通过**（176 + 新增 3 例），恢复后全量再跑仍 179/179；既有 Instances/Tabs/ConfirmDialog 等契约未退化 |
+| 真实页面护栏 `/tmp/b108-verify.mjs` | **38/38**：U1 深浅色 × 390/1600 共 20 项（dialog 语义、`sw<=cw` 无裁切、按钮在视口内、0 处低对比、ANSI 状态行 ≥4.5、尺寸徽标、无异常）；U2 初始 xterm 焦点、Tab→首个头部按钮、Shift+Tab→终端、连续 6 次 Tab 不逃、Escape 关闭并归还焦点；U3 `role=search`、搜索输入可访问名、三图标按钮可访问名、390px 控件不越界、两个选项、两阶段 Escape；U4 `Match found`、Next match 无异常、懒加载回退 `rgb(209,213,219)` 且面板出现后消失 |
+| 回归护栏（29 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37 |
+| Go 测试（`GO_TEST_RC=0`、0 FAIL）/ `go build ./...`（0）/ `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 3 个产品文件后分别用 `git show HEAD:<path>` 精确退回上一批实现
+（保留 3 个新用例），严格重建 + 重新部署，抓入口与懒块确认
+`TerminalPanel-XNhVGeyM.js` 上线、五个新标记归零：
+
+- 护栏 **17 通过 / 20 失败**，随后在 U5 等待 `[role="dialog"][aria-modal="true"]`
+  时超时退出（**没有 SUMMARY**）：U1 四组复现 `role:null`、
+  `sw:441/cw:356`、Close `r:458`、`bad:[3.04,2.9,…]`/`statusRatio:2.9`；
+  U2 Tab 停在 `TEXTAREA`、Escape 不关面板、焦点不归还；U3 搜索无
+  `aria-label`/`role`、六个按钮 `aria:null`、控件 `r:445`；
+  U4 懒加载回退 `rgb(100,116,139)`。通过的 17 项是 1600px 几何、
+  尺寸徽标、部分键盘序列、搜索交互与「无页面异常」等按设计保留的回归检查。
+- 定向 e2e **3 failed**：三个新增用例各红一次。
+- 恢复后：护栏 38/38、Playwright **179/179**、入口 `index-CoGkiQjw.js`
+  与懒块 `TerminalPanel-Dymg6Y_l.js` 五标记逐一复核、Ingress 200、pod 就绪。
+
+### 如实记录的工具自查
+
+- 第一版把 `onKeyDown` 挂在面板上，`/tmp/b108-keys.mjs` 抓到
+  `doc:Tab` + `capture:Tab` 但没有 `react-bubble:Tab`，证实 xterm textarea
+  会 `stopPropagation`；改成 `onKeyDownCapture` 并在处理时 `stopPropagation`，
+  才拿到 Tab→Clear、Escape 关面板与焦点归还。
+- 键盘测试第一版在「搜索打开」后立刻按 Escape，此时 50ms 的自动聚焦还未完成，
+  焦点在 Search 按钮上导致搜索没关；把捕获处理改成「搜索开则关搜索并把焦点还给
+  终端」，任何面板内焦点都一致，没有把用例改成等待魔法时间。
+- 两次 `npm run build` 因 cwd 漂移到仓库根而实际没执行（日志无 `✓ built`），
+  重新以 `webui-react` 为 cwd 严格重建 + 部署后才继续验证；没有把
+  「DOCKER_OK 但前端未重建」算作正向证据。
+- 护栏 STATE 初版在 `.mjs` 字符串里写了 `(():number=>{...})` TypeScript 标注，
+  浏览器 `page.evaluate` 直接 `SyntaxError: Unexpected token ')'`；改成普通
+  IIFE 后 38/38。U5 曾用 `div.fixed.inset-4` 判断面板出现，但 Suspense 回退
+  也有这个类，改为等 `[role="dialog"][aria-modal="true"]`。
+- 负向护栏为拿完整明细把 U4 的两处选择器改成兼容两版的
+  `input[type="text"]` 与 `[title="Next (Enter)"]`；最后仍因扰动版没有
+  dialog 语义而超时退出，如实记录 17/20 与崩溃原因，不补造 SUMMARY。
+- `.xterm-char-measure-element` 是 xterm 的隐藏测量元素（1.26），
+  对比度口径明确排除它；29 个历史护栏仍按规定在后台跑完并核对全部 SUMMARY。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host image/builder 均 0B，minikube image 0B、
+builder cache 回收 19.17GB；`/data1` 28%（677G 可用）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- WebSocket 协议、attach/重连/看门狗、命令历史、Ctrl+F/Ctrl+L、搜索匹配算法、
+  PTY 尺寸同步、状态帧分类、错误文案与 WS token 逻辑均未改；
+  只补可访问语义、键盘边界、窄屏布局与颜色可读性。
+- 终端的 VSCode 深色配色体系保留（仍是 `bg-gray-*` 硬编码），只把
+  ANSI `brightBlack` 与两处小字/回退色提到 AA；不引入语义令牌重写整套主题。
+- 后端、Tempo 兼容端点、全站应用筛选契约未动；没有新增 API、数据源或功能。

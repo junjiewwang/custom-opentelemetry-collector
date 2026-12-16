@@ -57,11 +57,13 @@ interface WSInputMessage {
 }
 
 export default function TerminalPanel({ instance, onClose, onStatusChange }: TerminalPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const closeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressCloseRefreshRef = useRef(false);
   const disposedRef = useRef(false);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
@@ -477,6 +479,46 @@ export default function TerminalPanel({ instance, onClose, onStatusChange }: Ter
     onClose();
   }, [onClose]);
 
+  // 全屏覆盖面板按 dialog 处理：Escape 关闭（搜索打开时只关搜索），Tab 不逃到背后的侧栏。
+  // 关闭后把焦点还给打开终端的按钮，而不是落在 BODY 上。
+  useEffect(() => {
+    restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    return () => {
+      const el = restoreFocusRef.current;
+      if (el && document.contains(el)) requestAnimationFrame(() => el.focus());
+    };
+  }, []);
+
+  // xterm 的 textarea 会 stopPropagation，因此必须挂在捕获阶段，Tab/Escape 才生效。
+  const handlePanelKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const root = panelRef.current;
+    if (!root) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (searchOpen) {
+        setSearchOpen(false);
+        terminal.focus();
+      } else {
+        handleClose();
+      }
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter(el => el.getBoundingClientRect().width > 0);
+    if (focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = document.activeElement as HTMLElement | null;
+    if (e.shiftKey && (active === first || !root.contains(active))) {
+      e.preventDefault(); e.stopPropagation(); last.focus();
+    } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+      e.preventDefault(); e.stopPropagation(); first.focus();
+    }
+  }, [handleClose, searchOpen, terminal]);
+
   // ── 搜索 ──
 
   const doSearch = useCallback((direction: 'next' | 'prev') => {
@@ -509,16 +551,24 @@ export default function TerminalPanel({ instance, onClose, onStatusChange }: Ter
   // ── 渲染 ──
 
   return (
-    <div className="fixed inset-4 z-[80] bg-gray-900 rounded-xl shadow-2xl flex flex-col overflow-hidden border border-gray-700/50">
-      {/* 头部 */}
-      <div className="bg-gray-800 px-5 py-3 flex items-center justify-between border-b border-gray-700 flex-shrink-0">
-        <div className="flex items-center gap-3">
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Arthas 诊断终端"
+      tabIndex={-1}
+      onKeyDownCapture={handlePanelKeyDown}
+      className="fixed inset-4 z-[80] bg-gray-900 rounded-xl shadow-2xl flex flex-col overflow-hidden border border-gray-700/50"
+    >
+      {/* 头部：窄屏两行布局，保证 Clear/Search/Close 都在面板内可达 */}
+      <div className="bg-gray-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 flex-shrink-0 sm:px-5 sm:py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <div className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
             connected ? 'bg-green-400 animate-pulse' : connecting ? 'bg-yellow-400 animate-pulse' : 'bg-gray-500'
           }`} />
           <div className="text-sm">
             <span className="text-blue-400 font-medium">{serviceName}</span>
-            <span className="text-gray-500 mx-2">@</span>
+            <span className="text-gray-400 mx-2">@</span>
             <span className="text-green-400 font-medium">{ip}</span>
           </div>
           <span
@@ -532,7 +582,7 @@ export default function TerminalPanel({ instance, onClose, onStatusChange }: Ter
             <span className="text-[10px] text-red-400 bg-red-900/30 px-2 py-0.5 rounded">{error}</span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {!connected && !connecting && (
             <button onClick={() => connectWebSocket()}
               className="px-3 py-1.5 text-xs text-gray-300 hover:text-white hover:bg-gray-700 rounded transition flex items-center gap-1.5">
@@ -557,22 +607,25 @@ export default function TerminalPanel({ instance, onClose, onStatusChange }: Ter
 
       {/* VSCode 风格搜索框 */}
       {searchOpen && (
-        <div className="bg-gray-800 border-b border-gray-700 px-5 py-2 flex items-center gap-2 flex-shrink-0">
-          <i className="fas fa-search text-gray-500 text-xs" />
+        <div role="search" className="bg-gray-800 border-b border-gray-700 px-3 py-2 flex flex-wrap items-center gap-2 flex-shrink-0 sm:px-5">
+          <i aria-hidden="true" className="fas fa-search text-gray-400 text-xs" />
           <input ref={searchInputRef} type="text" value={searchQuery}
+            aria-label="Search terminal output"
             onChange={e => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
             placeholder="Search..."
-            className="flex-1 bg-gray-900 text-gray-200 text-xs px-3 py-1.5 rounded border border-gray-600 focus:border-blue-500 focus:outline-none font-mono"
+            className="min-w-[8rem] flex-1 bg-gray-900 text-gray-200 text-xs px-3 py-1.5 rounded border border-gray-600 focus:border-blue-500 focus:outline-none font-mono"
             spellCheck={false} autoComplete="off" />
           <span className={`text-[10px] font-medium min-w-[60px] text-center ${
-            searchStatus === 'No match' ? 'text-red-400' : searchStatus ? 'text-green-400' : 'text-gray-500'
+            searchStatus === 'No match' ? 'text-red-400' : searchStatus ? 'text-green-400' : 'text-gray-400'
           }`}>{searchStatus}</span>
-          <button onClick={() => doSearch('prev')} className="text-gray-400 hover:text-white p-1 transition" title="Previous (Shift+Enter)">
-            <i className="fas fa-chevron-up text-xs" />
+          <button onClick={() => doSearch('prev')} aria-label="Previous match"
+            className="text-gray-400 hover:text-white p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded" title="Previous (Shift+Enter)">
+            <i aria-hidden="true" className="fas fa-chevron-up text-xs" />
           </button>
-          <button onClick={() => doSearch('next')} className="text-gray-400 hover:text-white p-1 transition" title="Next (Enter)">
-            <i className="fas fa-chevron-down text-xs" />
+          <button onClick={() => doSearch('next')} aria-label="Next match"
+            className="text-gray-400 hover:text-white p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded" title="Next (Enter)">
+            <i aria-hidden="true" className="fas fa-chevron-down text-xs" />
           </button>
           <label className="flex items-center gap-1 cursor-pointer select-none" title="Case Sensitive">
             <input type="checkbox" checked={searchCaseSensitive} onChange={e => setSearchCaseSensitive(e.target.checked)}
@@ -585,8 +638,9 @@ export default function TerminalPanel({ instance, onClose, onStatusChange }: Ter
             <span className="text-[10px] text-gray-400 font-bold">.*</span>
           </label>
           <button onClick={() => { setSearchOpen(false); terminal.focus(); }}
-            className="text-gray-400 hover:text-white p-1 transition" title="Close (Esc)">
-            <i className="fas fa-times text-xs" />
+            aria-label="Close search"
+            className="text-gray-400 hover:text-white p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded" title="Close (Esc)">
+            <i aria-hidden="true" className="fas fa-times text-xs" />
           </button>
         </div>
       )}
