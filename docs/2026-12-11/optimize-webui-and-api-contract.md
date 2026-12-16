@@ -9093,3 +9093,110 @@ tags-invalid/empty-tags 共 28 态，按视口量计算色、对比度、ARIA、
   反色形态仍按既有边界保留；本批没有引入新色阶。
 - 118 批刚收敛的 `MetricNameCombobox`、79 批 Query 页几何与 9–11px 小字未再改动；
   本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。
+
+## 第一百二十批：共享筛选分组折叠语义、装饰图标与悬空引用收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选三页共用的左栏折叠分组
+（`src/components/ui/filter-group.tsx`：Traces 两组、Logs 一组、Metrics Query 一组；
+111/115/116 批文档反复把这里的装饰 chevron `text-ink-faint` 记为「刻意保留的边界」，
+现在把这条边界收掉）。在真实 Ingress 用受控 apps/traces/logs/metrics 夹具跑
+`/tmp/b125-audit.mjs`：深浅色 × 390/1600 × traces-open/traces-advanced/traces-collapsed/
+logs-open/logs-collapsed/metrics-open 共 24 态，按视口量计算色、对比度、ARIA、焦点与几何。
+改动前的证据：
+
+- `hard=["text-ink-faint"]`、`faint` 2（Traces）/1（Logs、Metrics Query）：
+  chevron 计算色浅色 `rgb(148,163,184)` on `rgb(255,255,255)` = **2.56**、
+  深色 `rgb(100,116,139)` on `rgb(30,41,59)` = **3.07**（装饰图标，叶节点口径会漏，
+  按计算色补量）；chevron 无 `aria-hidden`。
+- 按钮有 `aria-expanded` 与焦点环，但**没有** `id`/`aria-controls`；面板无
+  `id`/`role`/`aria-labelledby`，且折叠时直接从 DOM 移除（折叠态 `body:null`），
+  与 115 批在 Trace 详情折叠区遇到的是同一类「无法稳定关联」问题。
+- 面板内的筛选控件、按钮焦点环、徽标与页内小字此前已达标：`bad=[]`、
+  `wide=0`、页面异常 0，几何没有溢出。
+
+### 改动
+
+- `src/components/ui/filter-group.tsx`：用 `useId` 给标题按钮与面板补 `id`、
+  `aria-controls`、`aria-labelledby`，面板改
+  `role="group"` 并**常驻按需 `hidden`**（与 115 批同一口径），
+  折叠态 `aria-controls` 不再指向不存在的元素。
+- chevron 改 `text-ink-muted` 且 `aria-hidden="true"`：浅色 **4.76**、
+  深色 **5.71**，同时不再被辅助技术读成无意义字符。
+- `tests/verify.spec.ts`：既有 107 批之前的一条用例把「折叠」表达为
+  `[data-slot="filter-group-body"]` `toHaveCount(0)`，面板常驻后改为
+  `toBeHidden()`/`toBeVisible()`（可访问名与其余断言不变、强度不降）；
+  新增 3 例（折叠语义与键盘边界、三页复用一致性、全折叠态不留悬空引用），
+  共 **230** 例。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-9R2YLjvy.js`（`b3f0c5f0…`）+ `index-DsmWr8F5.css`（`500cb45f…`）、入口 HTML `e36fa463…`；共享组件随用到它的页面落在懒块 `MetricsPage-DCswWF7m.js`（`980b1251…`），入口与懒块都和 Ingress 取回逐字节 sha256 一致；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard` `text-ink-faint`→**0**、`faint` 2/1→**0**、chevron 2.56/3.07→4.76/5.71 且 `aria-hidden=true`、文本低对比 0、`errors=0`、`wide=0`；每组 `aria-controls === body.id`、`button.id === body.aria-labelledby`、面板 `role=group`，折叠态 `hidden=true`/`display:none` 且 **0 悬空引用**；`traces-advanced` 两组展开、`traces-collapsed` 两组折叠均一致 |
+| Playwright（Ingress） | **230/230 通过**（227 + 新增 3 例；2 处既有用例断言迁移后完整复跑），107 批 Traces 布局、85 批 Logs 左栏、79/118/119 批 Metrics 交互等既有用例未退化；恢复后全量再跑仍 230/230 |
+| 真实页面护栏 `/tmp/b125-verify.mjs` | **144/144**：深浅色 × 390/1600 × 7 态（含 Enter 键盘展开）共 28 组，每组 4 项基线（令牌/AA 含 chevron 计算色、几何、分组关联、id 唯一）+ 折叠状态断言 + Enter 展开后焦点与面板可见性 |
+| 回归护栏（46 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 119 批实现（保留 3 个新用例与
+既有断言迁移），严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 119 批字节一致：
+
+- 扰动入口 `index-uGQuQf1s.js`（`7f25f891…`）+ `index-DsmWr8F5.css`（`500cb45f…`）、
+  懒块 `MetricsPage-CNQyvSEV.js`（`065ba705…`），与 119 批正向字节完全相同；
+  入口 HTML `7ae5ef87…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **68/144（76 FAIL，有完整 SUMMARY）**：`text-ink-faint` 与 chevron
+  2.56/3.07 还原、`aria-hidden=null`；`aria-controls=null`、按钮无 `id`、
+  面板无 `id`/`role`/`aria-labelledby`，折叠态 `body:null`；`id 唯一` 检查
+  拿到 `[null,null]`/`['','']`；Enter 展开后面板仍无关联。68 项 PASS 都是扰动版
+  本来就满足的既有能力（几何、文本 AA、页面异常、折叠状态文本等），
+  未当作修复证据。
+- 定向 e2e **3 failed**：折叠语义（`hard dark=false width=390`）、三页复用
+  （`hard /ui/traces…`）、全折叠态（`collapse /ui/traces…`）。
+- 恢复后入口/CSS/HTML 与懒块 sha256 全部与正向一致，护栏 **144/144**、
+  Playwright **230/230**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计脚本首版 `metrics-open` 走 `/ui/metrics`（Browser 页），渲染 0 个分组；
+  改为 `/ui/metrics?tab=query` 后才有第 4 个使用方，24 态覆盖完整。
+- 护栏首版 `CONTRAST` 少写一个 `)`（`roots.flatMap(...)` 未闭合），
+  `page.evaluate` 报 `SyntaxError: missing ) after argument list`、0 项结果；
+  修正后 144/144，无 SUMMARY 的版本未计入证据。
+- 新增 e2e 首轮 2 passed + 1 failed：三页复用用例误把 Traces 的「高级条件」
+  默认折叠当成「所有组都展开」；改成按 `expanded === (hidden ? 'false':'true')`
+  一致性与首组展开断言，工具口径修正后 3 例通过，未放宽产品断言。
+- **负向验证暴露了一个工具漏洞**：首轮定向 e2e 只有 2 failed，「全折叠态」用例
+  在 React 尚未挂载时取快照，`groups=[]` 让 `every()` 空真通过。给该用例补
+  `await expect(buttons.first()).toBeVisible()` 后扰动版变成 3 failed；
+  这是加固工具时序，产品断言没有放宽，恢复后全量 230/230 复验。
+- 46 个历史护栏串行转后台执行、核对 46 行后才开始扰动；`b82` 本轮 2/3 仍是
+  `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+  负向版护栏完整跑完，无工具超时/无 SUMMARY 的情况。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛共享 `FilterGroup`：chevron 语义色/装饰化、`useId` 关联、常驻隐藏面板、
+  面板分组语义与既有焦点环保留；没有新增 API、数据源或功能，Tempo 兼容端点与
+  Go 后端未动，分区顺序、`defaultOpen`、badge、子组件 DOM 标记与顺序、
+  筛选条件写 URL/localStorage 的行为保持原样。
+- 既有文案（`筛选条件`/`高级条件`）、`filter-group`/`filter-group-body` data-slot、
+  共享 `ui/*` 组件，以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶，也没有改 `useDialogKeyboard`。
+- 118/119 批刚收敛的 `MetricNameCombobox`/`MetricVariableBar`、116/117 批的
+  TraceQL/Services 编辑未再改动；本批 24 态改动前后 `wide=0`、页面异常 0，
+  没有把「已经达标」写成修复证据。

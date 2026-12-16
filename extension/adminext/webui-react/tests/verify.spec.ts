@@ -1149,9 +1149,9 @@ test('Traces 左侧筛选栏：维度去重、搜索与点击即查', async ({ p
   await expect(page.locator('[data-slot="trace-facet"]')).toHaveCount(4);
 
   // 高级条件默认折叠，展开后才出现输入
-  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(0);
+  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toBeHidden();
   await groups.nth(1).getByRole('button').first().click();
-  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toHaveCount(1);
+  await expect(groups.nth(1).locator('[data-slot="filter-group-body"]')).toBeVisible();
 
   // 每个维度自带键入即过滤的搜索框
   const methodFacet = page.locator('[data-facet-key="http.method"]');
@@ -8990,4 +8990,154 @@ test('Metrics 临时筛选候选值忙碌态与添加回归', async ({ page }) =
   expect(s.hard).toEqual([]);
   expect(s.faint).toBe(0);
   await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+});
+
+/** 共享 FilterGroup 夹具：Traces/Logs/Metrics 三页的固定后端响应。 */
+async function mockFilterGroupSurfaces(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json',
+    body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"traces":[],"total":0}' });
+    if (u.pathname.includes('/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["GET","POST"]}' });
+  });
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/logs') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"logs":[],"total":0}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"totalCount":0}' });
+  });
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["metric-a","metric-b"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job","env"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: {},
+        values: [{ timeUnixMilli: String(now - 60000), value: 1 }, { timeUnixMilli: String(now), value: 2 }] },
+    ] }) });
+  });
+}
+const FILTER_GROUP_STATE = () => {
+  const groups = [...document.querySelectorAll('[data-slot="filter-group"]')];
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(groups.map(g => g.innerHTML).join('').match(hardRe) || [])],
+    faint: groups.reduce((n, g) => n + g.querySelectorAll('[class*="text-ink-faint"]').length, 0),
+    groups: groups.map(g => {
+      const btn = g.querySelector(':scope > button');
+      const body = g.querySelector('[data-slot="filter-group-body"]');
+      const chev = btn?.querySelector('i');
+      return { title: btn?.textContent?.trim().slice(0, 30), expanded: btn?.getAttribute('aria-expanded'),
+        controls: btn?.getAttribute('aria-controls'), id: btn?.id || null,
+        ring: btn?.className.includes('focus-visible:ring-primary-500'),
+        chevron: chev ? { cls: chev.className, hidden: chev.getAttribute('aria-hidden') } : null,
+        body: body ? { id: body.id, role: body.getAttribute('role'),
+          labelled: body.getAttribute('aria-labelledby'), hidden: body.hasAttribute('hidden') } : null,
+        exists: btn?.getAttribute('aria-controls')
+          ? !!document.getElementById(btn.getAttribute('aria-controls')) : null };
+    }),
+  };
+};
+
+/** 折叠分组：aria-controls 永远指向常驻面板，chevron 装饰化且达 AA，Enter 可展开。 */
+test('共享筛选分组折叠语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockFilterGroupSurfaces(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(2);
+      let s = await page.evaluate(FILTER_GROUP_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.groups.length).toBe(2);
+      expect(s.groups.every(g => g.ring && g.controls === g.body?.id && g.id === g.body?.labelled
+        && g.body?.role === 'group' && g.exists === true && g.chevron?.hidden === 'true'
+        && g.chevron.cls.includes('text-ink-muted'))).toBe(true);
+      expect(s.groups.map(g => g.expanded)).toEqual(['true', 'false']);
+      expect(s.groups.map(g => g.body?.hidden)).toEqual([false, true]);
+      await expect(page.locator('[data-slot="filter-group"]').nth(1).locator('[data-slot="filter-group-body"]')).toBeHidden();
+      const advanced = page.locator('[data-slot="filter-group"] > button').filter({ hasText: '高级条件' });
+      await advanced.focus();
+      await page.keyboard.press('Enter');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+      await expect(advanced).toBeFocused();
+      s = await page.evaluate(FILTER_GROUP_STATE);
+      expect(s.groups[1]?.body?.hidden).toBe(false);
+      expect(s.groups[1]?.exists).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 三处使用方：Traces/Logs/Metrics 的分组关联、语义色与几何一致。 */
+test('共享筛选分组三页复用一致性', async ({ page }) => {
+  await signIn(page);
+  await mockFilterGroupSurfaces(page);
+  const surfaces: [string, number][] = [
+    ['/ui/traces?service=svc-a&lookback=1h', 2],
+    ['/ui/logs', 1],
+    ['/ui/metrics?tab=query', 1],
+  ];
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const [url, count] of surfaces) {
+        await page.goto(url);
+        await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(count);
+        const s = await page.evaluate(FILTER_GROUP_STATE);
+        expect(s.hard, `hard ${url} dark=${dark} width=${width}`).toEqual([]);
+        expect(s.faint).toBe(0);
+        expect(s.groups.length).toBe(count);
+        expect(s.groups.every(g => g.expanded === (g.body?.hidden ? 'false' : 'true')
+          && g.exists === true && g.controls === g.body?.id && g.id === g.body?.labelled)).toBe(true);
+        expect(s.groups[0]?.expanded).toBe('true');
+        expect(s.sw).toBeLessThanOrEqual(width);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 全部折叠后 aria-controls 不悬空，面板隐藏且焦点环仍在。 */
+test('共享筛选分组全折叠态不留悬空引用', async ({ page }) => {
+  await signIn(page);
+  await mockFilterGroupSurfaces(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const url of ['/ui/traces?service=svc-a&lookback=1h', '/ui/logs', '/ui/metrics?tab=query']) {
+        await page.goto(url);
+        const buttons = page.locator('[data-slot="filter-group"] > button');
+        await expect(buttons.first()).toBeVisible();
+        const n = await buttons.count();
+        for (let i = 0; i < n; i++) {
+          const btn = buttons.nth(i);
+          if (await btn.getAttribute('aria-expanded') === 'true') await btn.click();
+        }
+        const s = await page.evaluate(FILTER_GROUP_STATE);
+        expect(s.groups.every(g => g.expanded === 'false' && g.body?.hidden === true
+          && g.exists === true && g.controls === g.body?.id && g.ring), `collapse ${url} dark=${dark} width=${width}`).toBe(true);
+        expect(s.hard).toEqual([]);
+        expect(s.faint).toBe(0);
+        expect(s.sw).toBeLessThanOrEqual(width);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
 });
