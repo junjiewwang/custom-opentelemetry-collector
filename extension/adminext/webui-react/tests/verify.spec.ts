@@ -10234,3 +10234,149 @@ test('Services 内联编辑慢设备语义与小字 AA 回归', async ({ page })
     }
   }
 });
+
+/** 共享 Tabs 状态：页签语义、装饰图标、焦点与几何。 */
+const TABS_STATE = () => {
+  const root = document.querySelector('[role="tablist"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element) => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const tabs = [...root.querySelectorAll('[role="tab"]')];
+  const rect = e => { const r = e.getBoundingClientRect();
+    return { l: Math.round(r.left), r: Math.round(r.right) }; };
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    label: root.getAttribute('aria-label'), overflowX: getComputedStyle(root).overflowX,
+    rect: rect(root),
+    iconsHidden: [...root.querySelectorAll('i')].every(e => e.getAttribute('aria-hidden') === 'true'),
+    icons: [...root.querySelectorAll('i')].map(e => ({ cls: e.className, hidden: e.getAttribute('aria-hidden') })),
+    tabs: tabs.map(e => ({ t: e.textContent?.trim(), id: e.id,
+      selected: e.getAttribute('aria-selected'), ti: e.getAttribute('tabindex'),
+      ring: (e.className || '').includes('focus-visible:ring-primary-500'),
+      ratio: ratio(e), rect: rect(e),
+      badge: (() => { const s = e.querySelector('span'); return s ? { t: s.textContent?.trim(), ratio: ratio(s) } : null; })() })),
+    active: { id: document.activeElement?.id, role: document.activeElement?.getAttribute('role') },
+  };
+};
+
+/** 打开四种形态的共享 Tabs；Tenants 形态在编辑弹层里。 */
+async function openTabsScope(page: Page, scope: 'compact' | 'ops' | 'metrics' | 'tenants') {
+  const label = { compact: 'Rule detail sections', ops: 'Ops config domains',
+    metrics: 'Metrics views', tenants: 'Tenant settings sections' }[scope];
+  const path = { compact: '/ui/instrumentation', ops: '/ui/ops-config',
+    metrics: '/ui/metrics', tenants: '/ui/tenants' }[scope];
+  await page.goto(path);
+  if (scope === 'tenants') await page.getByRole('button', { name: 'Edit' }).click();
+  const list = page.locator(`[role="tablist"][aria-label="${label}"]`);
+  await expect(list).toBeVisible({ timeout: 15_000 });
+  return list;
+}
+
+/** 非选中页签被聚焦时方向键相对焦点移动，而不是相对选中项跳错一格。 */
+test('共享 Tabs 非选中页签方向键相对焦点移动', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockTabsPages(page);
+  await page.route('**/api/v2/tenants**', route => route.fulfill({ status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ tenants: [
+      { id: 't-alpha', name: 'Alpha', status: 'active', created_at: '2026-01-01T00:00:00Z' }], total: 1 }) }));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const scope of ['compact', 'ops', 'metrics', 'tenants'] as const) {
+        const list = await openTabsScope(page, scope);
+        const tabs = list.getByRole('tab');
+        const n = await tabs.count();
+        let s = await page.evaluate(TABS_STATE);
+        const selIdx = s.tabs.findIndex(x => x.selected === 'true');
+        const targetIdx = (selIdx + 1) % n;
+        const expectIdx = (targetIdx + 1) % n;
+        await tabs.nth(targetIdx).evaluate(e => (e as HTMLElement).focus());
+        s = await page.evaluate(TABS_STATE);
+        expect(s.active?.id, `${scope} dark=${dark} width=${width} 聚焦起点`).toBe(s.tabs[targetIdx]?.id);
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(async () => (await page.evaluate(TABS_STATE)).tabs
+          .findIndex(x => x.selected === 'true'), { timeout: 8_000 }).toBe(expectIdx);
+        s = await page.evaluate(TABS_STATE);
+        expect(s.active?.id).toBe(s.tabs[expectIdx]?.id);
+        expect(s.tabs[expectIdx]?.ti).toBe('0');
+        expect(s.tabs.filter(x => x.ti === '0').length).toBe(1);
+      }
+    }
+  }
+});
+
+/** 装饰图标、焦点环、roving tabindex 与深浅 AA 不因键盘口径调整而退化。 */
+test('共享 Tabs 装饰图标、焦点环与深浅 AA 回归', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockTabsPages(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const scope of ['compact', 'ops', 'metrics'] as const) {
+        await openTabsScope(page, scope);
+        const s = await page.evaluate(TABS_STATE);
+        expect(s.hard, `${scope} dark=${dark} width=${width}`).toEqual([]);
+        expect(s.faint).toBe(0);
+        expect(s.iconsHidden).toBe(true);
+        if (scope === 'compact' || scope === 'metrics') expect(s.icons.length).toBeGreaterThan(0);
+        expect(s.tabs.length).toBeGreaterThanOrEqual(2);
+        expect(s.tabs.every(x => x.ring && x.id && (x.ratio ?? 0) >= 4.5
+          && (!x.badge || (x.badge.ratio ?? 0) >= 4.5))).toBe(true);
+        expect(s.tabs.filter(x => x.selected === 'true').length).toBe(1);
+        expect(s.tabs.filter(x => x.ti === '0').length).toBe(1);
+        expect(s.rect?.l).toBeGreaterThanOrEqual(0);
+        expect(s.rect?.r).toBeLessThanOrEqual(width);
+        expect(s.sw).toBeLessThanOrEqual(width);
+        if (scope === 'compact') expect(s.overflowX).toBe('auto');
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 慢设备下方向键/Home/End 仍自动激活并把焦点落到新页签。 */
+test('共享 Tabs 慢设备方向键与 Home/End 焦点收敛', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockTabsPages(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const scope of ['compact', 'ops', 'metrics'] as const) {
+        const list = await openTabsScope(page, scope);
+        const tabs = list.getByRole('tab');
+        const n = await tabs.count();
+        await tabs.nth(0).evaluate(e => (e as HTMLElement).focus());
+        for (const [k, expected] of [['ArrowRight', 1], ['End', n - 1], ['Home', 0], ['ArrowLeft', n - 1]] as const) {
+          await page.keyboard.press(k);
+          await expect.poll(async () => (await page.evaluate(TABS_STATE)).tabs
+            .findIndex(x => x.selected === 'true'), { timeout: 10_000 }).toBe(expected);
+          const s = await page.evaluate(TABS_STATE);
+          expect(s.active?.id, `${scope} ${k} dark=${dark} width=${width}`).toBe(s.tabs[expected]?.id);
+          expect(s.tabs.filter(x => x.ti === '0').length).toBe(1);
+        }
+      }
+    }
+  }
+});

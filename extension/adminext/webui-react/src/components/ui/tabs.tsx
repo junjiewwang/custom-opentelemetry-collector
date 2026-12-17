@@ -55,11 +55,15 @@ export function Tabs({
     cn(icon, variant === 'compact' ? 'text-[10px]' : 'mr-2');
 
   // APG tabs 的键盘子集：roving tabIndex + 方向键/Home/End 自动激活。
+  // 起点取「当前聚焦的页签」而非选中项：非选中页签被程序聚焦时，
+  // 方向键也应相对焦点移动，否则会按选中项索引跳错一格。
   const baseId = useId().replace(/:/g, '');
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (items.length === 0) return;
-    const index = items.findIndex(item => item.id === value);
+    const focused = (e.target as HTMLElement).closest('[role="tab"]');
+    const focusedIndex = focused ? items.findIndex(item => item.id === focused.id.replace(`${baseId}-tab-`, '')) : -1;
+    const index = focusedIndex >= 0 ? focusedIndex : items.findIndex(item => item.id === value);
     let next: number;
     switch (e.key) {
       case 'ArrowRight': next = (index + 1) % items.length; break;
@@ -72,7 +76,7 @@ export function Tabs({
     const item = items[next];
     if (!item) return;
     onChange(item.id);
-    requestAnimationFrame(() => tabRefs.current[item.id]?.focus());
+    tabRefs.current[item.id]?.focus();
   };
 
   return (
@@ -100,7 +104,7 @@ export function Tabs({
               isActive ? activeClass[variant] : inactiveClass[variant],
             )}
           >
-            {item.icon && <i className={iconClass(item.icon)} />}
+            {item.icon && <i aria-hidden="true" className={iconClass(item.icon)} />}
             {item.label}
             {typeof item.badge === 'number' && item.badge > 0 && (
               <span className={cn(

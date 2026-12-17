@@ -10112,3 +10112,146 @@ Ingress 抓到扰动入口/CSS/懒块与 126 批字节完全一致：
   `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
   按钮焦点环 56/56、非法标签播报与几何都达标，
   没有把「已经达标」写成修复证据。
+
+## 第一百二十八批：共享 Tabs 的方向键相对焦点、装饰图标与键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯全站共用的
+`src/components/ui/tabs.tsx`（`underline` / `segmented` / `compact` 三种形态，
+分别落在 Ops Config / Tenants 弹层、Metrics、Instrumentation 规则详情）。
+用 `/tmp/b133-audit.mjs` 在真实 Ingress 页面上跑 16 组
+（4 个使用点 × 深浅 × 390/1600，CDP `Emulation.setCPUThrottlingRate` 20× 限速），
+每组 8 次方向键/Home/End + 2 次「非选中页签起跳」，共 128 + 32 轮，
+并采集语义令牌/AA、`aria-selected`/roving tabindex、`aria-hidden`、
+焦点归属、徽标与页签几何。改动前发现：
+
+- `handleKeyDown` 的起点取**选中项** `items.findIndex(item => item.id === value)`，
+  而 APG tabs 的 roving tabindex 要求方向键相对**当前聚焦页签**移动；
+  把焦点程序化落在非选中页签后按 `ArrowRight`，实际选中
+  `(selected+1)%n`（恰好是刚聚焦那格），期望 `(focused+1)%n`。
+  4 个形态、16 组、32/32 轮全部复现跳错一格，与主题/视口无关。
+- 有图标的 compact 与 segmented 两个形态共 28 个 `<i>` 没有 `aria-hidden`，
+  8 组 `iconsHidden=false`；其余 8 组无图标（`every` 空集为真，未当达标证据）。
+- 键盘切换后的焦点靠 `requestAnimationFrame(() => tabRefs.current[item.id]?.focus())`
+  落地；页签不卸载，128 轮在 20× 限速下均正确，没有把它臆造成缺陷，
+  只是顺势去掉不必要的时序依赖。
+- 改动前后 `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  页签实测最低 4.55（浅）/6.96（深）、徽标 AA、焦点环、roving tabindex、
+  compact 的 `overflow-x-auto` 与 390px 几何都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/components/ui/tabs.tsx` 一个产品文件，3 处收敛：
+
+- `handleKeyDown` 先从 `e.target.closest('[role="tab"]')` 求聚焦页签索引
+  （按 `baseId` 前缀还原 item id），找不到才回退到选中项索引；
+  ArrowLeft/Right/Home/End 因此相对焦点移动，符合 APG roving tabindex 口径。
+- 键盘切换去掉 `requestAnimationFrame`，`onChange` 后直接
+  `tabRefs.current[item.id]?.focus()`；页签始终挂载，焦点在受控值更新前即落到目标。
+- 装饰图标补 `aria-hidden="true"`；`role="tablist"`/`aria-label`、
+  `role="tab"`/`aria-selected`/`tabIndex`、`useId` 生成 id、
+  `focus-visible` 环、三种形态的样式与徽标语义色一律不动。
+- 边界如实说明：这 4 个使用点没有同 id 的 `role="tabpanel"` 可关联，
+  本批**没有**凭空补 `aria-controls`（会制造悬空引用），也没有改默认
+  `ariaLabel='Sections'` 或既有英文文案。
+
+测试侧新增 3 个 Playwright 用例（共 254 个）：非选中页签方向键相对焦点移动
+（4 形态 × 深浅 × 390/1600）、装饰图标/焦点环/深浅 AA 回归、
+20× 限速下方向键与 Home/End 焦点收敛；新增 `TABS_STATE` 状态提取与
+`openTabsScope` 夹具打开器，复用既有 `mockTabsPages`、`TAB_CONTRAST`
+与 `STATE_CONTRAST`，并把多形态用例超时显式设为 180s（不是放宽产品断言）。
+
+### 验证证据
+
+- 审计改动后 16 组、128 键盘轮 **0 失败**（改动前也 0），
+  32 轮「非选中页签起跳」由 **32/32 失败 → 0 失败**；
+  28 个图标全部 `aria-hidden="true"`，8 组 `iconsHidden=false` → 0；
+  `hard/faint/bad/wide/errors` 全为 0，页签最低 4.55、徽标 8 个形态实例保持 AA。
+- `/tmp/b133-verify.mjs` 自建护栏 **208/208**：16 组 ×
+  （基线语义/AA/几何 + 图标装饰化 + 8 项键盘循环 + 2 项非选中起跳 + 收尾几何/AA），
+  全部在 20× 限速下执行。
+- Ingress 正向部署字节：入口 HTML `26791b36…`、入口 `index--Suqb5lC.js`
+  `0d662787…`、`index-CmUi4SUe.css` `bf309c82…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、
+  `MetricsPage-Bi0zNL6n.js` `7f62d74b…`、`TracesPage-BEwUi1QY.js`
+  `25269520…`、`LogsPage-O2Jwhi7j.js` `6e8d1989…` 与两个共享 `index-*.js`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（54 个，扰动前串行跑完，除已知抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124。
+- 定向 3 例 **3 passed**（1.3m）；全量 `npm run test:e2e` **254/254**；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 127 批实现
+（保留新增 3 个用例与 `TABS_STATE`/`openTabsScope`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 127 批字节完全一致：
+
+- 扰动入口 `index-kUNgKmYC.js`（`42fb03e9…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 127 批正向字节相同；入口 HTML `e695cd5b…` 与 Ingress 取回一致，
+  本地 `dist` 的入口/CSS/`MetricsPage-C4tggqCP.js` 懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **168/208（40 FAIL，有完整 SUMMARY）**：16 组 × 2 轮
+  「非选中页签起跳」共 32 项全红（`sIdx` 停在 targetIdx 而非 expectIdx），
+  另 8 项 `图标装饰化` 全红（compact/metrics 共 8 组 `iconsHidden=false`）。
+  其余 168 项 PASS 都是扰动版本来就满足的既有能力（基线语义/AA/几何、
+  128 轮方向键/Home/End、roving tabindex、徽标对比度与收尾几何），
+  未当作修复证据；也如实说明 **rAF 焦点在扰动版仍正常**，本批不是修焦点竞态。
+- 定向 e2e **2 failed / 1 passed**：相对焦点例在
+  `expect.poll(...).toBe(expectIdx)` 处 `Expected: 2 / Received: 1` 失败，
+  图标/环例在 `expect(s.iconsHidden).toBe(true)` 失败；
+  「慢设备方向键与 Home/End 焦点收敛」本就是防退化用例，扰动版仍 1 passed，
+  如实记录，没有硬凑「3 例全红」。
+- 恢复后严格重建/重新部署，入口 HTML `26791b36…`、入口 `index--Suqb5lC.js`
+  `0d662787…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  三个懒块 sha256 全部与正向一致。
+- 恢复后护栏 **208/208**、干净全量 Playwright **254/254**（12.6m），
+  Ingress 200、pod 就绪；本批扰动/恢复没有出现导航超时抖动，
+  未按惯例虚构复跑步骤。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计夹具首版自造 `CONFIRM_RULE` 字段（`id/name` 等），
+  compact 形态的规则详情 tablist 根本没渲染，`waitFor` 15s 超时；
+  换成测试里既有的 `CONFIRM_RULE`/`TABS_CONFIG` 精确形状后 16 组齐全。
+- 护栏 `CONTRAST` 首版又少写一个 `)`（`roots.flatMap(...)` 未闭合），
+  `page.evaluate` 报 `SyntaxError`；补上后口径正确，产品断言未放宽。
+- 首版审计只跑方向键/Home/End（128 轮全绿），看不出键盘缺陷；
+  补「程序化聚焦非选中页签再 ArrowRight」的 32 轮探针后，
+  才拿到 32/32 稳定复现的跳错一格证据，没有把「全绿」当成没问题。
+- 也测了「按下一键后立刻读 active」的同步焦点探针，128 轮 0 失败，
+  因此**没有**把「rAF 慢」写成缺陷；去掉 rAF 只是去掉不必要的时序依赖，
+  修复证据只取相对焦点的 32 轮探针与 28 个装饰图标。
+- 检查部署字节时一度沿用上一批的 `MetricsPage-C4tggqCP.js` 等懒块名，
+  Ingress 返回 SPA 回退被误记成 DIFF；改为从当前 `dist/assets` 实际文件名
+  逐一比对后 10 项 sha256 全部相等。
+- 54 个历史护栏里 `b82` 的 `/logs` 无计数节点抖动仍是 **2/3**，
+  单独复跑仍 2/3，失败项是该节点 `ratio=0`（节点缺失），
+  与本批 Tabs 改动无关，如实保留，未改产品/护栏口径。
+- 54 个历史护栏串行转后台执行、核对 54 行后才开始扰动；
+  定向 3 例与全量 254 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛共享 Tabs 的方向键相对焦点口径、装饰图标与不必要的 rAF 依赖；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `role="tablist"`/`aria-label`、`role="tab"`/`aria-selected`/`tabIndex`、
+  `useId` 生成 id、`focus-visible` 环、三种形态样式、徽标语义色、
+  默认 `ariaLabel='Sections'` 与既有英文文案保持原样。
+- 4 个使用点没有同 id 的 `role="tabpanel"`，本批没有凭空补 `aria-controls`
+  制造悬空引用；127 批 Services 焦点竞态、126 批 Metrics 面板编辑器、
+  125 批页头时间与刷新操作区未再改动。
+- 本批 16 组改动前后 `hard=0`、`faint=0`、低对比 0、`wide=0`、
+  页面异常 0，页签最低 4.55/6.96、徽标 AA、焦点环、roving tabindex、
+  compact 的 `overflow-x-auto` 与 390px 几何都达标，
+  没有把「已经达标」写成修复证据。
