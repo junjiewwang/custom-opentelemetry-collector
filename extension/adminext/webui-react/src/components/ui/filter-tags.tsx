@@ -8,6 +8,7 @@
  * 无条件时返回 null，不影响既有页面骨架与视觉基线。
  */
 
+import { useEffect, useRef } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface FilterTagItem {
@@ -27,14 +28,43 @@ export interface FilterTagsProps {
 }
 
 export function FilterTags({ tags, onRemove, onClear, className, label = '筛选条件' }: FilterTagsProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<number | null>(null);
+
+  // 等调用方提交新的 tags 后再找目标按钮，避免在旧 DOM 上聚焦一个随即被卸载的节点。
+  useEffect(() => {
+    if (pendingFocus.current === null) return;
+    const index = pendingFocus.current;
+    pendingFocus.current = null;
+    const root = rootRef.current;
+    if (!root) return;
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-slot="filter-tag-remove"]')];
+    const next = buttons[Math.min(index, buttons.length - 1)]
+      ?? root.querySelector<HTMLButtonElement>('[data-slot="filter-tags-clear"]');
+    next?.focus();
+  }, [tags]);
+
   if (tags.length === 0) return null;
+
+  // 单删后该按钮自身消失，把焦点交给同位置的下一个 chip（或最后一个），
+  // 键盘用户不必从页面开头重新 Tab。清空后整个汇总区消失，按既有边界交给调用方。
+  const removeAt = (key: string, index: number) => {
+    pendingFocus.current = index;
+    onRemove(key);
+  };
+
   return (
     <div
+      ref={rootRef}
       data-slot="filter-tags"
+      role="group"
+      aria-label={label}
+      aria-live="polite"
+      aria-atomic="false"
       className={cn('flex flex-wrap items-center gap-2', className)}
     >
       <span className="text-xs text-ink-muted whitespace-nowrap">{label}</span>
-      {tags.map(tag => (
+      {tags.map((tag, index) => (
         <span
           key={tag.key}
           data-slot="filter-tag"
@@ -47,10 +77,10 @@ export function FilterTags({ tags, onRemove, onClear, className, label = '筛选
             type="button"
             data-slot="filter-tag-remove"
             aria-label={`移除筛选 ${tag.label}`}
-            onClick={() => onRemove(tag.key)}
+            onClick={() => removeAt(tag.key, index)}
             className="ml-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
-            <i className="fas fa-times text-[10px]" />
+            <i aria-hidden="true" className="fas fa-times text-[10px]" />
           </button>
         </span>
       ))}

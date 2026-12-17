@@ -9307,3 +9307,107 @@ tenants-create/tenants-edit/tenants-disabled/tenants-enabled/ops-idle/ops-focus 
   本批没有引入新色阶。
 - 120 批共享筛选分组、118/119 批 Metrics 组合框/变量栏未再改动；
   本批 24 态改动前后 `wide=0`、页面异常 0，没有把「已经达标」写成修复证据。
+
+## 第一百二十二批：筛选回显 chip 与列设置的关联语义和键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批选 Traces/Logs 顶部查询栏同一结果控件族里的
+`src/components/ui/filter-tags.tsx`（生效条件回显 chip）与
+`src/components/ui/column-setting.tsx`（列设置弹层）。85/106 批曾收敛过小字、
+点击目标与弹层 ARIA，但单删后的键盘落点、装饰图标和折叠态关联没有量过。
+在真实 Ingress 用受控 traces/logs 夹具跑 `/tmp/b127-audit.mjs`：深浅色 × 390/1600 ×
+traces-tags/traces-tags-remove/traces-tags-clear/traces-columns/traces-columns-escape/
+logs-tags 共 24 态，按视口量计算色、对比度、ARIA、焦点与几何。改动前的证据：
+
+- 列设置触发按钮在**折叠态仍带** `aria-controls="_r_8_"`，而面板按需挂载：
+  20 个折叠态 `exists:false`（悬空引用），只有展开的 4 态 `exists:true`。
+- 筛选回显容器无 `role`/`aria-label`/`aria-live`；4 个 chip 的删除图标
+  `<i>` 无 `aria-hidden`；单删后焦点落到 `<body>`（`active.slot=null`），
+  键盘用户要从页面开头重新 Tab；清空后整组消失也按既有边界没有焦点目标。
+- `hard=0`、`faint=0`、低对比项 0、`wide=0`、页面异常 0（85 批小字基线保持），
+  删除按钮与「清空筛选」的焦点环、必选列 `disabled` 与 `accent-primary-600` 已到位。
+
+### 改动
+
+- `src/components/ui/column-setting.tsx`：`aria-controls` 改为仅在展开时给出
+  （`open ? panelId : undefined`），折叠态不再指向不存在的面板；保留 106 批的
+  `useId`/`role="group"`/`aria-label="列设置选项"`/Escape 焦点归还与面板按需挂载，
+  不改变既有 DOM 契约。
+- `src/components/ui/filter-tags.tsx`：容器补
+  `role="group" aria-label={label}` + `aria-live="polite" aria-atomic="false"`，
+  删除图标 `aria-hidden="true"`；单删用 `useRef` 记住位置、`useEffect([tags])`
+  在调用方提交新列表后把焦点交给同位置的下一个 chip（或最后一个）的删除按钮，
+  不再在旧 DOM 上聚焦即将卸载的节点。无条件时仍 `return null`，
+  清空后整组消失的边界保持原样。
+- `tests/verify.spec.ts`：新增 3 例（共享筛选回显分组语义与单删焦点、
+  共享列设置折叠关联与 Escape 焦点归还、Logs 筛选回显复用与清空回归），
+  共 **236** 例；配套 `mockResultControls`/`RESULT_CONTROL_STATE` 独立夹具。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向两次（含焦点归还修正）、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-CZwQ_Zp2.js`（`f70903fc…`）+ `index-CmUi4SUe.css`（`bf309c82…`）、入口 HTML `68a23e9b…`；懒块 `filter-tags-DCcz8iiN.js`（`3931a846…`）与 `TracesPage-CRGG8krN.js`（`c4e6db15…`）都与 Ingress 取回逐字节 sha256 一致；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard=0`、`faint=0`、低对比 0、`errors=0`、`wide=0`；折叠态 `aria-controls` 由 `_r_8_`/`exists:false` 改为 `null`/无悬空引用，展开态仍 `exists:true` 且 `controls===panel.id`；回显容器 `role=group`/`aria-label=生效条件`/`aria-live=polite`，4 个删除图标 `aria-hidden=true`；`traces-tags-remove` 态焦点由 BODY 变为下一个 chip 的 `移除筛选 Min Duration` |
+| Playwright（Ingress） | **236/236 通过**（233 + 新增 3 例），既有生效条件回显与单删重查、列设置持久化、Traces/Logs 三段式布局等用例未退化；恢复后全量再跑仍 236/236 |
+| 真实页面护栏 `/tmp/b127-verify.mjs` | **108/108**：深浅色 × 390/1600 × 6 态共 24 组，每组 4 项基线（令牌/AA、几何、筛选回显语义、列设置关联）+ 单删焦点归还、列设置触发按钮焦点断言 |
+| 回归护栏（48 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 **2/3（`/logs` 既有数据抖动）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132 |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 121 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 121 批字节一致：
+
+- 扰动入口 `index-CpzZte9H.js`（`21e2ade8…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 121 批正向字节完全相同；入口 HTML `371a5605…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **72/108（36 FAIL，有完整 SUMMARY）**：折叠态 `aria-controls="_r_8_"`
+  但 `exists:false`（悬空引用）；回显容器 `role/label/live/atomic` 全空、
+  删除图标 `aria-hidden=null`；单删后 `active.slot` 仍不是
+  `filter-tag-remove`。72 项 PASS 都是扰动版本来就满足的既有能力
+  （令牌/AA、几何、删除按钮焦点环、展开态列设置关联等），未当作修复证据。
+- 定向 e2e **3 failed**：筛选回显（`role`/`aria-hidden` 断言）、列设置折叠关联
+  （`toBeNull` 失败）、Logs 复用（分组语义）。
+- 恢复后入口/CSS/HTML 与两个懒块 sha256 全部与正向一致，护栏 **108/108**、
+  Playwright **236/236**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计脚本首版 `traces-columns` 定位不到列设置：夹具返回空 traces，
+  结果工具栏不渲染；补一条最小 trace 后 24 态完整跑完。
+- **护栏/审计正向暴露了一个真实产品缺陷**：单删焦点归还首版用
+  `requestAnimationFrame` 直接在 `onRemove` 后聚焦，跑在 React 提交之前，
+  聚焦的是即将卸载的旧按钮，`active` 仍是 BODY。改成 `useRef` 记位置 +
+  `useEffect([tags])` 在调用方提交后再聚焦，严格重建/重新部署后
+  `active.slot=filter-tag-remove`，这一版没有放宽断言。
+- 护栏 `CONTRAST` 首版少写一个 `)`（`roots.flatMap(...)` 未闭合），
+  `page.evaluate` 报 `SyntaxError`、0 项结果；修正后 108/108，
+  无 SUMMARY 的版本未计入证据。
+- 48 个历史护栏串行转后台执行、核对 48 行后才开始扰动；`b82` 本轮 2/3 仍是
+  `/logs` 无日志时计数节点不渲染的既有环境抖动，`b95` 本轮 7/7。
+  负向版护栏与定向 e2e 都完整跑完，无工具超时/无 SUMMARY 的情况。
+- `filter-tags` 是 Vite 拆出的独立懒块，部署证据同时核对
+  `filter-tags-DCcz8iiN.js` 与 `TracesPage-CRGG8krN.js`，没有只凭入口 JS 断言。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛这两个结果控件：折叠态关联语义、回显分组/播报、装饰图标、
+  单删焦点归还；没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  chip 文案与顺序、`data-filter-key`、URL 参数同步与单删后重新查询、
+  列设置必选列/勾选持久化/Escape 关闭行为保持原样。
+- 既有英文/中文文案、可访问名、`data-slot` 与共享 `Modal`/`useDialogKeyboard`/
+  `ui/*` 其余组件，以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶。清空筛选后整组消失、焦点交还调用方仍是明确边界。
+- 120/121 批共享筛选分组与表单原语未再改动；本批 24 态改动前后 `wide=0`、
+  页面异常 0、低对比 0，没有把「已经达标」写成修复证据。

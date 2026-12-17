@@ -9294,3 +9294,158 @@ test('租户弹层深色小字与表单键盘回归', async ({ page }) => {
     }
   }
 });
+
+/** 结果控件夹具：Traces/Logs 的受控筛选与结果响应。 */
+async function mockResultControls(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ traces: [{
+        traceId: 'abcdef1234567890abcdef1234567890', durationNano: '1000000', spanCount: 2,
+        serviceCount: 1, rootServiceName: 'svc-a', rootSpanName: '/v1/traces', spans: [] }], total: 1 }) });
+    if (u.pathname.includes('/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["GET","POST"]}' });
+  });
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"totalCount":0}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"logs":[],"total":0}' });
+  });
+}
+const RESULT_CONTROL_STATE = () => {
+  const bar = document.querySelector('[data-slot="trace-query-bar"]')
+    || document.querySelector('[data-slot="log-query-bar"]');
+  const cs = document.querySelector('[data-slot="column-setting"]');
+  const tagsRoot = bar?.querySelector('[data-slot="filter-tags"]');
+  const chips = [...(tagsRoot?.querySelectorAll('[data-slot="filter-tag"]') || [])];
+  const toggle = cs?.querySelector('button[aria-label="列设置"]');
+  const panel = cs?.querySelector('[data-slot="column-setting-panel"]');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(((bar?.innerHTML || '') + (cs?.innerHTML || '')).match(hardRe) || [])],
+    tags: tagsRoot ? { role: tagsRoot.getAttribute('role'), label: tagsRoot.getAttribute('aria-label'),
+      live: tagsRoot.getAttribute('aria-live'), atomic: tagsRoot.getAttribute('aria-atomic'),
+      count: chips.length, keys: chips.map(e => e.getAttribute('data-filter-key')),
+      icons: chips.map(e => e.querySelector('[data-slot="filter-tag-remove"] i')?.getAttribute('aria-hidden')),
+      removeLabels: chips.map(e => e.querySelector('[data-slot="filter-tag-remove"]')?.getAttribute('aria-label')) } : null,
+    clear: tagsRoot?.querySelector('[data-slot="filter-tags-clear"]')?.className || null,
+    setting: cs ? { expanded: toggle?.getAttribute('aria-expanded'),
+      controls: toggle?.getAttribute('aria-controls'),
+      exists: toggle?.getAttribute('aria-controls')
+        ? !!document.getElementById(toggle.getAttribute('aria-controls')) : null,
+      panel: panel ? { id: panel.id, role: panel.getAttribute('role'),
+        label: panel.getAttribute('aria-label'), disabled: panel.querySelectorAll('input[disabled]').length,
+        checks: panel.querySelectorAll('input[type="checkbox"]').length } : null } : null,
+    active: { slot: document.activeElement?.getAttribute('data-slot'),
+      label: document.activeElement?.getAttribute('aria-label') },
+  };
+};
+
+/** 筛选回显：分组语义、装饰图标与单删后焦点归还。 */
+test('共享筛选回显分组语义与单删焦点', async ({ page }) => {
+  await signIn(page);
+  await mockResultControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&operation=GET%2Fx&tags=%7B%22k%22%3A%22v%22%7D&minDuration=100ms&lookback=1h');
+      await expect(page.locator('[data-slot="filter-tag"]')).toHaveCount(4);
+      let s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.tags?.role).toBe('group');
+      expect(s.tags?.label).toBe('生效条件');
+      expect(s.tags?.live).toBe('polite');
+      expect(s.tags?.atomic).toBe('false');
+      expect(s.tags?.icons.every(x => x === 'true')).toBe(true);
+      expect(s.tags?.removeLabels.every(x => x?.startsWith('移除筛选'))).toBe(true);
+      expect(s.clear).toContain('focus-visible:ring-primary-500');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-filter-key="tags"] [data-slot="filter-tag-remove"]').click();
+      await expect(page.locator('[data-filter-key="tags"]')).toHaveCount(0);
+      await expect.poll(async () => (await page.evaluate(RESULT_CONTROL_STATE)).active.label,
+        { timeout: 5_000 }).toBe('移除筛选 Min Duration');
+      s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.tags?.count).toBe(3);
+      expect(s.hard).toEqual([]);
+    }
+  }
+});
+
+/** 列设置：折叠时无悬空引用、展开时面板关联、Escape 归还焦点。 */
+test('共享列设置折叠关联与 Escape 焦点归还', async ({ page }) => {
+  await signIn(page);
+  await mockResultControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      const toggle = page.locator('[data-slot="column-setting"] button[aria-label="列设置"]');
+      await expect(toggle).toBeVisible();
+      let s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.setting?.expanded).toBe('false');
+      expect(s.setting?.controls).toBeNull();
+      expect(s.setting?.exists).toBeNull();
+      expect(s.setting?.panel).toBeNull();
+      await toggle.click();
+      s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.setting?.expanded).toBe('true');
+      expect(s.setting?.exists).toBe(true);
+      expect(s.setting?.controls).toBe(s.setting?.panel?.id);
+      expect(s.setting?.panel?.role).toBe('group');
+      expect(s.setting?.panel?.label).toBe('列设置选项');
+      expect(s.setting?.panel?.disabled).toBe(1);
+      expect(s.setting?.panel?.checks).toBeGreaterThanOrEqual(4);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(toggle).toBeFocused();
+      s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.setting?.controls).toBeNull();
+      expect(s.setting?.panel).toBeNull();
+    }
+  }
+});
+
+/** Logs 侧复用：4 个条件、单删与清空后 URL/对比度回归。 */
+test('Logs 筛选回显复用与清空回归', async ({ page }) => {
+  await signIn(page);
+  await mockResultControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/logs?service=svc-a&query=boom&severity=ERROR&traceId=abc123');
+      await expect(page.locator('[data-slot="filter-tag"]')).toHaveCount(4);
+      let s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.tags?.role).toBe('group');
+      expect(s.tags?.keys).toEqual(['query', 'service', 'severity', 'traceId']);
+      expect(s.tags?.icons.every(x => x === 'true')).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-filter-key="severity"] [data-slot="filter-tag-remove"]').click();
+      await expect(page).not.toHaveURL(/severity=/);
+      await expect.poll(async () => (await page.evaluate(RESULT_CONTROL_STATE)).active.label,
+        { timeout: 5_000 }).toBe('移除筛选 Trace ID');
+      s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.tags?.count).toBe(3);
+      await page.locator('[data-slot="filter-tags-clear"]').click();
+      await expect(page.locator('[data-slot="filter-tags"]')).toHaveCount(0);
+      s = await page.evaluate(RESULT_CONTROL_STATE);
+      expect(s.tags).toBeNull();
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});

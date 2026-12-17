@@ -64,7 +64,7 @@ export function ColumnSetting({ options, selected, onChange, className, placemen
         aria-label="列设置"
         title="列设置"
         aria-expanded={open}
-        aria-controls={panelId}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(o => !o)}
         className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-line rounded-lg bg-surface hover:bg-canvas transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
