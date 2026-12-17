@@ -9769,3 +9769,169 @@ test('共享时间范围控件自定义范围校验与确认', async ({ page }) 
     }
   }
 });
+
+/** 页头时间/刷新操作区状态：分组、播报、焦点环与几何。 */
+const PAGE_TIME_STATE = () => {
+  const root = document.querySelector('[data-slot="page-time-controls"]');
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const rect = (e: Element | null | undefined) => { if (!e) return null;
+    const r = e.getBoundingClientRect();
+    return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) }; };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const sel = root?.querySelector('select[aria-label="自动刷新间隔"]');
+  const refresh = root?.querySelector('[aria-label="Refresh"]');
+  const live = root?.querySelector('[role="status"]');
+  const trigger = document.querySelector('[data-slot="time-range-control"]');
+  const pop = document.querySelector('#time-range-popover');
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set((root?.outerHTML || '').match(hardRe) || [])],
+    faint: root?.querySelectorAll('[class*="text-ink-faint"]').length || 0,
+    root: root ? { role: root.getAttribute('role'), label: root.getAttribute('aria-label'),
+      rect: rect(root), sw: root.scrollWidth, cw: root.clientWidth,
+      children: [...root.children].map(e => ({ tag: e.tagName, label: e.getAttribute('aria-label'), rect: rect(e) })) } : null,
+    select: sel ? { label: sel.getAttribute('aria-label'), value: (sel as HTMLSelectElement).value,
+      described: sel.getAttribute('aria-describedby'), cls: sel.className,
+      ring: sel.className.includes('focus-visible:ring-primary-500'),
+      outlineNone: sel.className.includes('focus-visible:outline-none'),
+      border: sel.className.includes('focus-visible:border-primary-400'),
+      fv: sel.matches(':focus-visible'), shadow: getComputedStyle(sel).boxShadow,
+      ratio: ratio(sel), options: [...(sel as HTMLSelectElement).options].map(o => o.textContent?.trim()) } : null,
+    refresh: refresh ? { cls: refresh.className, label: refresh.getAttribute('aria-label'),
+      hovered: refresh.matches(':hover'), ratio: ratio(refresh),
+      iconHidden: refresh.querySelector('i')?.getAttribute('aria-hidden') } : null,
+    live: live ? { id: live.id, role: live.getAttribute('role'), announce: live.getAttribute('aria-live'),
+      atomic: live.getAttribute('aria-atomic'), text: live.textContent?.trim(), cls: live.className,
+      srOnly: live.className.includes('sr-only'), ratio: ratio(live), rect: rect(live),
+      exists: !!document.getElementById(live.id),
+      iconHidden: live.querySelector('i')?.getAttribute('aria-hidden') ?? null } : null,
+    time: { trigger: trigger ? { expanded: trigger.getAttribute('aria-expanded'),
+      controls: trigger.getAttribute('aria-controls') } : null,
+      popover: pop ? { role: pop.getAttribute('role'), rect: rect(pop) } : null },
+    active: { tag: document.activeElement?.tagName, slot: document.activeElement?.getAttribute('data-slot') },
+  };
+};
+
+/** 自动刷新开关的播报/分组语义与逐视口几何。 */
+test('共享页头自动刷新播报与操作区分组语义', async ({ page }) => {
+  await signIn(page);
+  await mockHeaderControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/dashboard');
+      const root = page.locator('[data-slot="page-time-controls"]');
+      await expect(root).toBeVisible();
+      let s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.root?.role).toBe('group');
+      expect(s.root?.label).toBe('页面时间与刷新操作');
+      expect(s.root?.children.at(-1)?.label).toBe('Refresh');
+      expect(s.select?.options.length).toBe(6);
+      expect(s.select?.ring && s.select.outlineNone && s.select.border).toBe(true);
+      expect(s.select?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.live?.role).toBe('status');
+      expect(s.live?.announce).toBe('polite');
+      expect(s.live?.atomic).toBe('true');
+      expect(s.live?.exists).toBe(true);
+      expect(s.live?.text).toBe('自动刷新已开启，30s');
+      expect(s.select?.described).toBe(s.live?.id);
+      expect(s.live?.iconHidden).toBe('true');
+      expect(s.live?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.root?.sw).toBeLessThanOrEqual(s.root?.cw!);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('select[aria-label="自动刷新间隔"]').selectOption('off');
+      s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.live?.text).toBe('自动刷新已关闭');
+      expect(s.live?.srOnly).toBe(true);
+      expect(s.select?.described).toBeNull();
+      expect(s.root?.sw).toBeLessThanOrEqual(s.root?.cw!);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('select[aria-label="自动刷新间隔"]').selectOption('5s');
+      s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.live?.text).toBe('自动刷新已开启，5s');
+      expect(s.live?.srOnly).toBe(false);
+      expect(s.select?.described).toBe(s.live?.id);
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 自动刷新选择的键盘焦点环、刷新 hover 与小字 AA。 */
+test('共享页头自动刷新键盘焦点环与刷新 hover', async ({ page }) => {
+  await signIn(page);
+  await mockHeaderControls(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/dashboard');
+      await page.locator('body').click({ position: { x: 2, y: 2 } });
+      for (let i = 0; i < 30; i++) {
+        await page.keyboard.press('Tab');
+        if (await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === '自动刷新间隔')) break;
+      }
+      let s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.select?.fv).toBe(true);
+      expect(s.select?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.hard).toEqual([]);
+      await page.locator('[aria-label="Refresh"]').hover();
+      s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.refresh?.hovered).toBe(true);
+      expect(s.refresh?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.refresh?.iconHidden).toBe('true');
+      expect(s.live?.ratio).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 时间弹层与自动刷新共存，跨页复用与 Escape 归还焦点。 */
+test('共享页头时间弹层与自动刷新播报共存', async ({ page }) => {
+  await signIn(page);
+  await mockHeaderControls(page, { traces: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      await page.locator('select[aria-label="自动刷新间隔"]').selectOption('10s');
+      let s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.root?.role).toBe('group');
+      expect(s.live?.text).toBe('自动刷新已开启，10s');
+      expect(s.select?.described).toBe(s.live?.id);
+      await page.locator('[data-slot="time-range-control"]').click();
+      await expect(page.locator('#time-range-popover')).toBeVisible();
+      s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.time.trigger?.expanded).toBe('true');
+      expect(s.time.trigger?.controls).toBe('time-range-popover');
+      expect(s.time.popover?.role).toBe('dialog');
+      expect(s.time.popover?.rect?.l).toBeGreaterThanOrEqual(0);
+      expect(s.time.popover?.rect?.r).toBeLessThanOrEqual(width);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#time-range-popover')).toHaveCount(0);
+      await expect(page.locator('[data-slot="time-range-control"]')).toBeFocused();
+      s = await page.evaluate(PAGE_TIME_STATE);
+      expect(s.time.trigger?.expanded).toBe('false');
+      expect(s.live?.text).toBe('自动刷新已开启，10s');
+      expect(s.hard).toEqual([]);
+    }
+  }
+});

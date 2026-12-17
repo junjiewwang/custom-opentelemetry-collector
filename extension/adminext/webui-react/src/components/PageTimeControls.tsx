@@ -8,6 +8,7 @@
  * 自动刷新复用与 Metrics 页相同的 RefreshInterval 语义（默认关闭）。
  */
 
+import { useId } from 'react';
 import type { ReactNode } from 'react';
 import TimeRangeControl from '@/components/TimeRangeControl';
 import { REFRESH_OPTIONS } from '@/features/metrics/hooks/useAutoRefresh';
@@ -30,25 +31,33 @@ export function PageTimeControls({
   value, onChange, onRefresh, refreshInterval = 'off', onRefreshIntervalChange, leading, className,
 }: PageTimeControlsProps) {
   const refreshing = refreshInterval !== 'off';
+  const statusId = useId();
   return (
-    <div data-slot="page-time-controls" className={cn('flex flex-wrap items-center justify-end gap-2', className)}>
+    <div data-slot="page-time-controls" role="group" aria-label="页面时间与刷新操作"
+      className={cn('flex flex-wrap items-center justify-end gap-2', className)}>
       {leading}
       <div className="w-full min-w-0 md:w-56 md:flex-shrink-0">
         <TimeRangeControl value={value} onChange={onChange} />
       </div>
       {onRefreshIntervalChange && (
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          {refreshing && (
-            <span className="text-xs text-ink-muted whitespace-nowrap">
-              <i aria-hidden="true" className="fas fa-sync-alt fa-spin mr-1 text-primary-500" />
-              {refreshInterval}
-            </span>
-          )}
+          {/* 始终挂载的播报区：开/关与间隔变化都可读，关闭时用 sr-only 保持可见布局不变。 */}
+          <span id={statusId} role="status" aria-live="polite" aria-atomic="true"
+            className={refreshing ? 'text-xs text-ink-muted whitespace-nowrap' : 'sr-only'}>
+            {refreshing ? (
+              <>
+                <i aria-hidden="true" className="fas fa-sync-alt fa-spin mr-1 text-primary-500" />
+                <span className="sr-only">自动刷新已开启，</span>
+                {refreshInterval}
+              </>
+            ) : '自动刷新已关闭'}
+          </span>
           <select
             aria-label="自动刷新间隔"
+            aria-describedby={refreshing ? statusId : undefined}
             value={refreshInterval}
             onChange={e => onRefreshIntervalChange(e.target.value as RefreshInterval)}
-            className="px-2 py-2 bg-canvas border border-line rounded-lg text-xs text-ink-soft focus:ring-2 focus:ring-primary-500"
+            className="px-2 py-2 bg-canvas border border-line rounded-lg text-xs text-ink-soft focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             {REFRESH_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>

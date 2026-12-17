@@ -9663,3 +9663,149 @@ Ingress 抓到扰动入口/CSS 与 123 批字节一致：
 - 123 批 Logs Severity 与结果行、122 批筛选回显/列设置、
   120/121 批共享分组与表单原语未再改动；本批 24 态改动前后
   `wide=0`、页面异常 0、几何与徽标 AA 达标，没有把「已经达标」写成修复证据。
+
+## 第一百二十五批：页头时间与刷新操作区的播报、分组与键盘收敛
+
+### 起因
+
+承接 124 批共享时间范围控件的精细打磨，本批只看它外层那一个功能：
+`src/components/PageTimeControls.tsx`（页头右上角「辅助项 → 时间选择 → 自动刷新 → 刷新按钮」操作区，
+Dashboard / Traces / Metrics / Logs 四页复用）。用 `/tmp/b130-audit.mjs` 在真实 Ingress 页面上跑
+36 态（浅/深 × 390/1600 × `idle/auto/off/popover/refresh/focus/mouse-focus/auto-open`
+共 8 态 + Traces 跨页 1 态），受控 apps、概览、磁盘用量与 Traces 夹具，
+采集播报区/分组语义、`aria-describedby` 可解析性、`:focus-visible` 与 box-shadow、
+最近不透明祖先口径的实测对比度、弹层与操作区几何、焦点归属。改动前发现：
+
+- 自动刷新状态只是一段 `text-xs text-ink-muted` 小字（如 `30s` / `5s`），
+  36 态里 `role="status"` / `aria-live` **一个都没有**：开启、关闭、切换间隔
+  辅助技术完全收不到播报，且文本脱离「自动刷新间隔」标签后语义不明；
+  关闭时节点直接卸载，更不会有「已关闭」的提示。
+- `data-slot="page-time-controls"` 容器没有 `role`/可访问名，
+  四个并列操作（应用筛选、时间、间隔、刷新）在辅助技术下是散落控件；
+  间隔 `select` 也没有 `aria-describedby` 指向当前状态。
+- 间隔 `select` 用 `focus:ring-2 focus:ring-primary-500`，既没有
+  `focus-visible:outline-none`（键盘聚焦时 UA outline 仍是 1px），
+  也没有 `focus-visible:border-primary-400`；与 121 批收敛过的共享表单原语口径不一致。
+- 改动前 `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  状态小字实测浅色 4.55 / 深色 6.96、选择 9.9/12.02、刷新 10.35/hover 9.9，
+  几何与时间弹层关联均达标；这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/components/PageTimeControls.tsx` 一个产品文件，4 处收敛：
+
+- 容器加 `role="group" aria-label="页面时间与刷新操作"`，
+  把四个并列操作收成一个有名字的组；DOM 顺序、flex-wrap 布局与 `data-slot` 不变。
+- 自动刷新状态改为 `useId` 生成 id 的、**始终挂载**的播报区：
+  `role="status" aria-live="polite" aria-atomic="true"`；
+  开启时保留原可见小字并加 `sr-only` 前缀「自动刷新已开启，」，
+  关闭时整段切成 `sr-only` 文本「自动刷新已关闭」，
+  因此开/关/间隔变化都能播报，而可见布局一字不动（spinner 图标仍 `aria-hidden`）。
+- 间隔 `select` 加 `aria-describedby={refreshing ? statusId : undefined}`，
+  开启时描述关联到播报区且 id 可解析，关闭时无悬空引用；
+  `focus:ring-2 focus:ring-primary-500` 改为
+  `focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500`。
+- `REFRESH_OPTIONS`、`aria-label="自动刷新间隔"`、`aria-label="Refresh"` / `title="Refresh"`、
+  刷新按钮焦点环、`useAutoRefresh` 的定时语义与各页传参一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 245 个）：播报与分组语义、
+键盘焦点环与刷新 hover、时间弹层与自动刷新共存（Traces 跨页），
+均按深浅 × 390/1600 逐视口跑，复用既有 `STATE_CONTRAST` 全页 AA 口径；
+新增状态提取 `PAGE_TIME_STATE`（含最近不透明祖先背景口径）与既有 `mockHeaderControls` 夹具。
+
+### 验证证据
+
+- 审计改动后 36 态：`hard=0`、`faint=0`、低对比 `bad=0`、`wide=0`、页面异常 `errors=0`；
+  `role="group"` 与 `aria-label` 36/36；`role="status"` 播报区 36/36（关闭态 `sr-only` 4/36），
+  `aria-describedby` 32/32 个开启态可解析、4 个关闭态为 null；
+  播报文本只有「自动刷新已开启，30s」「自动刷新已开启，5s」「自动刷新已关闭」三种；
+  键盘/指针聚焦 select 时 `:focus-visible=true` 且 box-shadow 含 `rgb(59, 130, 246)`；
+  状态小字浅色 4.55 / 深色 6.96 不变，几何与时间弹层关联不变。
+- `/tmp/b130-verify.mjs` 自建护栏 **208/208**：36 组 × 5 项基线
+  （语义令牌/AA、几何含弹层 rect 与操作区 scrollWidth、操作区分组、自动刷新播报、选择与刷新控件）
+  + `off/focus/mouse-focus/refresh/popover/auto-open/跨页` 状态断言。
+- Ingress 正向部署字节：入口 HTML `42c0dec8…`、入口 `index-BMIGYpVt.js` `1948b8cf…`、
+  `index-CmUi4SUe.css` `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…`、
+  懒块 `TracesPage-BqwwwFLD.js` `8ee86dae…`、`LogsPage-CMMNcjF1.js` `33c10bc6…`、
+  `MetricsPage-BwyDnfIh.js` `ae3ccd4c…`，与本地 `dist` sha256 逐一相等，Ingress 200、pod 就绪。
+- 回归护栏（51 个，扰动前串行跑完，除已知抖动与 1 处口径修正外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180（口径修正后复跑）、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112。
+- 定向 3 例 **3 passed**；全量 `npm run test:e2e` **245/245**；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 124 批实现
+（保留新增 3 个用例与 `PAGE_TIME_STATE` 状态提取），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 124 批字节完全一致：
+
+- 扰动入口 `index-BbUBrxgu.js`（`e4e1807a…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 124 批正向字节相同；入口 HTML `6fb94c51…` 与 Ingress 取回一致，
+  本地 `dist` 的入口/CSS/`TracesPage-C6ybgSNc.js` 懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **92/208（116 FAIL，有完整 SUMMARY）**：36 组里 `操作区分组`、
+  `自动刷新播报`、`选择与刷新控件` 各 36 项全红（无 `role=group`/可访问名、
+  无 `role=status` 播报区、无 `aria-describedby`、select 无 `focus-visible` 环与边框令牌），
+  另 4 项 `关闭态` 与 4 项 `跨页复用` 失败。92 项 PASS 都是扰动版本来就满足的
+  既有能力（语义令牌/AA、几何、键盘聚焦时 UA `focus:ring` 的 box-shadow、
+  刷新 hover、时间弹层关联），未当作修复证据；也如实说明
+  **键盘焦点环视觉在扰动前后一致**，本批改的是 `focus-visible` 口径与令牌，
+  不是新增一个可见环。
+- 定向 e2e **3 failed**：播报/分组例在 `expect(s.root?.role).toBe('group')` 失败，
+  键盘/hover 例在 `expect(s.live?.ratio).toBeGreaterThanOrEqual(4.5)` 失败
+  （扰动版没有播报区），共存例在 `expect(s.root?.role).toBe('group')` 失败。
+- 恢复后严格重建/重新部署，入口 HTML `42c0dec8…`、入口 `index-BMIGYpVt.js`
+  `1948b8cf…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  三个懒块 sha256 全部与正向一致。
+- 恢复后护栏 **208/208**、干净全量 Playwright **245/245**（9.7m），
+  Ingress 200、pod 就绪；6 个超时抖动单独复跑 6/6 后才重跑干净全量，
+  未用「抖动不算」的口径掩盖失败。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+- 恢复后合并「护栏 + 全量 e2e」的首次命令沿用仓库根 cwd，
+  `npm run test:e2e` 报 `ENOENT ... /custom-opentelemetry-collector/package.json`
+  （护栏已在该命令里 **208/208**）；显式 `cd .../webui-react` 后重跑干净全量，
+  未把未执行的 e2e 写成通过。
+- 恢复后干净全量首轮出现 6 个 `page.goto` 30s 超时（Modal、DetailDrawer、
+  Services Config、Tasks、Trace 分析视图、Metrics 临时筛选栏），**239 passed / 6 failed**；
+  六例单独复跑 **6 passed (24.8s)**，断言口径与产品代码未改，
+  判定为 Chrome/Ingress 瞬时超时抖动而非回归；随后再跑一次干净全量核对结果。
+- 51 个历史护栏首轮 `b123` 报 **160/180**：其 `roles.status` 统计整个 `main`，
+  本批新增的常驻播报区把「候选列表展开时不应有 status」误判成 20 项失败。
+  查证后把该统计作用域收窄到组合框 `root`（与原断言意图完全一致），复跑 **180/180**，
+  产品断言未放宽、产品代码未改；`b82` 的 `/logs` 无计数节点抖动仍是 **2/3**，
+  单独复跑仍 2/3，失败项是该节点 `ratio=0`（节点缺失），与本批改动无关，如实保留。
+
+
+- 审计首版只覆盖 5 个模式（20 态），漏了「关闭态」与「键盘/指针聚焦」；
+  补 `off`/`focus`/`mouse-focus` 后到 8 个模式（36 态）才把播报开关与焦点环口径闭合，
+  没有把首版的部分态写成完整证据。
+- 指针聚焦模式的假设是「鼠标点 select 不该有 `focus-visible`」，实测 Chrome 对原生
+  `<select>` 的点击仍给 `:focus-visible=true`；因此本批只如实记录 `focus-visible` 环一致，
+  **没有**把「鼠标聚焦不显示环」当作改动或修复证据。
+- 检查部署字节时一度沿用 124 批的 `TracesPage-C6ybgSNc.js` 懒块名，
+  Ingress 返回 SPA 回退 `index.html` 被误记成 DIFF；改为从当前 `dist/assets` 实际文件名
+  （`TracesPage-BqwwwFLD.js` 等）逐一比对后 7 项 sha256 全部相等。
+- 51 个历史护栏串行转后台执行、核对 51 行后才开始扰动；
+  定向 3 例与全量 245 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛页头时间与刷新操作区的分组语义、自动刷新播报与描述关联、
+  间隔选择的 `focus-visible` 口径；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`REFRESH_OPTIONS`/`useAutoRefresh` 定时语义、
+  各页传参与 DOM 顺序、既有英文/中文文案、可访问名与 `data-slot` 保持原样。
+- 124 批共享时间范围控件、123 批 Logs Severity 与结果行、
+  122 批筛选回显/列设置未再改动；本批 36 态改动前后 `hard=0`、`faint=0`、
+  低对比 0、`wide=0`、页面异常 0，状态小字 4.55/6.96、选择 9.9/12.02、
+  刷新 10.35/hover 9.9 与时间弹层几何都达标，没有把「已经达标」写成修复证据。
+- 既有共享 `ui/*` 组件、终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶，只复用既有 `primary`/`ink`/`line`/`canvas`。
