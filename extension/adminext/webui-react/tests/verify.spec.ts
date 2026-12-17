@@ -8534,7 +8534,7 @@ test('Services 描述内联编辑可访问名与键盘归还焦点', async ({ pa
       await page.getByRole('button', { name: '编辑描述' }).click();
       await editor.fill('new description');
       await page.getByRole('button', { name: '保存描述' }).click();
-      await expect(page.locator('[aria-live="polite"]')).toContainText('Description updated');
+      await expect(page.locator('[aria-live="polite"]')).toContainText('Description updated', { timeout: 20_000 });
       await expect(editor).toHaveCount(0);
       await expect.poll(async () => (await page.evaluate(SERVICE_INFO_STATE)).active.slot).toBe('service-info-desc-edit');
     }
@@ -10119,6 +10119,118 @@ test('Metrics 面板表头语义、失败态与空结果播报', async ({ page }
       expect(s.error?.retryRatio).toBeGreaterThanOrEqual(4.5);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
       await page.unroute('**/api/v2/observability/metrics/query_range**');
+    }
+  }
+});
+
+/** 把当前页限速到慢设备，暴露「rAF 早于 React 提交」的焦点归还竞态。 */
+async function throttleServiceInfoCpu(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+}
+
+/** 描述内联编辑：保存/取消/Escape 在慢设备下都把焦点还给触发按钮。 */
+test('Services 描述内联编辑慢设备焦点归还', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockServiceInfoFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      await throttleServiceInfoCpu(page);
+      for (let i = 0; i < 3; i++) {
+        await page.getByRole('button', { name: '编辑描述' }).click();
+        const editor = page.getByRole('textbox', { name: '服务描述编辑器' });
+        await expect(editor).toBeVisible();
+        await expect(page.locator('[role="group"][aria-label="描述编辑操作"]')).toBeVisible();
+        await editor.fill('new description ' + i);
+        await page.getByRole('button', { name: '保存描述' }).click();
+        await expect(page.locator('[aria-live="polite"]')).toContainText('Description updated', { timeout: 20_000 });
+        await expect(editor).toHaveCount(0);
+        await expect.poll(async () => (await page.evaluate(SERVICE_INFO_STATE)).active.slot,
+          { timeout: 5_000 }).toBe('service-info-desc-edit');
+        await page.getByRole('button', { name: '编辑描述' }).click();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('button', { name: '编辑描述' })).toBeFocused();
+        await page.getByRole('button', { name: '编辑描述' }).click();
+        await page.getByRole('button', { name: '取消编辑描述' }).click();
+        await expect(page.getByRole('button', { name: '编辑描述' })).toBeFocused();
+        expect(await page.evaluate(STATE_CONTRAST), `dark=${dark} width=${width} i=${i}`).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 标签内联编辑：慢设备保存与格式错误的就地聚焦、Escape 归还。 */
+test('Services 标签内联编辑慢设备保存与校验焦点归还', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockServiceInfoFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      await throttleServiceInfoCpu(page);
+      for (let i = 0; i < 3; i++) {
+        await page.getByRole('button', { name: '编辑标签' }).click();
+        const editor = page.getByRole('textbox', { name: '服务标签编辑器' });
+        await expect(editor).toBeVisible();
+        await editor.fill('env=prod');
+        await page.getByRole('button', { name: '保存标签' }).click();
+        await expect(page.locator('[aria-live="polite"]')).toContainText('Tags updated', { timeout: 20_000 });
+        await expect(editor).toHaveCount(0);
+        await expect.poll(async () => (await page.evaluate(SERVICE_INFO_STATE)).active.slot,
+          { timeout: 5_000 }).toBe('service-info-tags-edit');
+        await page.getByRole('button', { name: '编辑标签' }).click();
+        await editor.fill('badline');
+        await page.getByRole('button', { name: '保存标签' }).click();
+        await expect(page.locator('[role="alert"]')).toContainText('标签格式错误', { timeout: 20_000 });
+        let s = await page.evaluate(SERVICE_INFO_STATE);
+        expect(s.areas[0]?.invalid).toBe('true');
+        expect(s.active.slot).toBe('service-info-tags-editor');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('button', { name: '编辑标签' })).toBeFocused();
+        s = await page.evaluate(SERVICE_INFO_STATE);
+        expect(s.alerts).toEqual([]);
+        expect(s.groups).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 慢设备下共享语义/对比度/几何不因焦点口径调整而退化。 */
+test('Services 内联编辑慢设备语义与小字 AA 回归', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await mockServiceInfoFlow(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openServiceInfo(page);
+      await throttleServiceInfoCpu(page);
+      let s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.btns.every(x => x.label && x.ring)).toBe(true);
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      expect(s.wide).toBe(0);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.getByRole('button', { name: '编辑描述' }).click();
+      s = await page.evaluate(SERVICE_INFO_STATE);
+      expect(s.groups).toContain('描述编辑操作');
+      expect(s.areas.length).toBe(1);
+      expect(s.areas[0]?.ring).toBe(true);
+      expect(s.btns.every(x => x.label && x.ring)).toBe(true);
+      expect(s.iconsHidden).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: '编辑描述' })).toBeFocused();
     }
   }
 });

@@ -5,7 +5,7 @@
  * 支持编辑 description 和 tags，提交后调用 API 更新。
  */
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { apiClient } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
 import type { ServiceDetail, ApiError } from '@/types/api';
@@ -79,9 +79,12 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
   const tagsEditRef = useRef<HTMLButtonElement>(null);
   const tagsAreaRef = useRef<HTMLTextAreaElement>(null);
 
-  // 关闭内联编辑器后把焦点还给触发按钮，与共享弹层同一键盘口径。
-  const returnFocus = useCallback((ref: React.RefObject<HTMLButtonElement | null>) => {
-    requestAnimationFrame(() => ref.current?.focus());
+  // 关闭内联编辑器后把焦点还给触发按钮：触发按钮在编辑期间被卸载，
+  // rAF 可能早于 React 提交（慢设备/异步保存后 toast 再渲染时必现），
+  // 因此记下待归还的目标，在「编辑器确实卸载、按钮已挂载」的 effect 里聚焦。
+  const pendingFocus = useRef<'desc' | 'tags' | null>(null);
+  const returnFocus = useCallback((target: 'desc' | 'tags') => {
+    pendingFocus.current = target;
   }, []);
 
   // ── 编辑 Description ────────────────────────────────
@@ -96,7 +99,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
 
   const cancelDesc = useCallback(() => {
     setEditingDesc(false);
-    returnFocus(descEditRef);
+    returnFocus('desc');
   }, [returnFocus]);
 
   const saveDesc = useCallback(async () => {
@@ -108,7 +111,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       onServiceUpdated(updated);
       setEditingDesc(false);
       showToast('Description updated', 'success');
-      returnFocus(descEditRef);
+      returnFocus('desc');
     } catch (e) {
       showToast(`Failed to update: ${(e as ApiError).message}`, 'error');
     } finally {
@@ -136,7 +139,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
   const cancelTags = useCallback(() => {
     setEditingTags(false);
     setTagsError('');
-    returnFocus(tagsEditRef);
+    returnFocus('tags');
   }, [returnFocus]);
 
   const saveTags = useCallback(async () => {
@@ -151,7 +154,7 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
           // 就地播报并聚焦回编辑器，避免只在浮层 toast 里一闪而过。
           setTagsError(`标签格式错误："${trimmed}"（应为 key=value）`);
           setSavingTags(false);
-          requestAnimationFrame(() => tagsAreaRef.current?.focus());
+          tagsAreaRef.current?.focus();
           return;
         }
         tags[trimmed.substring(0, eqIdx).trim()] = trimmed.substring(eqIdx + 1).trim();
@@ -161,13 +164,25 @@ export default function ServiceInfoTab({ service, onServiceUpdated }: ServiceInf
       setEditingTags(false);
       setTagsError('');
       showToast('Tags updated', 'success');
-      returnFocus(tagsEditRef);
+      returnFocus('tags');
     } catch (e) {
       showToast(`Failed to update: ${(e as ApiError).message}`, 'error');
     } finally {
       setSavingTags(false);
     }
   }, [service.app_id, service.service_name, tagsDraft, onServiceUpdated, showToast, returnFocus]);
+
+  // 与 122 批共享筛选回显同一口径：等提交后再把焦点还给已挂载的触发按钮。
+  useEffect(() => {
+    if (editingDesc || pendingFocus.current !== 'desc') return;
+    pendingFocus.current = null;
+    descEditRef.current?.focus();
+  }, [editingDesc]);
+  useEffect(() => {
+    if (editingTags || pendingFocus.current !== 'tags') return;
+    pendingFocus.current = null;
+    tagsEditRef.current?.focus();
+  }, [editingTags]);
 
   // ── Render ──────────────────────────────────────────
 

@@ -9969,3 +9969,146 @@ Ingress 抓到扰动入口/CSS/懒块与 125 批字节完全一致：
   没有把「已经达标」写成修复证据。
 - 既有共享 `ui/*` 组件、终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
   本批没有引入新色阶，只复用既有 `primary`/`danger`/`ink`/`line`/`canvas`。
+
+## 第一百二十七批：Services 内联编辑保存后的焦点归还竞态收敛
+
+### 起因
+
+126 批恢复后全量 e2e 出现 1 个真实失败：
+`Services 描述内联编辑可访问名与键盘归还焦点` 在保存后 `active.slot` 仍为 null
+（期望 `service-info-desc-edit`），单独复跑 3 次是 2 通过 / 1 失败，
+当时如实记为「未修复的既有边界」。本批只盯这一个功能：
+`src/components/ServiceInfoTab.tsx` 的 description / tags 内联编辑关闭路径。
+
+根因在 `returnFocus`：
+`requestAnimationFrame(() => ref.current?.focus())` 在 `setEditingDesc(false)` /
+`setEditingTags(false)` 后立即调用，而触发按钮在编辑期间被卸载；
+正常负载下 React 通常在 rAF 前提交，但异步保存叠加 `onServiceUpdated`、
+`showToast` 与慢设备时，rAF 会早于提交，`ref.current` 为 null，焦点落到 BODY。
+为拿到稳定证据，用 `/tmp/b132-audit.mjs`（常态）与 `/tmp/b132-audit-cpu.mjs`
+（CDP `Emulation.setCPUThrottlingRate` 20× 限速）在真实 Ingress 页面上跑
+浅/深 × 390/1600，每态 7 种关闭路径 × 3 轮 = 21 轮、4 态共 84 轮，
+并采集语义令牌/AA、几何、ARIA、焦点归属：
+
+- 常态 84 轮全部通过，说明偶发竞态不是常态可复现的；
+  20× 限速下 **24/84 轮失败**，且全部集中在 `desc-save` 与 `tags-save`
+  （每态 6/21），`active.tag=BODY / slot=null`；
+  `cancel` / `escape` / `tags-invalid` 不经过异步保存，未受影响。
+- 改动前后 `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  按钮焦点环 56/56、图标装饰化、编辑分组/播报/校验关联与几何都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/components/ServiceInfoTab.tsx` 一个产品文件，3 处收敛：
+
+- `returnFocus` 不再自己抢 rAF，改为把 `'desc' | 'tags'` 写进
+  `pendingFocus` ref；与 122 批共享筛选回显同一口径，新增两个
+  `useEffect([editingDesc])` / `useEffect([editingTags])`，
+  在「编辑器确实卸载、触发按钮已挂载」的提交后清空 pending 并聚焦。
+- Description / Tags 的 `cancel`、`save` 及 Escape 关闭路径统一用
+  `returnFocus('desc' | 'tags')`，`returnFocus` 的 `useCallback` 依赖不变。
+- 标签格式错误分支原本也用 rAF 聚焦仍在挂载的 textarea，
+  改为直接 `tagsAreaRef.current?.focus()`，去掉不必要的时序依赖。
+- 文案、可访问名、`data-slot`、`role="group"`/`role="alert"`/
+  `aria-invalid`/`aria-describedby`/`aria-busy`、焦点环、
+  `FOCUS_RING`/`EDITOR_RING`、`autoFocus` 与 API 调用一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 251 个）：描述慢设备保存/取消/Escape
+焦点归还、标签慢设备保存与校验焦点归还、慢设备语义与小字 AA 回归；
+均用 `newCDPSession` 设 20× 限速，深浅 × 390/1600 逐视口各 3 轮，
+复用既有 `mockServiceInfoFlow` / `openServiceInfo` / `SERVICE_INFO_STATE`
+与 `STATE_CONTRAST`，并把限速用例的超时显式放宽到 180s、
+toast/alert 断言放宽到 20s（不是放宽产品断言）。
+
+### 验证证据
+
+- 20× 限速审计改动后 84 轮：**0 失败**（改动前 24 失败）；
+  常态审计 84 轮改动前后均 0 失败；
+  两组 `hard/faint/bad/wide/errors` 全为 0，按钮焦点环 56/56，
+  非法标签 `role="alert"` 与就地聚焦 12/12 保持原样。
+- `/tmp/b132-verify.mjs` 自建护栏 **124/124**：4 组基线
+  （语义令牌/AA/几何/按钮环）+ 84 项「每轮焦点归还」+ 28 项编辑态语义
+  + 4 项非法标签播报与就地聚焦 + 4 项汇总，全部在 20× 限速下执行。
+- Ingress 正向部署字节：入口 HTML `e695cd5b…`、入口 `index-kUNgKmYC.js`
+  `42fb03e9…`、`index-CmUi4SUe.css` `bf309c82…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、
+  `MetricsPage-C4tggqCP.js` `5a329fe4…`、`TracesPage-fMp2VaSL.js`
+  `fd2b740e…` 与两个共享 `index-*.js` 均与本地 `dist` sha256 相等，
+  Ingress 200、pod 就绪。
+- 回归护栏（53 个，扰动前串行跑完，除 1 处夹具抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6（竞态夹具抖动后复跑）、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204。
+- 定向 3 例 **3 passed**（1.5m）；全量 `npm run test:e2e` **251/251**；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 126 批实现
+（保留新增 3 个用例与限速夹具），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 126 批字节完全一致：
+
+- 扰动入口 `index-DjtlUCUY.js`（`5d021157…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 126 批正向字节相同；入口 HTML `ddff14ce…` 与 Ingress 取回一致，
+  本地 `dist` 的入口/CSS/`MetricsPage-aGCeZxov.js` 懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **100/124（24 FAIL，有完整 SUMMARY）**：20× 限速下
+  4 组 × 3 轮 × `desc-save`/`tags-save` 共 24 项「焦点归还」全红，
+  `active.tag=BODY / slot=null`；其余 100 项 PASS 都是扰动版本来就满足的
+  既有能力（基线/编辑态语义、cancel/escape/invalid 的焦点、非法标签播报、
+  语义令牌/AA、几何、按钮环），未当作修复证据。
+- 定向 e2e **2 failed / 1 passed**：描述例在
+  `expect.poll(...active.slot).toBe('service-info-desc-edit')` 失败、
+  标签例在 `toBe('service-info-tags-edit')` 失败；
+  「慢设备语义与小字 AA 回归」本来就是防退化用例，扰动版仍 1 passed，
+  如实记录，没有硬凑「3 例全红」。
+- 恢复后严格重建/重新部署，入口 HTML `e695cd5b…`、入口 `index-kUNgKmYC.js`
+  `42fb03e9…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  两个懒块 sha256 全部与正向一致。
+- 恢复后护栏 **124/124**、干净全量 Playwright **251/251**，
+  Ingress 200、pod 就绪；1 个导航超时抖动单独复跑通过后才重跑干净全量，
+  未用「抖动不算」的口径掩盖失败。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 首版常态审计 84 轮 **0 失败**，一度看不出 126 批记录的偶发失败；
+  没有据此断言「没有问题」，而是补 CDP 20× 限速的 `/tmp/b132-audit-cpu.mjs`
+  把 rAF 早于 React 提交的竞态变成可复现的 24/84 失败，
+  修复后同一限速审计 0/84，才把它写成修复证据。
+- 限速后的新用例首跑 2 例因默认 30s 测试超时与 toast 5s 断言失败；
+  查证为限速下操作变慢，显式 `test.setTimeout(180_000)` 与 toast/alert
+  `{ timeout: 20_000 }` 后 3/3，**产品断言未放宽**。
+- 检查部署字节时按旧命名猜 `ServicesPage-Ca3j-70t.js`，Ingress 回退到
+  `index.html` 被误记成 DIFF；改为从当前 `dist/assets` 实际文件名比对后
+  8 项 sha256 全部相等。
+- 恢复后合并「护栏 + 全量 e2e」的首次全量出现 1 个
+  `page.goto('/ui/metrics')` 30s 超时（自动刷新覆盖预览视图用例），
+  **250 passed / 1 failed**；该例单独复跑 **1 passed (9.9s)**，
+  断言口径与产品代码未改，判定为 Chrome/Ingress 瞬时超时抖动，
+  随后再跑一次干净全量核对结果，未把抖动写成通过。
+- 53 个历史护栏里 `b90` 首轮 `G1 慢请求竞态` 记到
+  `calls=["fast","fast"]`（期望 `["slow","fast"]`）而报 5/6，
+  单独复跑 **6/6**；这是日志竞态夹具的触发时序抖动，与本批 Services 焦点
+  改动无关，如实记录、未改产品/护栏口径。`b82` 本轮 3/3，未复现旧抖动。
+- 53 个历史护栏串行转后台执行、核对 53 行后才开始扰动；
+  定向 3 例与全量 251 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只修复 Services 内联编辑保存后的焦点归还竞态与标签格式错误的就地聚焦；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `apiClient.updateService` 调用、保存文案/toast、`onServiceUpdated` 数据流、
+  `role="group"`/`role="alert"`/`aria-invalid`/`aria-describedby`/`aria-busy`、
+  `FOCUS_RING`/`EDITOR_RING`、文案与 `data-slot` 保持原样。
+- 126 批 Metrics 面板编辑器、125 批页头时间与刷新操作区、
+  124 批共享时间范围控件未再改动；本批改动前后
+  `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  按钮焦点环 56/56、非法标签播报与几何都达标，
+  没有把「已经达标」写成修复证据。
