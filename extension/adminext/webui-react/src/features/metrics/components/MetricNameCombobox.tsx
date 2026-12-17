@@ -174,7 +174,7 @@ export default function MetricNameCombobox({
         placeholder={placeholder}
         disabled={disabled}
         readOnly={readOnly}
-        className="w-full px-4 py-2 border border-line rounded-lg text-sm font-mono text-ink focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+        className="w-full px-4 py-2 border border-line bg-canvas rounded-lg text-sm font-mono text-ink placeholder:text-ink-muted focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
       />
 
       {/* Dropdown */}

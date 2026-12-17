@@ -191,7 +191,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             aria-label="聚合函数"
             value={aggregation}
             onChange={(e) => setAggregation(e.target.value)}
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           >
             {AGGREGATION_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -223,7 +223,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             onKeyDown={(e) => e.key === 'Enter' && void executeQuery()}
             aria-label="服务过滤"
             placeholder="Service (optional)"
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-canvas text-ink placeholder:text-ink-muted focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           />
         </div>
 
@@ -231,7 +231,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           <label className="block text-xs font-medium text-ink-muted mb-1">标签过滤 (key:value,...)</label>
           <input type="text" value={labels} onChange={e => setLabels(e.target.value)}
             aria-label="标签过滤" placeholder="e.g. job:vm-self" data-slot="metric-query-labels"
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40" />
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-canvas text-ink placeholder:text-ink-muted focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40" />
         </div>
 
         <div className="w-full min-w-0 sm:flex-1" ref={dropdownRef}>
@@ -277,7 +277,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               onBlur={() => setDropdownOpen(false)}
               onKeyDown={handleKeyDown}
               placeholder={selectedTags.length === 0 ? 'Select labels to group by...' : ''}
-              className="flex-1 min-w-[100px] bg-transparent outline-none text-sm py-0.5"
+              className="flex-1 min-w-[100px] bg-transparent outline-none text-sm py-0.5 text-ink placeholder:text-ink-muted"
             />
           </div>
           {dropdownOpen && labelNames.length > 0 && (
@@ -324,7 +324,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             aria-label="填充策略"
             value={fill}
             onChange={(e) => setFill(e.target.value)}
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           >
             {FILL_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -360,7 +360,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               data-slot="metric-query-expr"
               rows={2}
               placeholder='avg(go_goroutines{job="vm-self"})'
-              className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-muted focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
             />
             <button type="button" onClick={() => { if (!loading) void runCode(); }} aria-disabled={loading || undefined}
               data-slot="metric-query-code-run"
@@ -381,20 +381,20 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         {explore.format !== 'table' && (
           <label className="flex items-center gap-1.5">Legend:
             <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
-              data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
+              data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1 text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
               <option value="verbose">Verbose</option><option value="hidden">Hidden</option>
             </select>
           </label>
         )}
         <label className="flex items-center gap-1.5">Step:
           <select value={step} onChange={e => setStep(e.target.value)}
-            data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
+            data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1 text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
             <option value="">auto</option><option value="15s">15s</option><option value="1m">1m</option><option value="5m">5m</option>
           </select>
         </label>
         <label className="flex items-center gap-1.5">Format:
           <select value={explore.format} onChange={e => explore.setFormat(e.target.value as 'timeseries' | 'table')}
-            data-slot="metric-query-format" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
+            data-slot="metric-query-format" className="rounded border border-line bg-canvas px-1.5 py-1 text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
             <option value="timeseries">Time series</option><option value="table">Table</option>
           </select>
         </label>

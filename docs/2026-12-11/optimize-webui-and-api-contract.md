@@ -10932,3 +10932,166 @@ Ingress 抓到扰动入口/CSS/懒块与 131 批字节完全一致：
   本批 32 态改动前后 `hard=[]`、页面异常 0、`wide=0`，
   卡片 `role="region"`/Select 环/播报/加载更多等既有能力都达标，
   没有把「已经达标」写成修复证据。
+
+## 第一百三十三批：Metrics Query 表单语义色、占位符对比度与浏览器默认底色收敛
+
+### 起因
+
+上一轮与真实 Grafana 12.2 Metrics Drilldown/Explore 对比后，
+深色 Query 页的「棕灰输入块」被指出来；本批只盯这一处：
+`src/features/metrics/components/MetricNameCombobox.tsx` 与
+`src/features/metrics/components/MetricQueryPanel.tsx` 的表单控件。
+用 `/tmp/b138-audit.mjs` 在真实 Ingress 页面上跑 32 态
+（深浅 × 390/1600 × `idle/dropdown/tags/table/code/code-error/error/loading`），
+逐个控件读 `--ui-canvas`/`--ui-surface`/`--ui-ink`/`--ui-ink-muted` 令牌、
+计算色、`::placeholder` 计算色与「最近不透明祖先」口径的 AA、
+`focus-visible` 环、几何与页面异常。改动前发现：
+
+- 5 个控件用浏览器默认底色而不是语义令牌：`指标名称`、`服务过滤`、
+  `标签过滤` 在深色是 `rgb(59, 59, 59)`（浅色 `rgb(255, 255, 255)`），
+  而我们的深色 canvas 是 `rgb(15, 23, 42)`、surface 是 `rgb(30, 41, 59)`；
+  这就是深色页上那几块中性灰孤岛。Grafana 的输入是
+  `rgb(17, 18, 23)`，与 body 完全一致，靠容器边框表达边界。
+- 7 个控件的文字也是浏览器默认色（浅色 `rgb(0,0,0)`、
+  深色 `rgb(255,255,255)`），不是 `--ui-ink`：
+  `聚合函数`/`服务过滤`/`标签过滤`/`按标签分组`/`填充策略`/
+  Legend/Step/Format；其中 Options 三个下拉继承 `text-ink-muted`，
+  实测仅 4.55/6.96（达标但明显弱于正文色）。
+- **真实对比缺陷**：`指标名称`/`服务过滤`/`标签过滤`/`按标签分组`/
+  Code 文本域的占位符沿用 Chrome 默认 `rgb(156,163,175)`，
+  对最近不透明祖先实测 **2.43～2.54（浅色）/ 4.41～5.76（深色）**，
+  浅色态低于 AA 4.5，深色也有低于 4.5 的态；
+  32 态常规叶子 AA 口径 `bad=0` 没覆盖伪元素，所以之前一直没被发现。
+- 改动前后 `hard=[]`、`text-ink-faint` 0、低对比叶子 0、`wide=0`、
+  页面异常 0，几何、组合框 APG 语义、模式/Options 分组、装饰图标与
+  131 批 `focus-visible` 环都达标；这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 2 个产品文件，围绕「表单控件一律用设计令牌」这一处收敛：
+
+- `MetricNameCombobox.tsx` 的指标名输入补
+  `bg-canvas text-ink placeholder:text-ink-muted`；既有
+  `focus:ring-2 focus:ring-primary-500`、`autoComplete`/`spellCheck`
+  与 combobox ARIA 口径不变（避免动到 118/123 批护栏的字符串口径）。
+- `MetricQueryPanel.tsx`：
+  `服务过滤`/`标签过滤` 补 `bg-canvas text-ink placeholder:text-ink-muted`；
+  `聚合函数`/`填充策略` 与 Legend/Step/Format 三个下拉补 `text-ink`；
+  `按标签分组` 保持 `bg-transparent`（在分组容器内），补
+  `text-ink placeholder:text-ink-muted`；Code 文本域补
+  `placeholder:text-ink-muted`。
+- 没有新增功能/API，`buildExpr`/`parseExpr`、`useMetricQuery`、
+  首屏默认查询、组合框方向键/Enter/Escape/Backspace、chip、
+  Options 分组、既有英文/中文文案与全部 `data-slot` 一律不动；
+  共享页头的 App/Service/自动刷新三个下拉也不动，避免影响其他页面视觉基线。
+
+测试侧新增 3 个 Playwright 用例（249 个 test 声明）：
+表单语义色/占位符对比度/聚焦环、Code 与 Table 模式字段不回退、
+组合框展开/标签/忙碌态底色稳定；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径与 131 批 `mockMetricsQuery` 夹具，
+新增 `QUERY_FIELDS_STATE`（含 `::placeholder` 计算色与 AA）。
+
+### 验证证据
+
+- 审计改动前 → 后 32 态：语义底色达标项
+  `指标名称/服务过滤/标签过滤` 各 0 → 24；文字色 `--ui-ink` 达标项
+  `聚合/服务/标签/分组/填充` 各 0 → 24、Legend 0 → 28、
+  Step/Format 0 → 32；占位符令牌 0 → 全部覆盖，
+  占位符对比度 2.43/2.54/4.41/5.76 → **4.55/4.76/5.71/6.96**（全部 ≥4.5）；
+  Options 三个下拉文字 4.55/6.96 → 16.30/17.06，
+  字段正文 10.23～21 → 13.35～17.85 且都等于 `--ui-ink`。
+  `hard=[]`、常规 AA `bad=0`、`wide=0`、页面异常 0 不变。
+- `/tmp/b138-verify.mjs` 自建护栏 **192/192**：32 组 × 4 项基线
+  （语义令牌/AA/几何、表单底色与文字语义色、占位符与键盘环、
+  面板既有语义不退化）+ 各模式交互断言（服务输入/文本域聚焦环实算、
+  组合框展开、标签、Table、Code 错误、失败与忙碌态）。
+- 真实页面截图 `/tmp/grafana-shots/b138-dark-1600.png`：
+  深色 Query 页的中性灰输入块消失，与 Grafana 输入框「底色=容器色、
+  只靠边框表达边界」的形态一致。
+- Ingress 正向部署字节：入口 HTML `81af84e0…`、入口 `index-BDx_7cCl.js`
+  `81b86a4a…`、`index-D3Z1WB_c.css` `f7139c26…`、
+  `vendor-react-DviGa1c3.js` `83d73694…` 与
+  `LogsPage-DH5ftz8J.js` `9a70e5d2…`、`MetricsPage-DpYHYdgb.js` `8106515a…`、
+  `StorageAdminPage-BdoIrCk_.js` `4c210d53…`、`TracesPage-DBlyG0zg.js` `e6117bc6…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（59 个，扰动前串行跑完，除已知抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164。
+- 定向 3 例 **3 passed**（30.1s）；干净全量 `npm run test:e2e` **269/269**（首跑无抖动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 132 批实现
+（保留新增 3 个用例与 `QUERY_FIELDS_STATE`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 132 批字节完全一致：
+
+- 扰动入口 `index-BWWndNhu.js`（`b375b68f…`）+ `index-D3Z1WB_c.css`
+  （`f7139c26…`）与 132 批正向字节相同；入口 HTML `dd1e03d4…`
+  与 Ingress 取回一致，本地 `dist` 的入口/CSS/`vendor-react` 与
+  4 个页面懒块 sha256 也逐一相等，Ingress 200。
+- 同一口径的 32 态审计在扰动版复跑：占位符对比度回到
+  **2.43～7.03**（含多处 <4.5），语义底色/文字色达标项回到 0，
+  与改动前记录一致；`hard=[]`、常规 AA `bad=0`、`wide=0`、页面异常 0 不变。
+- 护栏 **108/192（84 FAIL，有完整 SUMMARY）**：32 项
+  `表单底色与文字语义色`（浏览器默认底色与文字）、32 项
+  `占位符与键盘环`（占位符未用语义令牌且 AA 不达标），
+  以及 `展开态占位符合规`/`标签输入底色仍透明`/`Table 选项语义色`/
+  `Code 文本域语义`/`忙碌态字段语义不退化` 各 4 项。
+  108 项 PASS 都是扰动版本来就满足的既有能力
+  （基线语义/AA/几何、模式与 Options 分组、组合框 APG 键盘、
+  装饰图标、聚焦环计算值与播报语义），未当作修复证据。
+- 定向 e2e **3 failed**：表单例在
+  `expect(f!.bg).toBe(...canvas)` 收到 `rgb(255, 255, 255)`，
+  Code/Table 例在 `expect(s.fields['step']!.fg).toBe(...ink)` 收到
+  `rgb(100, 116, 139)`，组合框例在
+  `expect(s.fields['group']!.phRatio).toBeGreaterThanOrEqual(4.5)`
+  收到 2.54；三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `81af84e0…`、入口 `index-BDx_7cCl.js`
+  `81b86a4a…`、CSS `f7139c26…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **192/192**、干净全量 Playwright **269/269**，
+  Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（各 1 次成功，
+  有 `Built`），没有走离线二进制换入路径，也没有把
+  `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 59 个历史护栏里 `b82` 的 `/logs` 无计数节点抖动仍是 **2/3**，
+  与本批 Query 表单改动无关，如实保留，未改产品/护栏口径；
+  其余 58 个一次满分且 `rc=0`。
+- 59 个历史护栏串行转后台执行、核对每个 SUMMARY 后才开始扰动。
+- 护栏首版把 `f.length>=8` 和 `combobox.role==='combobox'` 当成全模式必检，
+  但 Code 模式只渲染文本域与 Options（组合框不渲染），得到 16 项假失败
+  （**176/192**）。改为「至少 4 个字段」、组合框存在时才校验角色后
+  **192/192**，产品断言未放宽（存在的字段仍逐项校验底色/文字/占位符/环）。
+- 定向 3 例首跑 **2 passed / 1 failed**：切 Table 后没等 React 提交就断言
+  Legend 消失，且 `QUERY_FIELDS_STATE` 会过滤掉 null 字段，缺项返回
+  `undefined` 而非 `null`。补 `toHaveCount(0)` 等待并把断言改为
+  `toBeUndefined()` 后 **3 passed**，断言口径（Legend 必须消失）未放宽。
+- 占位符 AA 首版用控件自身 `backgroundColor` 作背景，
+  `bg-transparent` 被解析成黑色导致 `按标签分组` 假达标 8.27；
+  改成与文字 AA 一致的「最近不透明祖先」口径后，改动前深色 5.76、
+  浅色 2.54 才是真实值，改动前后用同一脚本复跑可比。
+- 焦点环一律实算 `box-shadow`（含 `rgba(59, 130, 246, 0.4)`），
+  没有用 `className` 字符串替代真实计算样式；
+  `指标名称` 保留 118 批的 `focus:ring` 口径，避免触发 b123 护栏的字符串碰撞。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Query 编辑器表单控件的底色/文字/占位符语义令牌与占位符 AA；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `useMetricQuery`、`buildExpr`/`parseExpr`、组合框 APG 键盘、
+  共享页头三个下拉、132 批预览曲线、131 批分组语义、
+  页头刷新播报与既有英文/中文文案保持原样。
+- 上一轮对比中另外指出的 Select 后 76 序列面板、首图垂直位置与
+  时间平移 affordance 都**没有**在本批处理；本批 32 态改动前后
+  `hard=[]`、常规 AA `bad=0`、页面异常 0、`wide=0`、
+  几何与组合框语义都达标，没有把「已经达标」写成修复证据。

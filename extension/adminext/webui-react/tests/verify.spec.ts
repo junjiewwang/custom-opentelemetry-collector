@@ -11195,3 +11195,178 @@ test('Metrics Browser 忙碌与失败态占位高度、播报与身份色', asyn
     }
   }
 });
+
+/** Query 编辑器表单字段的语义底色、文字色、占位符与焦点环。 */
+const QUERY_FIELDS_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-query-bar"]');
+  if (!root) return { none: true };
+  const cs = getComputedStyle(document.documentElement);
+  const tok = (n: string) => 'rgb(' + cs.getPropertyValue(n).trim().split(/\s+/).join(', ') + ')';
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (fg: number[], b: number[]) => {
+    const [x, y] = [lum(fg), lum(b)].sort((a, c) => c - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2);
+  };
+  const q = (s: string) => root.querySelector(s);
+  const field = (e: Element | null, key: string) => {
+    if (!e) return null;
+    const s = getComputedStyle(e), p = getComputedStyle(e, '::placeholder'), c = (e.className || '').toString();
+    const fg = parse(s.color), ph = parse(p.color);
+    return { key, bg: s.backgroundColor, fg: s.color, placeholder: p.color,
+      ratio: fg ? ratio(fg, bg(e)) : null, phRatio: ph ? ratio(ph, bg(e)) : null,
+      cls: c, inkToken: c.includes('text-ink'), placeholderToken: c.includes('placeholder:text-ink-muted'),
+      ring: c.includes('focus-visible:ring-primary-500'),
+      fv: e.matches(':focus-visible'), shadow: s.boxShadow };
+  };
+  const defs: Array<[string, Element | null]> = [
+    ['metric', q('input[aria-label="指标名称"]')],
+    ['agg', q('select[aria-label="聚合函数"]')],
+    ['service', q('input[aria-label="服务过滤"]')],
+    ['labels', q('[data-slot="metric-query-labels"]')],
+    ['group', q('input[aria-label="按标签分组"]')],
+    ['fill', q('select[aria-label="填充策略"]')],
+    ['expr', q('[data-slot="metric-query-expr"]')],
+    ['legend', q('[data-slot="metric-query-legend"]')],
+    ['step', q('[data-slot="metric-query-step"]')],
+    ['format', q('[data-slot="metric-query-format"]')],
+  ];
+  return {
+    tokens: { canvas: tok('--ui-canvas'), surface: tok('--ui-surface'), ink: tok('--ui-ink'), muted: tok('--ui-ink-muted') },
+    sw: document.documentElement.scrollWidth,
+    fields: Object.fromEntries(defs.map(([k, e]) => [k, field(e, k)]).filter(([, v]) => v)) as Record<string, ReturnType<typeof field>>,
+    combobox: (() => { const e = q('input[aria-label="按标签分组"]'); return e
+      ? { role: e.getAttribute('role'), expanded: e.getAttribute('aria-expanded'), controls: e.getAttribute('aria-controls') } : null; })(),
+    listbox: (() => { const e = q('[data-slot="metric-query-dropdown"]'); return e
+      ? { role: e.getAttribute('role'), options: e.querySelectorAll('[role="option"]').length } : null; })(),
+    run: (() => { const e = [...root.querySelectorAll('button')].find(x => x.textContent?.trim() === 'Run Query'); return e
+      ? { ring: (e.className || '').includes('focus-visible:ring-primary-500'), disabled: e.getAttribute('aria-disabled') } : null; })(),
+  };
+};
+
+/** 深浅 × 390/1600：字段底色/文字/占位符全部走语义令牌且达 AA。 */
+test('Metrics Query 表单语义色、占位符对比度与聚焦环', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(QUERY_FIELDS_STATE);
+      const canvasKeys = ['metric', 'service', 'labels', 'legend', 'step', 'format'];
+      const surfaceKeys = ['agg', 'fill'];
+      for (const k of [...canvasKeys, ...surfaceKeys]) {
+        const f = s.fields[k];
+        expect(f, `${dark}/${width} ${k} 存在`).toBeTruthy();
+        expect(f!.bg).toBe(canvasKeys.includes(k) ? s.tokens.canvas : s.tokens.surface);
+        expect(f!.fg).toBe(s.tokens.ink);
+        expect(f!.inkToken).toBe(true);
+        expect(f!.ratio).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const k of ['metric', 'service', 'labels', 'group']) {
+        const f = s.fields[k];
+        expect(f!.placeholderToken).toBe(true);
+        expect(f!.phRatio).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(s.fields['group']!.bg).toBe('rgba(0, 0, 0, 0)');
+      expect(s.fields['group']!.fg).toBe(s.tokens.ink);
+      await page.locator('input[aria-label="服务过滤"]').focus();
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['service']!.fv).toBe(true);
+      expect(s.fields['service']!.shadow).toContain('rgba(59, 130, 246, 0.4)');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** Code/Table/失败态切换后，字段语义色与占位符不回退到浏览器默认。 */
+test('Metrics Query Code 与 Table 模式字段语义色不回退', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-format"]')).toBeVisible({ timeout: 15_000 });
+      await page.locator('[data-slot="metric-query-format"]').selectOption('table');
+      await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveCount(0);
+      let s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['legend']).toBeUndefined();
+      expect(s.fields['step']!.fg).toBe(s.tokens.ink);
+      expect(s.fields['format']!.fg).toBe(s.tokens.ink);
+      expect(s.fields['format']!.bg).toBe(s.tokens.canvas);
+      expect(s.fields['step']!.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metric-query-mode"] [data-mode="code"]').click();
+      await expect(page.locator('[data-slot="metric-query-expr"]')).toBeVisible();
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['expr']!.bg).toBe(s.tokens.canvas);
+      expect(s.fields['expr']!.fg).toBe(s.tokens.ink);
+      expect(s.fields['expr']!.placeholderToken).toBe(true);
+      expect(s.fields['expr']!.phRatio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metric-query-expr"]').focus();
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['expr']!.fv).toBe(true);
+      expect(s.fields['expr']!.shadow).toContain('rgba(59, 130, 246, 0.4)');
+      await page.locator('[data-slot="metric-query-expr"]').fill('sum by (job) (metric-a)');
+      await page.locator('[data-slot="metric-query-code-run"]').click();
+      await expect(page.locator('[data-slot="metric-query-code-error"]')).toBeVisible();
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['expr']!.fg).toBe(s.tokens.ink);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 组合框展开、已选标签与忙碌态下，字段底色不漂移且 APG 语义不变。 */
+test('Metrics Query 组合框展开、标签与忙碌态字段底色稳定', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('input[aria-label="按标签分组"]')).toBeVisible({ timeout: 15_000 });
+      const gi = page.locator('input[aria-label="按标签分组"]');
+      await gi.click();
+      let s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.combobox?.role).toBe('combobox');
+      expect(s.combobox?.expanded).toBe('true');
+      expect(s.listbox?.role).toBe('listbox');
+      expect(s.listbox!.options).toBeGreaterThan(0);
+      expect(s.fields['group']!.phRatio).toBeGreaterThanOrEqual(4.5);
+      expect(s.fields['metric']!.bg).toBe(s.tokens.canvas);
+      await gi.press('ArrowDown');
+      await gi.press('Enter');
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['group']!.fg).toBe(s.tokens.ink);
+      expect(s.fields['metric']!.placeholder).toBe(s.tokens.muted);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page, { delayQuery: true });
+      await page.reload();
+      await expect(page.locator('button:has-text("Run Query")')).toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+      s = await page.evaluate(QUERY_FIELDS_STATE);
+      expect(s.fields['metric']!.bg).toBe(s.tokens.canvas);
+      expect(s.fields['service']!.fg).toBe(s.tokens.ink);
+      expect(s.run?.ring).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page);
+    }
+  }
+});
