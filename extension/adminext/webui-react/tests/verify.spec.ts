@@ -11015,3 +11015,183 @@ test('Metrics Query 忙碌态、Table 选项与窄屏几何键盘回归', async 
     }
   }
 });
+
+/** 预览曲线状态：身份色、avg 图例、坐标轴像素与画布几何。 */
+const SPARKLINE_STATE = () => {
+  const root = document.querySelector('[data-slot="metrics-browser"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bgOf = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const hexToRgb = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const colorRatio = (h: string, e: Element) => {
+    const [x, y] = [lum(hexToRgb(h)), lum(bgOf(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2);
+  };
+  const rect = (e: Element | null) => { if (!e) return null;
+    const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), h: Math.round(r.height) }; };
+  const pix = (canvas: HTMLCanvasElement | null, declared: string | null) => {
+    if (!canvas || !declared) return null;
+    const w = canvas.width, h = canvas.height, ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const d = ctx.getImageData(0, 0, w, h).data, want = hexToRgb(declared);
+    let leftText = 0, bottomText = 0, colorMatch = 0, low = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4, a = d[p + 3]!;
+      if (a === 0) continue;
+      if (a > 200) {
+        if (x < 38) leftText++;
+        if (y > h - 22) bottomText++;
+        if (Math.abs(d[p]! - want[0]!) < 14 && Math.abs(d[p + 1]! - want[1]!) < 14
+          && Math.abs(d[p + 2]! - want[2]!) < 14) colorMatch++;
+      } else low++;
+    }
+    return { leftText, bottomText, colorMatch, low, cssH: Math.round(canvas.getBoundingClientRect().height) };
+  };
+  const cards = [...root.querySelectorAll('[data-slot="metrics-browser-card"]')];
+  return {
+    sw: document.documentElement.scrollWidth,
+    count: root.querySelector('[data-slot="metrics-browser-count"]')?.textContent?.trim(),
+    gridLayout: root.querySelector('[data-slot="metrics-browser-grid"]')?.getAttribute('data-layout'),
+    cardCount: cards.length,
+    cards: cards.slice(0, 4).map(c => {
+      const spark = c.querySelector('[data-slot="metric-sparkline"]');
+      const declared = spark?.getAttribute('data-series-color') ?? null;
+      const dot = c.querySelector('[data-slot="metrics-browser-avg-dot"]');
+      const canvas = c.querySelector('canvas');
+      return { metric: c.getAttribute('data-metric'), declared,
+        dotColor: dot ? getComputedStyle(dot).backgroundColor : null,
+        dotDeclared: dot?.getAttribute('data-series-color') ?? null,
+        dotHidden: dot?.getAttribute('aria-hidden') ?? null,
+        colorRatio: declared ? colorRatio(declared, c) : null,
+        labelRatio: colorRatio(document.documentElement.classList.contains('dark') ? '#cbd5e1' : '#6b7280', c),
+        cardBg: getComputedStyle(c).backgroundColor,
+        canvas: pix(canvas, declared), canvasRect: rect(canvas), cardRect: rect(c),
+        preview: (() => { const e = c.querySelector('[data-slot="metrics-browser-preview"] > div'); return e
+          ? { t: e.textContent?.trim().slice(0, 20), role: e.getAttribute('role'), h: rect(e)?.h } : null; })() };
+    }),
+  };
+};
+
+const SPARKLINE_PALETTE = ['#3b82f6', '#16a34a', '#d97706', '#dc2626', '#0891b2', '#ea580c', '#a855f7', '#db2777'];
+const SPARKLINE_RGB = (h: string) => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ') + ')';
+/** 独立复算指标名的稳定分类色，作为产品实现的对照口径。 */
+const SPARKLINE_COLOR = (name: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return SPARKLINE_PALETTE[(h >>> 0) % SPARKLINE_PALETTE.length]!;
+};
+
+/** 预览曲线有坐标轴与刻度、身份色稳定且 avg 图例同色。 */
+test('Metrics Browser 预览图坐标轴、分类身份色与 avg 图例一致', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metric-sparkline"] canvas').first()).toBeVisible({ timeout: 15_000 });
+      await expect.poll(async () => (await page.evaluate(SPARKLINE_STATE)).count, { timeout: 10_000 }).toBe('20');
+      await page.waitForTimeout(400);
+      let s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cardCount).toBe(12);
+      expect(s.cards.every(x => x.declared && SPARKLINE_PALETTE.includes(x.declared))).toBe(true);
+      expect(new Set(s.cards.map(x => x.declared)).size).toBeGreaterThanOrEqual(3);
+      expect(s.cards.every(x => x.dotDeclared === x.declared && x.dotColor === SPARKLINE_RGB(x.declared!)
+        && x.dotHidden === 'true' && (x.colorRatio ?? 0) >= 3 && (x.labelRatio ?? 0) >= 4.5)).toBe(true);
+      expect(s.cards.every(x => x.canvas && x.canvas.cssH === 138 && x.canvas.leftText >= 30
+        && x.canvas.bottomText >= 60 && x.canvas.colorMatch >= 100 && x.canvas.low > 1000)).toBe(true);
+      expect(s.cards.every(x => x.cardRect && x.cardRect.l >= 0 && x.cardRect.r <= width
+        && x.canvasRect && x.canvasRect.l >= 0 && x.canvasRect.r <= width)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 布局/排序/搜索/加载更多切换时，指标身份色与坐标刻度不漂移。 */
+test('Metrics Browser 布局与排序下身份色稳定、画布不越界', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metric-sparkline"] canvas').first()).toBeVisible({ timeout: 15_000 });
+      await expect.poll(async () => (await page.evaluate(SPARKLINE_STATE)).count, { timeout: 10_000 }).toBe('20');
+      await page.waitForTimeout(400);
+      let s = await page.evaluate(SPARKLINE_STATE);
+      await page.locator('[data-slot="metrics-browser-layout"] [data-layout="rows"]').click();
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.gridLayout).toBe('rows');
+      expect(s.cards.every(x => x.declared === SPARKLINE_COLOR(x.metric!))).toBe(true);
+      expect(s.cards.every(x => x.canvasRect && x.canvasRect.l >= 0 && x.canvasRect.r <= width)).toBe(true);
+      await page.locator('[data-slot="metrics-browser-sort"]').selectOption('name');
+      await page.locator('[data-slot="metrics-browser-search"]').fill('go_');
+      await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(1);
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cards[0]?.declared).toBe(SPARKLINE_COLOR('go_goroutines'));
+      expect(s.cards[0]?.canvas?.cssH).toBe(138);
+      await page.locator('[data-slot="metrics-browser-search"]').fill('');
+      await page.locator('[data-slot="metrics-browser-more"]').click();
+      await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(20);
+      await expect(page.locator('[data-slot="metric-sparkline"]').first()).toBeVisible({ timeout: 15_000 });
+      await page.waitForTimeout(400);
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cards.every(x => (x.declared === null || x.declared === SPARKLINE_COLOR(x.metric!))
+        && x.dotDeclared === SPARKLINE_COLOR(x.metric!))).toBe(true);
+      expect(s.cards.some(x => x.declared)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 忙碌、失败与空结果态没有残留画布，占位高度与播报语义保持。 */
+test('Metrics Browser 忙碌与失败态占位高度、播报与身份色', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metric-sparkline"] canvas').first()).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(SPARKLINE_STATE);
+      const color = s.cards[0]?.declared;
+      await page.locator('[data-slot="metrics-browser-search"]').fill('zzzz');
+      await expect(page.locator('[data-slot="metrics-browser-empty"]')).toBeVisible();
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cardCount).toBe(0);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.locator('[data-slot="metrics-browser-clear"]').click();
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page, { failQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metrics-browser-error"]').first()).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cards.every(x => x.canvas === null && x.preview?.role === 'alert' && x.preview.h === 138
+        && x.dotDeclared && SPARKLINE_PALETTE.includes(x.dotDeclared) && x.dotHidden === 'true')).toBe(true);
+      expect(s.cards[0]?.dotDeclared).toBe(color);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page, { delayQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('aria-busy', 'true', { timeout: 15_000 });
+      s = await page.evaluate(SPARKLINE_STATE);
+      expect(s.cards.every(x => x.canvas === null && x.preview?.role === 'status' && x.preview.t === '加载中…'
+        && x.preview.h === 138 && x.dotDeclared && SPARKLINE_PALETTE.includes(x.dotDeclared))).toBe(true);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page);
+    }
+  }
+});

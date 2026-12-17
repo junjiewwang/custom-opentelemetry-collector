@@ -5,7 +5,7 @@
  * 与 Grafana 12 的 Metrics Drilldown 形态一致；Select 把指标送进 Dashboard 面板。
  */
 
-import MetricSparkline from './MetricSparkline';
+import MetricSparkline, { metricPreviewColor } from './MetricSparkline';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import { formatYAxisValue } from '@/utils/metric';
 import { useMetricBrowser } from '../hooks/useMetricBrowser';
@@ -87,6 +87,7 @@ export function MetricsBrowser({
           const item = browser.items[name];
           const stats = computeSeriesStats(item?.series ?? []);
           const avg = stats.length > 0 ? stats.reduce((s, x) => s + x.avg, 0) / stats.length : null;
+          const seriesColor = metricPreviewColor(name);
           return (
             <section key={name} role="region" aria-labelledby={`metrics-browser-title-${name}`}
               className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>
@@ -104,9 +105,9 @@ export function MetricsBrowser({
               </div>
               <div className="px-2 pb-1" data-slot="metrics-browser-preview">
                 {item?.series.length ? (
-                  <MetricSparkline series={item.series} height={110} />
+                  <MetricSparkline series={item.series} height={138} metricName={name} />
                 ) : item?.error ? (
-                  <div className="flex h-[110px] flex-col items-center justify-center gap-1" role="alert" data-slot="metrics-browser-error">
+                  <div className="flex h-[138px] flex-col items-center justify-center gap-1" role="alert" data-slot="metrics-browser-error">
                     <span className="text-[11px] text-danger-600 dark:text-danger-300">查询失败</span>
                     <span className="max-w-[90%] truncate text-[10px] text-ink-muted" title={item.error}>{item.error}</span>
                     <button type="button" data-slot="metrics-browser-retry" onClick={() => browser.retry(name)}
@@ -115,14 +116,15 @@ export function MetricsBrowser({
                     </button>
                   </div>
                 ) : (
-                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-muted" role="status">
+                  <div className="flex h-[138px] items-center justify-center text-[11px] text-ink-muted" role="status">
                     {item?.loading ? '加载中…' : 'No data'}
                   </div>
                 )}
               </div>
               <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
                 title="当前时间窗内可见序列 avg 的平均（原始值，未做单位换算）">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-primary-500" />
+                <span aria-hidden="true" data-slot="metrics-browser-avg-dot" data-series-color={seriesColor}
+                  className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: seriesColor }} />
                 avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}
               </div>
             </section>

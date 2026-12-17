@@ -10759,3 +10759,176 @@ Ingress 抓到扰动入口/CSS/懒块与 130 批字节完全一致：
   模式按钮/示例/Options/文本域的对比度与几何都达标，
   没有把「已经达标」写成修复证据；本批真实的低对比只有
   chip `×`（2.34）与失败条文字（4.41）两处。
+
+## 第一百三十二批：Metrics 预览曲线对齐 Grafana 的坐标刻度与分类身份色
+
+### 起因
+
+上一轮以严苛用户视角把指标页与真实 Grafana 12.2.0
+（Metrics Drilldown 1.0.34，`Collector-Metrics` 指向同一 collector）
+逐页对比后，选定差距最大、且属于「一个组件精细打磨」的预览曲线：
+`src/features/metrics/components/MetricSparkline.tsx` +
+`src/features/metrics/components/MetricsBrowser.tsx` 的卡片呈现。
+真实截图证据（1600/390、深浅色）显示：
+
+- Grafana 预览卡有 Y 轴数值刻度、X 轴时间刻度、稀疏虚线网格，
+  canvas 382×138；我们只有一条曲线、无轴无网格、canvas 406×110（390 时 340×110），
+  只能靠卡片下方 `avg: 5.10` 一个小字读量级。
+- Grafana 按指标名分配分类色（`active_requests` 绿、
+  `connection_pool_active_size` 黄、`connection_pool_current_size` 蓝…），
+  avg 图例圆点与该序列同色；我们 162 张卡**全是同一个蓝**
+  （`MetricSparkline` 每卡只有一条序列，`GRAFANA_COLORS[i % 8]` 的 `i` 恒为 0），
+  avg 圆点是固定 `bg-primary-500`，无法凭颜色区分指标身份。
+- `MetricSparkline.tsx` 原注释写着「Grafana Metrics Drilldown 的预览图不显示
+  坐标轴标签/图例」并据此把 x/y 轴 `show: false` —— 与真实 Grafana 12.2 行为相反，
+  设计前提本身是错的，这是本批最该纠正的一点。
+- 卡片 `role="region"`/`aria-labelledby`、Select 深色变体与焦点环、
+  空/失败/忙碌播报、加载更多计数等 130/131 批能力改动前后都达标，
+  不作为本批修复证据。
+
+### 改动
+
+围绕预览曲线一个功能做到极致，改 2 个产品文件：
+
+- `MetricSparkline.tsx`：补 X 轴时间刻度（`HH:mm`，`hideOverlap`）、
+  Y 轴数值刻度（`formatYAxisValue`，`splitNumber: 4`）、深浅两态的
+  语义刻度色（深色 `#cbd5e1` / 浅色 `#6b7280`）与稀疏虚线网格，
+  `grid.containLabel` 防标签被裁；默认高度 110 → 138（与 Grafana 卡片一致）；
+  改掉错误注释，说明真实对齐口径。
+- 新增 `METRIC_PREVIEW_COLORS`（8 色）与 `metricPreviewColor(name)`：
+  FNV-1a 稳定哈希把指标名映射到分类色，同一指标换主题/视口/布局/排序都不变色；
+  8 色在深浅两种卡片背景上逐色验过非文字对比 ≥3:1
+  （`#3b82f6/#16a34a/#d97706/#dc2626/#0891b2/#ea580c/#a855f7/#db2777`），
+  避免 Grafana 的亮黄/亮绿在浅色白底上仅 1.5～1.9 的问题。
+  曲线、面积填充、avg 圆点共用该色；`data-slot="metric-sparkline"`
+  与 `data-series-color` 暴露稳定观测点。
+- `MetricsBrowser.tsx`：把 `metricName` 传入预览曲线、高度 138 传给
+  加载/失败/空占位（避免状态切换跳高），avg 装饰圆点改用同一
+  `metricPreviewColor(name)` 的内联背景色并补 `data-slot`，
+  `aria-hidden` 与文案不变。
+- `useMetricBrowser` 的缓存竞态口径、20 个候选、12/20 分页、排序快照、
+  `computeSeriesStats`/`formatYAxisValue`、`onSelect` 行为、
+  既有英文/中文文案与原有 `data-slot` 一律不动；没有新 API 或数据源。
+
+测试侧新增 3 个 Playwright 用例（246 个 test 声明，Playwright 266 例）：预览图坐标轴/分类身份色/
+avg 图例一致（含 canvas 像素证据）、布局与排序下身份色稳定、
+忙碌与失败态占位高度/播报/身份色；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径与 130 批 `mockMetricsBrowser` 夹具，
+新增 `SPARKLINE_STATE`（像素分析）、`SPARKLINE_COLOR`（独立复算哈希对照）。
+
+### 验证证据
+
+- `/tmp/b137-audit.mjs` 改动后 32 态
+  （深浅 × 390/1600 × `idle/rows/sort-data/search/empty/error/loading/more`）：
+  `hard=[]`、低对比 `bad=0`、`faint=0`、`wide=0`、页面异常 0、`sw<=width`；
+  76 张采样卡片里 52 张有曲线的卡片全部满足
+  `data-series-color` 属 8 色调色板、色对卡片背景 ≥3:1、
+  刻度色对卡片背景 4.83～9.85、avg 圆点计算色与曲线声明色一致；
+  canvas 像素证据最小值 `leftText=40`（Y 轴刻度）、`bottomText=93`（X 轴刻度）、
+  `colorMatch=187`（声明色像素）、`gridRows>=81`（网格/面积），
+  canvas 高度恒 138，宽 340/406/1286 都不越界。
+- `/tmp/b137-verify.mjs` 自建护栏 **164/164**：32 组 × 4 项基线
+  （语义令牌/AA/几何、预览图坐标轴与身份色、卡片既有语义不退化、
+  工具栏与状态）+ 模式断言（默认三卡互异、Rows、排序、搜索、空态、
+  失败、忙碌、加载更多）。
+- 真实页面截图 `/tmp/grafana-shots/b137-*.png`：深浅 × 390/1600 均有
+  Y/X 刻度、网格线与互异分类色，390px 卡片 canvas `x=25..365` 全在视口内
+  （Grafana 390 预览卡 canvas `x=75..457` 右侧被裁）。
+- Ingress 正向部署字节：入口 HTML `dd1e03d4…`、入口 `index-BWWndNhu.js`
+  `b375b68f…`、`index-D3Z1WB_c.css` `f7139c26…`、
+  `vendor-react-DviGa1c3.js` `83d73694…` 与
+  `LogsPage-CJ1x3F2N.js` `7fbcfae2…`、`MetricsPage-BjVwDrLc.js` `72c849fe…`、
+  `StorageAdminPage-CwvmjiT3.js` `2b94bf89…`、`TracesPage-BsRdqiUC.js` `e4e86935…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（58 个，扰动前串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 5/6 → 单独复跑 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 6/7 → 单独复跑 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212。
+- 定向 3 例 **3 passed**（28.7s）；干净全量 `npm run test:e2e` **266/266**（首跑无抖动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 131 批实现
+（保留新增 3 个用例与 `SPARKLINE_STATE`/`SPARKLINE_COLOR`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 131 批字节完全一致：
+
+- 扰动入口 `index-Cab45k3V.js`（`ff4f5433…`）+ `index-Bv8TIKmj.css`
+  （`994222fa…`）与 131 批正向字节相同；入口 HTML `e838a20e…`
+  与 Ingress 取回一致，本地 `dist` 的入口/CSS/`vendor-react` 与
+  4 个页面懒块 sha256 也逐一相等，Ingress 200。
+- 同一口径的 32 态审计在扰动版复跑：52 张采样 canvas 的
+  `data-slot="metric-sparkline"` 从 52 → 0、canvas 高度 138 → 110、
+  Y 轴边缘像素最小值 37 → 14（仅曲线边缘）、X 轴底部像素 95 → 26、
+  声明色匹配像素 187 → 0、身份色种类 3/态 → 0、avg 圆点同色 52 → 0；
+  改动前后 `hard=[]`、低对比 0、`wide=0`、页面异常 0 不变。
+- 护栏 **124/164（40 FAIL，有完整 SUMMARY）**：28 项
+  `卡片既有语义不退化`（无 `data-slot="metrics-browser-avg-dot"`，
+  身份色圆点缺失）、4 项 `默认候选集`、4 项 `三卡身份色互异`、
+  4 项 `加载更多`（都要求存在新预览曲线槽）。
+  其余 124 项 PASS 都是扰动版本来就满足的既有能力（语义令牌/AA/几何、
+  卡片 `role="region"`/Select 环、工具栏、空/失败/忙碌播报与分页计数）；
+  也如实说明 `预览图坐标轴与身份色` 一项在无新槽的态走
+  「确认没有残留槽」的分支，因此扰动版该项不报红，红项集中在上述 4 类。
+- 定向 e2e **3 failed**：三例都在
+  `expect(page.locator('[data-slot="metric-sparkline"] canvas').first()).toBeVisible()`
+  处等待到超时，完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `dd1e03d4…`、入口 `index-BWWndNhu.js`
+  `b375b68f…`、CSS `f7139c26…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **164/164**、干净全量 Playwright **266/266**，
+  Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（各 1 次成功，
+  有 `Built`），没有走离线二进制换入路径，也没有把
+  `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版把「canvas 在视口内」当成全模式必检项，但失败/忙碌态没有 canvas；
+  又把错误占位（含文字的 `role="alert"`）误当作需要 `role="status"` 的预览提示，
+  得到 12 项假失败（**152/164**）。改成「有 canvas 才校验几何」、
+  「预览提示允许 `status`/`alert`」后 **164/164**，产品断言未放宽
+  （有曲线的卡片仍逐项校验刻度像素、身份色与 AA）。
+- 定向 3 例首跑 **1 passed / 2 failed**，两处都是新增用例自己的口径问题：
+  点击「加载更多」后前 4 张卡可能仍在补取（无 `data-series-color`），
+  且失败夹具 reload 时沿用 `q=zzzz` 的 URL 状态导致网格为空。
+  加显式等待、「清除搜索」后再换夹具，并用独立的
+  `SPARKLINE_COLOR` 哈希复算作为颜色对照口径（不再依赖"前 4 张"快照），
+  随后 **3 passed (28.7s)**；产品代码与产品断言未改。
+- 像素指标里 `gridRows` 同时会被面积填充的低 alpha 像素抬高
+  （扰动版也有 70 行），因此**没有**把它当作「网格线存在」的证明；
+  护栏只用它做「低 alpha 像素存在」的基线，坐标轴证据取
+  `leftText`/`bottomText`、声明色匹配像素与真实截图。
+- 8 色分类色不是凭观感选的：先用 WCAG 相对亮度逐个算了
+  对浅色 `--ui-surface`（255,255,255）与深色（30,41,59）的比值，
+  只保留两态都 ≥3:1 的 8 个（3.03～4.83）；
+  原有 `GRAFANA_COLORS` 里的 `#fac858`/`#91cc75` 在白底只有 1.56/1.89，
+  因此预览曲线没有直接复用它。
+- 坐标轴是否真的画出来用 `canvas.getImageData` 的像素证据判定
+  （左边缘/底边缘不透明像素、声明色匹配像素、低 alpha 网格像素），
+  没有把 ECharts 配置字符串或 `className` 当作渲染成功。
+- 58 个历史护栏里 `b82` 的 `/logs` 无计数节点抖动仍是 **2/3**；
+  `b90` 竞态夹具 **5/6**、`b95` 窄屏加载态 **6/7** 各出现一次，
+  两例单独复跑分别 **6/6**、**7/7**，与本批预览曲线改动无关，
+  如实保留，未改产品/护栏口径；其余 55 个一次满分。
+- 58 个历史护栏串行转后台执行、核对每个 SUMMARY 后才开始扰动。
+- Grafana 对比用的是本机真实 Grafana 12.2.0 + Metrics Drilldown 1.0.34，
+  只读登录与 API 探测，没有重置口令、没有写 Grafana 配置；
+  本批没有 port-forward、没有改 Tempo 兼容端点。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Metrics Browser 预览曲线的坐标刻度/网格、分类身份色与
+  avg 图例同色；没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `useMetricBrowser`、`MetricNameCombobox`、`TimeSeriesChart`/`chartTheme.ts` 的
+  `GRAFANA_COLORS`、Dashboard 面板与 Query 编辑器都未改。
+- 上一轮对比中另外指出的深色输入默认灰底、Select 后 76 序列面板、
+  首图垂直位置与时间平移 affordance 都**没有**在本批处理；
+  本批 32 态改动前后 `hard=[]`、页面异常 0、`wide=0`，
+  卡片 `role="region"`/Select 环/播报/加载更多等既有能力都达标，
+  没有把「已经达标」写成修复证据。
