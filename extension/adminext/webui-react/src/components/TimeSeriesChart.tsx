@@ -118,11 +118,12 @@ export default function TimeSeriesChart({
   // -- Loading State ----------------------------------------------------
   if (loading) {
     return (
-      <div style={{ height }} className="bg-canvas rounded-lg" role="status" aria-live="polite">
+      <div style={{ height }} className="bg-canvas rounded-lg" role="status" aria-live="polite"
+        data-slot="chart-loading">
         <EmptyState
           icon="fas fa-spinner fa-spin"
-          iconColor="text-blue-300"
-          iconBg="bg-blue-50"
+          iconColor="text-primary-600 dark:text-primary-200"
+          iconBg="bg-primary-50 dark:bg-primary-900/30"
           title="Loading..."
           size="sm"
         />
@@ -133,7 +134,7 @@ export default function TimeSeriesChart({
   // -- Empty State ------------------------------------------------------
   if (series.length === 0) {
     return (
-      <div style={{ height }} className="bg-canvas rounded-lg">
+      <div style={{ height }} className="bg-canvas rounded-lg" role="status" data-slot="chart-empty">
         <EmptyState icon="fas fa-chart-line" title="No data" size="sm" />
       </div>
     );
@@ -142,20 +143,24 @@ export default function TimeSeriesChart({
   // -- Chart Render -----------------------------------------------------
   return (
     <div>
-      <ReactEChartsCore
-        echarts={echarts}
-        option={option}
-        style={{ height, width: '100%' }}
-        notMerge={true}
-        lazyUpdate={true}
-        onEvents={onEvents}
-      />
+      <div role="img" aria-label="时间序列图" data-slot="chart-canvas">
+        <ReactEChartsCore
+          echarts={echarts}
+          option={option}
+          style={{ height, width: '100%' }}
+          notMerge={true}
+          lazyUpdate={true}
+          onEvents={onEvents}
+        />
+      </div>
       {/* Legend Stats Footer (below chart, Grafana-style) */}
       {stats && stats.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted" data-slot="chart-legend-stats">
+        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted"
+          role="group" aria-label="序列统计" data-slot="chart-legend-stats">
           {stats.slice(0, 8).map((s, i) => (
             <div key={s.name} className="flex min-w-0 flex-wrap items-center gap-2" title={s.name}>
               <span
+                aria-hidden="true"
                 className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
                 style={{
                   backgroundColor: GRAFANA_STATS_COLORS[i % GRAFANA_STATS_COLORS.length],

@@ -10255,3 +10255,153 @@ Ingress 抓到扰动入口/CSS/懒块与 127 批字节完全一致：
   页面异常 0，页签最低 4.55/6.96、徽标 AA、焦点环、roving tabindex、
   compact 的 `overflow-x-auto` 与 390px 几何都达标，
   没有把「已经达标」写成修复证据。
+
+## 第一百二十九批：共享时间序列图的加载态语义色、图例与画布可访问名收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯 `src/components/TimeSeriesChart.tsx`
+（Storage 的按天用量面积图、Metrics 面板/查询页的时间序列图共用 ECharts 封装）。
+用 `/tmp/b134-audit.mjs` 在真实 Ingress 页面上跑 24 态
+（深浅 × 390/1600 × `storage-data/storage-loading/storage-empty/metrics-panel/
+metrics-query/metrics-query-loading`），受控 admin/metrics 夹具，
+采集硬编码令牌、最近不透明祖先口径的 AA、`role`/可访问名、装饰图标、
+图例统计小字、canvas 几何与页面异常。改动前发现：
+
+- 加载态沿用 `iconColor="text-blue-300"` + `iconBg="bg-blue-50"` 两个硬编码色阶，
+  8 个 loading 态 `hard=['bg-blue-50','text-blue-300']`，
+  spinner 图标实测 **1.66**（低于 AA，也低于图形对象 3:1），
+  深色态还是一块浅蓝孤岛；24 态里 `bad=8` 全部来自这里。
+- 图例统计 footer 只是裸 `div`，8 个态都没有 `role`/可访问名；
+  8 个序列色点没有 `aria-hidden`（装饰图形混进可访问树），
+  统计小字本身 4.76/5.71 达标。
+- 12 个有数据的 canvas 态，ECharts 画布本身没有可访问名，
+  外层也没有 `role="img"`/`aria-label`；`'No data'` 空结果没有 `role="status"`。
+- 改动前后 `wide=0`、页面异常 0、`text-ink-faint` 在图表根节点为 0，
+  统计小字 4.76/5.71、`role="status"` 的加载播报、几何与阈值/缩放配置都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/components/TimeSeriesChart.tsx` 一个产品文件，5 处收敛：
+
+- 加载态改用语义色 `iconColor="text-primary-600 dark:text-primary-200"`、
+  `iconBg="bg-primary-50 dark:bg-primary-900/30"`，并加
+  `data-slot="chart-loading"` 便于稳定观测；`role="status" aria-live="polite"` 不变。
+  浅色 spinner 4.75、深色 7.29（改动前 1.66）。
+- 空结果外层加 `role="status" data-slot="chart-empty"`，与 126 批面板空结果同一口径。
+- ECharts 画布外层加 `role="img" aria-label="时间序列图" data-slot="chart-canvas"`，
+  让画布在辅助技术下有名字；组件树顺序、`option`、点击回调与尺寸不变。
+- 图例统计 footer 加 `role="group" aria-label="序列统计"`；
+  序列色点补 `aria-hidden="true"`（身份色由 ECharts 调色板提供，不改色）。
+- `buildTimeSeriesOption`/`chartTheme.ts`、`GRAFANA_COLORS`、
+  `computeSeriesStats`、`formatYAxisValue`、阈值线、DataZoom、tooltip、
+  既有文案 `Loading...`/`No data`/`min/max/avg/last` 与 `data-slot` 一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 257 个）：加载态语义色与播报、
+图例统计分组与画布可访问名、空结果播报与画布形态回归，
+均按深浅 × 390/1600 逐视口跑，复用 `STATE_CONTRAST` 全页 AA 口径；
+新增 `CHART_STATE` 状态提取与 `mockChartPages` 夹具（可延迟/空 daily 与 query_range）。
+
+### 验证证据
+
+- 审计改动后 24 态：`hard=[]`、低对比 `bad=0`（改动前 8）、`wide=0`、
+  页面异常 0；8 个加载态图标 4.75/7.29，4 个空结果态有 `role="status"`；
+  8 个图例态 `role="group" aria-label="序列统计"`、8/8 色点 `aria-hidden`；
+  12 个 canvas 态外层 `role="img" aria-label="时间序列图"` 全部可解析；
+  统计小字 4.76/5.71 与几何不变。
+- `/tmp/b134-verify.mjs` 自建护栏 **116/116**：24 组 × 4 项基线
+  （语义令牌/AA 含 loading 图标实测、几何含 canvas/legend rect、
+  图表可访问名、图例统计）+ 8 项加载播报 + 4 项空结果播报 + 8 项统计数值。
+- Ingress 正向部署字节：入口 HTML `dde5fca8…`、入口 `index-DmLrP2wR.js`
+  `c87d44dc…`、`index-CmUi4SUe.css` `bf309c82…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、两个共享 `index-*.js` 与
+  `LogsPage-CNovKvl3.js` `687cdc25…`、`MetricsPage-BK4Iqxox.js` `179eb440…`、
+  `StorageAdminPage-DkpUA2dV.js` `b914b0fe…`、`TracesPage-Nmr-pxZm.js` `8093f4e5…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（55 个，扰动前串行跑完，除已知抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208。
+- 定向 3 例 **3 passed**（26.6s）；全量 `npm run test:e2e` **257/257**；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 128 批实现
+（保留新增 3 个用例与 `CHART_STATE`/`mockChartPages`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 128 批字节完全一致：
+
+- 扰动入口 `index--Suqb5lC.js`（`0d662787…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 128 批正向字节相同；入口 HTML `26791b36…` 与 Ingress 取回一致，
+  本地 `dist` 的入口/CSS/`MetricsPage-Bi0zNL6n.js` 懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **76/116（40 FAIL，有完整 SUMMARY）**：12 项 `图表可访问名`
+  （无 `role="img"`/`aria-label="时间序列图"`）、8 项 `语义令牌/AA`
+  （`bg-blue-50`/`text-blue-300` 与 spinner 1.66）、8 项 `加载播报`、
+  4 项 `空结果播报`、8 项 `图例统计`（无分组名且色点未装饰化）。
+  76 项 PASS 都是扰动版本来就满足的既有能力（几何、统计小字 AA、
+  `min/max/avg/last` 数值、加载前的 `role="status"` 文本等），未当作修复证据。
+- 定向 e2e **3 failed**：加载态例在 `[data-slot="chart-loading"]` 可见性断言失败，
+  图例例在 `expect(s.legend?.role).toBe('group')` 收到 null，
+  空结果例在 `[data-slot="chart-empty"]` 可见性断言失败；
+  三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `dde5fca8…`、入口 `index-DmLrP2wR.js`
+  `c87d44dc…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **116/116**、干净全量 Playwright **257/257**，
+  Ingress 200、pod 就绪；1 个导航超时抖动单独复跑通过后才重跑干净全量，
+  未用「抖动不算」的口径掩盖失败。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计首版把 canvas 的「祖父节点」当作画布外层，实际 ECharts 是
+  canvas → 渲染 div → `echarts-for-react` div → 我们新加的 wrapper（第 3 层祖先），
+  导致 `wrapRole` 一直为 null；改用 `canvas.closest('[data-slot="chart-canvas"]')`
+  后 12/12 才正确读到 `role="img"`。
+- 护栏首版把序列色点（无文字的 `<span>`）也算进文字 AA 口径，
+  得到 8 项假失败（色点 `color` 继承自父级，叠自身蓝底约 1.02）；
+  色点已 `aria-hidden` 且无文字，改为只校验有文字的 span 后 **116/116**，
+  产品断言未放宽（装饰化与背景色仍逐项断言）。
+- 审计状态里的 `status` 取页面第一个 `[role="status"]`，在 Metrics 页会命中
+  125 批常驻的自动刷新播报区（sr-only）；因此护栏改用
+  `[data-slot="chart-loading"], [data-slot="chart-empty"]` 精确定位图表状态，
+  硬编码令牌扫描仍覆盖所有 `[role="status"]` 以免漏检。
+- `faint` 首版统计整页（`1600px` 页头既有 1 处 `text-ink-faint`），
+  与图表无关；护栏口径收窄到 `[data-slot^="chart-"]` 子树，
+  没有把页面既有边界写成图表问题。
+- 检查部署字节时按旧命名比对会得到 Ingress SPA 回退；
+  改为从当前 `dist/assets` 实际文件名逐一比对后 10 项 sha256 全部相等。
+- 恢复后合并「护栏 + 全量 e2e」的首次全量出现 1 个
+  `page.goto('/ui/apps')` 30s 超时（Toast 常驻 live region 用例），
+  **256 passed / 1 failed**；该例单独复跑 **1 passed (3.6s)**，
+  断言口径与产品代码未改，判定为 Chrome/Ingress 瞬时超时抖动，
+  随后再跑一次干净全量核对结果，未把抖动写成通过。
+- 随后一次全量又出现 2 个导航/加载态超时（SearchableSelect default 变体的
+  `waitForLoadState('networkidle')`、traceID 深链的详情按钮等待），
+  **255 passed / 2 failed**；两例单独复跑 **2 passed (3.8s)**，
+  同属 Chrome/Ingress 瞬时抖动，之后又跑一次干净全量才写结论。
+- 55 个历史护栏里 `b82` 的 `/logs` 无计数节点抖动仍是 **2/3**
+  （失败项是该节点 `ratio=0`），与本批图表改动无关，如实保留，
+  未改产品/护栏口径；`b123` 的 status 作用域口径在 125 批已收窄，
+  本批新增的空结果播报区没有造成误报。
+- 55 个历史护栏串行转后台执行、核对 55 行后才开始扰动；
+  定向 3 例与全量 257 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛共享时间序列图的加载态语义色、空结果播报、画布可访问名、
+  图例分组与装饰色点；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`buildTimeSeriesOption`/`chartTheme.ts`、
+  `GRAFANA_COLORS`、`computeSeriesStats`、阈值线/DataZoom/tooltip、
+  点击回调、图表尺寸与既有英文文案/`data-slot` 保持原样。
+- 128 批共享 Tabs、127 批 Services 焦点竞态、126 批 Metrics 面板编辑器
+  未再改动；本批 24 态改动前后 `wide=0`、页面异常 0，
+  统计小字 4.76/5.71、几何、加载 `role="status"` 文本与数值口径都达标，
+  没有把「已经达标」写成修复证据。

@@ -10380,3 +10380,182 @@ test('共享 Tabs 慢设备方向键与 Home/End 焦点收敛', async ({ page })
     }
   }
 });
+
+/** 共享图表状态：加载/空态播报、图例统计、画布可访问名与 AA。 */
+const CHART_STATE = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const status = document.querySelector('[data-slot="chart-loading"], [data-slot="chart-empty"]');
+  const legend = document.querySelector('[data-slot="chart-legend-stats"]');
+  const canvas = document.querySelector('[data-slot="metric-panel"] canvas, [data-slot="panel-card"] canvas, canvas');
+  const wrap = canvas?.closest('[data-slot="chart-canvas"]') || null;
+  const rect = (e: Element | null | undefined) => { if (!e) return null;
+    const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; };
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set([...document.querySelectorAll('[role="status"]')]
+      .flatMap(e => [...(e.outerHTML.match(hardRe) || [])]))],
+    faint: [...document.querySelectorAll('[data-slot^="chart-"]')]
+      .reduce((a, e) => a + e.querySelectorAll('[class*="text-ink-faint"]').length, 0),
+    status: status ? { slot: status.getAttribute('data-slot'), role: status.getAttribute('role'),
+      live: status.getAttribute('aria-live'), text: status.textContent?.trim().slice(0, 40),
+      ratio: ratio(status), rect: rect(status),
+      icon: (() => { const i = status.querySelector('i'); return i
+        ? { cls: i.className, hidden: i.getAttribute('aria-hidden'), ratio: ratio(i) } : null; })() } : null,
+    legend: legend ? { role: legend.getAttribute('role'), label: legend.getAttribute('aria-label'),
+      t: legend.textContent?.trim().slice(0, 120), rect: rect(legend),
+      rows: [...legend.querySelectorAll(':scope > div')].map(d => ({ title: d.getAttribute('title'),
+        ratio: ratio(d), rect: rect(d),
+        dot: (() => { const s = d.querySelector('span'); return s
+          ? { hidden: s.getAttribute('aria-hidden'), bg: getComputedStyle(s).backgroundColor } : null; })(),
+        spans: [...d.querySelectorAll('span')].filter(s => (s.textContent || '').trim())
+          .map(s => ({ t: s.textContent?.trim().slice(0, 30), ratio: ratio(s) })) })) } : null,
+    canvas: canvas ? { rect: rect(canvas), wrapRole: wrap?.getAttribute('role'),
+      wrapAria: wrap?.getAttribute('aria-label') } : null,
+  };
+};
+
+const CHART_DAILY = { points: Array.from({ length: 7 }, (_, i) => ({ date: '2026.12.' + (10 + i),
+  bySignal: { traces: 1000 + i, metrics: 500 + i, logs: 2000 + i },
+  byApp: { 'app-1': 1000 + i, 'app-2': 2000 + i } })) };
+
+/** 存储页与指标查询页的受控接口；daily/query_range 可延迟或给空数据。 */
+async function mockChartPages(page: Page, opts: { delayDaily?: boolean; delayQuery?: boolean; emptyDaily?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-1","name":"acme"},{"id":"app-2","name":"beta"}],"total":2}' }));
+  await page.route('**/api/v2/observability/admin/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.includes('/disk-usage/daily')) {
+      if (opts.delayDaily) await new Promise(r => setTimeout(r, 2600));
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(opts.emptyDaily ? { points: [] } : CHART_DAILY) });
+    }
+    if (path.endsWith('/status')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"provider":"elasticsearch","healthy":true,"version":"8.12.0","indices":[]}' });
+    if (path.endsWith('/health')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"healthy":true,"latency_ms":12}' });
+    if (path.endsWith('/disk-usage')) return route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"totalBytes":536870912000,"usedBytes":200000000000,"availableBytes":336870912000,"bySignal":{}}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_cpu_count","go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: 'go_cpu_count' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 12 },
+          { timeUnixMilli: String(now - 30000), value: 15 },
+          { timeUnixMilli: String(now), value: 18 }] }] }) });
+  });
+}
+
+/** 加载态用语义图标色，浅/深都达 AA 且无硬编码色阶。 */
+test('共享图表加载态语义色与播报', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockChartPages(page, { delayDaily: true, delayQuery: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const path of ['/ui/storage', '/ui/metrics?tab=query&q=go_cpu_count']) {
+        await page.goto(path);
+        await expect(page.locator('[data-slot="chart-loading"]')).toBeVisible({ timeout: 10_000 });
+        const s = await page.evaluate(CHART_STATE);
+        expect(s.hard, `${path} dark=${dark} width=${width}`).toEqual([]);
+        expect(s.faint).toBe(0);
+        expect(s.status?.role).toBe('status');
+        expect(s.status?.live).toBe('polite');
+        expect(s.status?.text).toContain('Loading...');
+        expect(s.status?.icon?.cls).toContain('text-primary-600');
+        expect(s.status?.icon?.cls).toContain('dark:text-primary-200');
+        expect(s.status?.icon?.hidden).toBe('true');
+        expect(s.status?.icon?.ratio).toBeGreaterThanOrEqual(4.5);
+        expect(s.status?.rect?.r).toBeLessThanOrEqual(width);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 图例统计分组、装饰色点、统计小字与画布可访问名。 */
+test('共享图表图例统计分组与画布可访问名', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockChartPages(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const path of ['/ui/metrics', '/ui/metrics?tab=query&q=go_cpu_count']) {
+        await page.goto(path);
+        await expect(page.locator('[data-slot="chart-legend-stats"]').first()).toBeVisible({ timeout: 10_000 });
+        const s = await page.evaluate(CHART_STATE);
+        expect(s.legend?.role).toBe('group');
+        expect(s.legend?.label).toBe('序列统计');
+        expect(s.legend?.t).toContain('min:12');
+        expect(s.legend?.t).toContain('max:18');
+        expect(s.legend?.t).toContain('avg:15');
+        expect(s.legend?.t).toContain('last:18');
+        expect(s.legend?.rows.length).toBeGreaterThanOrEqual(1);
+        expect(s.legend?.rows.every(x => x.title && x.dot?.hidden === 'true'
+          && (x.ratio ?? 0) >= 4.5 && x.spans.every(z => (z.ratio ?? 0) >= 4.5))).toBe(true);
+        expect(s.canvas?.wrapRole).toBe('img');
+        expect(s.canvas?.wrapAria).toBe('时间序列图');
+        expect(s.canvas?.rect?.r).toBeLessThanOrEqual(width);
+        expect(s.sw).toBeLessThanOrEqual(width);
+        expect(s.hard).toEqual([]);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});
+
+/** 空结果有播报，有数据时画布仍保持可访问名与几何。 */
+test('共享图表空结果播报与画布形态回归', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockChartPages(page, { emptyDaily: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/storage');
+      await expect(page.locator('[data-slot="chart-empty"]')).toBeVisible({ timeout: 10_000 });
+      let s = await page.evaluate(CHART_STATE);
+      expect(s.status?.role).toBe('status');
+      expect(s.status?.text).toBe('No data');
+      expect(s.status?.icon?.hidden).toBe('true');
+      expect(s.status?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.canvas).toBeNull();
+      expect(s.hard).toEqual([]);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.unroute('**/api/v2/observability/admin/**');
+      await mockChartPages(page);
+      await page.reload();
+      await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10_000 });
+      s = await page.evaluate(CHART_STATE);
+      expect(s.canvas?.wrapRole).toBe('img');
+      expect(s.canvas?.wrapAria).toBe('时间序列图');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/admin/**');
+      await mockChartPages(page, { emptyDaily: true });
+    }
+  }
+});
