@@ -37,15 +37,17 @@ export function MetricsBrowser({
     <div data-slot="metrics-browser">
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3" data-slot="metrics-browser-toolbar">
         <div className="relative min-w-[220px] flex-1">
-          <i className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-ink-muted" />
+          <i aria-hidden="true" className="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-ink-muted" />
           <input
             type="text"
             value={query}
             onChange={e => onQueryChange(e.target.value)}
             placeholder="Search metric"
             aria-label="Search metric"
+            autoComplete="off"
+            spellCheck={false}
             data-slot="metrics-browser-search"
-            className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-8 pr-14 text-sm text-ink outline-none focus:border-primary-500"
+            className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-8 pr-14 text-sm text-ink focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           />
           <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-muted" data-slot="metrics-browser-count">
             {browser.filtered.length}
@@ -55,14 +57,14 @@ export function MetricsBrowser({
           aria-label="Sort by"
           value={browser.sort}
           onChange={e => browser.setSort(e.target.value as 'default' | 'name' | 'data')}
-          className="rounded-lg border border-line bg-canvas px-2 py-1.5 text-xs text-ink-soft"
+          className="rounded-lg border border-line bg-canvas px-2 py-1.5 text-xs text-ink-soft focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           data-slot="metrics-browser-sort"
         >
           <option value="default">Default</option>
           <option value="name">Name</option>
           <option value="data">有数据优先</option>
         </select>
-        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5" data-slot="metrics-browser-layout">
+        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5" role="group" aria-label="布局方式" data-slot="metrics-browser-layout">
           {(['grid', 'rows'] as const).map(v => (
             <button
               key={v}
@@ -70,7 +72,7 @@ export function MetricsBrowser({
               data-layout={v}
               aria-pressed={layout === v}
               onClick={() => onLayoutChange(v)}
-              className={`rounded-md px-2 py-1 text-xs ${layout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}
+              className={`rounded-md px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${layout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}
             >
               {v === 'grid' ? 'Grid' : 'Rows'}
             </button>
@@ -86,14 +88,16 @@ export function MetricsBrowser({
           const stats = computeSeriesStats(item?.series ?? []);
           const avg = stats.length > 0 ? stats.reduce((s, x) => s + x.avg, 0) / stats.length : null;
           return (
-            <section key={name} className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>
+            <section key={name} role="region" aria-labelledby={`metrics-browser-title-${name}`}
+              className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <h4 className="min-w-0 truncate text-xs font-semibold text-ink-soft" title={name}>{name}</h4>
+                <h4 id={`metrics-browser-title-${name}`}
+                  className="min-w-0 truncate text-xs font-semibold text-ink-soft" title={name}>{name}</h4>
                 <button
                   type="button"
                   data-slot="metrics-browser-select"
                   onClick={() => onSelect(name)}
-                  className="flex-shrink-0 rounded border border-primary-200 bg-primary-50 px-2 py-1 text-[11px] text-primary-700 hover:bg-primary-100"
+                  className="flex-shrink-0 rounded border border-primary-200 bg-primary-50 px-2 py-1 text-[11px] text-primary-700 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/30 dark:text-primary-200 dark:hover:bg-primary-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 >
                   Select
                 </button>
@@ -106,19 +110,19 @@ export function MetricsBrowser({
                     <span className="text-[11px] text-danger-600 dark:text-danger-300">查询失败</span>
                     <span className="max-w-[90%] truncate text-[10px] text-ink-muted" title={item.error}>{item.error}</span>
                     <button type="button" data-slot="metrics-browser-retry" onClick={() => browser.retry(name)}
-                      className="mt-1 rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong min-h-[24px]">
+                      className="mt-1 rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                       重试
                     </button>
                   </div>
                 ) : (
-                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-muted">
+                  <div className="flex h-[110px] items-center justify-center text-[11px] text-ink-muted" role="status">
                     {item?.loading ? '加载中…' : 'No data'}
                   </div>
                 )}
               </div>
               <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
                 title="当前时间窗内可见序列 avg 的平均（原始值，未做单位换算）">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary-500" />
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-primary-500" />
                 avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}
               </div>
             </section>
@@ -127,10 +131,10 @@ export function MetricsBrowser({
       </div>
 
       {browser.filtered.length === 0 && (
-        <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-muted" data-slot="metrics-browser-empty">
+        <div className="rounded-xl border border-line bg-surface p-8 text-center text-sm text-ink-muted" role="status" data-slot="metrics-browser-empty">
           <div>没有匹配「{query.trim()}」的指标</div>
           <button type="button" onClick={() => onQueryChange('')} data-slot="metrics-browser-clear"
-            className="mt-2 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong">
+            className="mt-2 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
             清除搜索
           </button>
         </div>
@@ -141,7 +145,7 @@ export function MetricsBrowser({
             type="button"
             data-slot="metrics-browser-more"
             onClick={browser.loadMore}
-            className="rounded-lg border border-line bg-surface px-4 py-1.5 text-xs text-ink-soft hover:bg-canvas"
+            className="rounded-lg border border-line bg-surface px-4 py-1.5 text-xs text-ink-soft hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             加载更多（还有 {browser.filtered.length - browser.visible.length} 个）
           </button>

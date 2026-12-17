@@ -10405,3 +10405,161 @@ Ingress 抓到扰动入口/CSS/懒块与 128 批字节完全一致：
   未再改动；本批 24 态改动前后 `wide=0`、页面异常 0，
   统计小字 4.76/5.71、几何、加载 `role="status"` 文本与数值口径都达标，
   没有把「已经达标」写成修复证据。
+
+## 第一百三十批：Metrics Browser 预览网格的分组、键盘与深色态收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/features/metrics/components/MetricsBrowser.tsx`
+（Grafana Metrics Drilldown 风格的指标预览网格：搜索/排序/Grid·Rows 工具栏 +
+每张指标一张预览卡、失败重试、空结果与加载更多）。
+用 `/tmp/b135-audit.mjs` 在真实 Ingress 页面上跑 32 态
+（深浅 × 390/1600 × `idle/rows/sort-data/search/empty/error/loading/more`），
+受控 `metrics/names`（20 个候选）与 `query_range`（正常/失败/延迟）夹具，
+采集 `role`/可访问名、`aria-labelledby` 可解析性、`aria-hidden`、
+焦点环、最近不透明祖先口径的 AA、几何与页面异常。改动前发现：
+
+- 工具栏搜索图标 32/32 态没有 `aria-hidden`；搜索框用
+  `outline-none focus:border-primary-500`，32/32 无 `focus-visible` 环，
+  也没有 `autoComplete`/`spellCheck`；排序 `select` 与 64 个布局按钮全无焦点环；
+  布局切换容器 32/32 没有 `role`/可访问名（`aria-pressed` 已有）。
+- 76 张采样卡片（每态前 3 张）都是裸 `<section>`，没有 `role="region"`
+  或 `aria-labelledby`；76 个 Select 按钮没有深色变体与焦点环，
+  深色态是浅蓝孤岛（实测 6.16，浅色也 6.16）；
+  76 个 avg 身份色点没有 `aria-hidden`。
+- 加载中/No data 的预览提示 12 处没有 `role="status"`；
+  12 个失败态重试按钮、4 个空态清除按钮、20 个加载更多按钮都没有焦点环；
+  4 个空结果态没有播报语义（`role="alert"` 的失败态本来正确）。
+- 改动前后 `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  搜索/计数/排序/标题/avg 小字 4.55～17.06、几何、网格 `aria-busy`、
+  `aria-pressed` 与错误文案都达标；这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/features/metrics/components/MetricsBrowser.tsx` 一个产品文件，10 处收敛：
+
+- 搜索图标补 `aria-hidden`；输入框加 `autoComplete="off" spellCheck={false}`，
+  并把 `outline-none focus:border-primary-500` 换成
+  `focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40`；
+  排序 `select` 补同口径的 `focus-visible` 环与边框令牌。
+- 布局切换容器加 `role="group" aria-label="布局方式"`，两个按钮补
+  `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500`。
+- 每张卡片 `role="region" aria-labelledby`（`<h4 id>` 由指标名生成且不改文案），
+  Select 按钮补 `dark:border-primary-700 dark:bg-primary-900/30
+  dark:text-primary-200 dark:hover:bg-primary-900/60` 与焦点环，
+  avg 身份色点补 `aria-hidden`。
+- 预览「加载中…/No data」补 `role="status"`；空结果容器补 `role="status"`；
+  重试/清除搜索/加载更多三个按钮补焦点环。
+- `useMetricBrowser` 的缓存与竞态口径、20 个候选、12/20 分页、
+  排序快照、`onSelect` 行为、既有英文/中文文案与全部 `data-slot` 一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 260 个）：工具栏语义/分组/键盘边界、
+卡片区域语义/深色 Select/空结果播报、忙碌态/失败播报/加载更多键盘环，
+均按深浅 × 390/1600 逐视口跑，复用 `STATE_CONTRAST` 全页 AA 口径；
+工具栏例对候选计数用 `expect.poll` 等接口回填，避免首帧竞态；
+新增 `BROWSER_STATE` 状态提取与 `mockMetricsBrowser` 夹具（可失败/延迟 query_range）。
+
+### 验证证据
+
+- 审计改动后 32 态：`hard=0`、`faint=0`、低对比 `bad=0`、`wide=0`、页面异常 `errors=0`；
+  搜索框/排序 32/32 有 `focus-visible` 环、32/32 `autoComplete=off`/`spellCheck=false`，
+  32/32 图标装饰化、32/32 布局分组语义、64/64 布局按钮有环；
+  76 张采样卡片 `role="region"` 与 `aria-labelledby` 可解析、
+  76/76 Select 有深色变体与环（深色 6.16 → 7.29）、76/76 avg 点装饰化；
+  12 处加载播报、12/12 重试环、4/4 空结果播报与清除环、20/20 加载更多环。
+- `/tmp/b135-verify.mjs` 自建护栏 **156/156**：32 组 × 4 项基线
+  （语义令牌/AA/几何、工具栏、卡片、空态与更多）+ 各模式状态断言
+  （Rows/排序/搜索计数/空结果/失败态/忙碌与加载播报/加载更多）。
+- Ingress 正向部署字节：入口 HTML `f61aa6dc…`、入口 `index-LTthQM3d.js`
+  `bd34a59c…`、`index-Bv8TIKmj.css` `994222fa…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、两个共享 `index-*.js` 与
+  `LogsPage-BHj1XcMQ.js` `01404e51…`、`MetricsPage-BJyLtouf.js` `55931e1d…`、
+  `StorageAdminPage-BUojagcg.js` `5d4af7d9…`、`TracesPage-Dik-46nY.js` `55a21b9f…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（56 个，扰动前串行跑完，除已知抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116。
+- 定向 3 例 **3 passed**（22.9s）；干净全量 `npm run test:e2e` **260/260**（首跑无抖动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 129 批实现
+（保留新增 3 个用例与 `BROWSER_STATE`/`mockMetricsBrowser`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 129 批字节完全一致：
+
+- 扰动入口 `index-DmLrP2wR.js`（`c87d44dc…`）+ `index-CmUi4SUe.css`
+  （`bf309c82…`）与 129 批正向字节相同；入口 HTML `dde5fca8…`
+  与 Ingress 取回一致，本地 `dist` 的入口/CSS/`vendor-react` 与
+  4 个页面懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **68/156（88 FAIL，有完整 SUMMARY）**：32 项 `工具栏语义与键盘`
+  （无 `focus-visible` 环/`autoComplete`/`spellCheck`、图标未装饰化、布局分组缺失）、
+  28 项 `卡片语义与键盘`（裸 `<section>`、Select 无深色变体/环、avg 点未装饰化；
+  4 个空结果态没有卡片，`every` 空集为真，未计为失败）、
+  24 项 `空态与更多`（空结果无 `role="status"`、清除/更多无环）、
+  4 项 `忙碌与加载播报`（加载提示无 `role="status"`）。
+  68 项 PASS 都是扰动版本来就满足的既有能力（语义令牌/AA/几何、Rows/排序/搜索计数、
+  卡片标题对比、`role="alert"` 失败态、`aria-busy` 与加载更多分页等），未当作修复证据。
+- `-g 'Metrics Browser'` 定向 **3 failed / 2 passed**：3 个新增例分别在
+  `expect(s.iconHidden).toBe('true')`（收到 null）、卡片语义合取断言（收到 false）、
+  `expect(s.more?.ring).toBe(true)`（收到 false）失败且都完整跑到断言处；
+  2 个既有回归例（搜索/预览曲线、排序稳定/增量补取）本来就防退化，扰动版仍通过，
+  如实记录，没有硬凑「5 例全红」。
+- 恢复后严格重建/重新部署，入口 HTML `f61aa6dc…`、入口 `index-LTthQM3d.js`
+  `bd34a59c…`、CSS `994222fa…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **156/156**、定向 **5 passed**；恢复后的首次全量
+  **259 passed / 1 failed** 不是产品回归，而是本批新增工具栏例在
+  `[data-slot="metrics-browser"]` 刚可见就断言计数（候选项接口尚未回填，
+  收到 `"0"`）；给该例补 `expect.poll(...).toBe('20')` 等待后单独复跑
+  **1 passed (6.8s)**，断言口径与产品代码未改，随后再跑一次干净全量
+  **260/260**，Ingress 200、pod 就绪。
+- 恢复阶段首次 `make MINIKUBE=1 docker-build` 连续 4 次被 Docker Hub
+  `golang:1.25-bookworm` 元数据 `429 Too Many Requests` 拒绝（`image=2`，无 `Built`）；
+  这期间虽然 `kubectl delete pod` 返回 0，但 pod 仍跑扰动版镜像，
+  **没有把失败构建或 pod 重启写成恢复成功**；加 60s 退避重试到出现
+  `custom-otlp-collector  Built` 后才再次删 pod 并做逐字节核对。
+  本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径。
+
+### 如实记录的工具自查
+
+- 定向 3 例首跑有 1 例失败：断言把搜索框焦点环当作实色
+  `rgb(59, 130, 246)`，实际 Tailwind `ring-primary-500/40` 计算值是
+  `rgba(59, 130, 246, 0.4)`；改成 `toContain('rgba(59, 130, 246, 0.4)')`
+  后 **3 passed**，没有放宽产品断言（仍逐视口检查 `:focus-visible` 与环存在）。
+- 自建审计脚本首版把 TypeScript 的 `as HTMLElement` 写进 `.mjs`（语法错误）、
+  又把 `Set.concat` 当作数组方法；分别改为直接 `e.focus()` 与展开数组后才拿到
+  完整 32 态改动前/后 JSON，没有用半份数据写结论。
+- 文字 AA 口径仍用「叶子节点」过滤；纯图标按钮和 avg 装饰点不在该口径内，
+  因此额外显式测了搜索图标、布局按钮、Select、重试/清除/更多按钮的
+  计算色对比与 `className` 环，避免把"没测到"当成"达标"。
+- 深色 Select 改动前/后都是 6.16（浅色）与 6.16 → 7.29（深色），
+  视觉色阶变化与 AA 达标分开记录，没有把"本来过 AA"写成对比度修复证据。
+- 恢复后全量出现 1 个由新增用例自身造成的竞态失败（计数 `"0"`），
+  没有用「环境抖动」含糊带过：定位到 `metrics/names` 回填与首帧渲染的时序，
+  在测试侧加轮询等待并单独复跑，再跑干净全量；正向那次干净全量
+  **260/260 首跑通过**，两次结果分开记录。
+- 56 个历史护栏里 `b82` 的 `/logs` 无计数节点抖动仍是 **2/3**
+  （失败项是该节点 `ratio=0`），与本批 Metrics Browser 改动无关，如实保留，
+  未改产品/护栏口径；其余 55 个全部满分且 `rc=0`。
+- 56 个历史护栏串行转后台执行、核对每个 SUMMARY 后才开始扰动；
+  定向 3 例、全量 260 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Metrics Browser 预览网格的工具栏语义/分组、卡片区域可访问名、
+  深色 Select、加载/空结果播报与键盘焦点环；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`useMetricBrowser`、20 个候选与 12/20 分页、
+  排序快照、`MetricSparkline`、`computeSeriesStats`/`formatYAxisValue`、
+  `onSelect` 行为、既有英文/中文文案与全部 `data-slot` 保持原样。
+- 129 批共享时间序列图、128 批共享 Tabs、127 批 Services 焦点竞态、
+  126 批 Metrics 面板编辑器未再改动；本批 32 态改动前后 `hard=[]`、
+  低对比 0、`wide=0`、页面异常 0，几何、网格 `aria-busy`、`aria-pressed`
+  与错误文案都达标，没有把「已经达标」写成修复证据。

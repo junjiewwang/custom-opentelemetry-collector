@@ -10559,3 +10559,209 @@ test('共享图表空结果播报与画布形态回归', async ({ page }) => {
     }
   }
 });
+
+/** Metrics Browser 状态：工具栏、卡片、空态、忙碌与失败态语义。 */
+const BROWSER_STATE = () => {
+  const root = document.querySelector('[data-slot="metrics-browser"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const q = (s: string) => root.querySelector(s);
+  const input = q('[data-slot="metrics-browser-search"]');
+  const sort = q('[data-slot="metrics-browser-sort"]');
+  const layout = q('[data-slot="metrics-browser-layout"]');
+  const grid = q('[data-slot="metrics-browser-grid"]');
+  const cards = [...root.querySelectorAll('[data-slot="metrics-browser-card"]')];
+  const empty = q('[data-slot="metrics-browser-empty"]');
+  const more = q('[data-slot="metrics-browser-more"]');
+  const rect = (e: Element | null | undefined) => { if (!e) return null;
+    const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; };
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    iconHidden: input?.parentElement?.querySelector('i')?.getAttribute('aria-hidden'),
+    input: input ? { label: input.getAttribute('aria-label'), value: (input as HTMLInputElement).value,
+      cls: input.className, auto: input.getAttribute('autocomplete'), spell: input.getAttribute('spellcheck'),
+      ring: input.className.includes('focus-visible:ring-primary-500/40'),
+      fv: input.matches(':focus-visible'), shadow: getComputedStyle(input).boxShadow, ratio: ratio(input) } : null,
+    count: q('[data-slot="metrics-browser-count"]')?.textContent?.trim(),
+    sort: sort ? { label: sort.getAttribute('aria-label'), value: (sort as HTMLSelectElement).value,
+      cls: sort.className, ring: sort.className.includes('focus-visible:ring-primary-500/40'), ratio: ratio(sort) } : null,
+    layout: layout ? { role: layout.getAttribute('role'), label: layout.getAttribute('aria-label'),
+      buttons: [...layout.querySelectorAll('button')].map(e => ({ t: e.textContent?.trim(),
+        pressed: e.getAttribute('aria-pressed'), cls: e.className,
+        ring: e.className.includes('focus-visible:ring-primary-500'), ratio: ratio(e) })) } : null,
+    grid: grid ? { layout: grid.getAttribute('data-layout'), busy: grid.getAttribute('aria-busy'), rect: rect(grid) } : null,
+    cards: cards.slice(0, 3).map(c => ({ role: c.getAttribute('role'),
+      labelled: c.getAttribute('aria-labelledby'),
+      labelledExists: c.getAttribute('aria-labelledby') ? !!document.getElementById(c.getAttribute('aria-labelledby')) : null,
+      titleId: c.querySelector('h4')?.id, titleRatio: ratio(c.querySelector('h4')), rect: rect(c),
+      select: (() => { const e = c.querySelector('[data-slot="metrics-browser-select"]'); return e
+        ? { cls: e.className, ring: e.className.includes('focus-visible:ring-primary-500'),
+          dark: e.className.includes('dark:bg-primary-900'), ratio: ratio(e) } : null; })(),
+      avgDot: (() => { const e = c.lastElementChild?.querySelector('span'); return e
+        ? { hidden: e.getAttribute('aria-hidden') } : null; })(),
+      preview: (() => { const e = c.querySelector('[data-slot="metrics-browser-preview"] > div'); return e
+        ? { t: e.textContent?.trim().slice(0, 20), role: e.getAttribute('role'), ratio: ratio(e) } : null; })(),
+      error: (() => { const e = c.querySelector('[data-slot="metrics-browser-error"]'); return e
+        ? { role: e.getAttribute('role'), retry: e.querySelector('[data-slot="metrics-browser-retry"]')
+          ?.className.includes('focus-visible:ring-primary-500') } : null; })() })),
+    cardCount: cards.length,
+    empty: empty ? { role: empty.getAttribute('role'), t: empty.textContent?.trim(), ratio: ratio(empty),
+      clearRing: q('[data-slot="metrics-browser-clear"]')?.className.includes('focus-visible:ring-primary-500') } : null,
+    more: more ? { t: more.textContent?.trim(), cls: more.className,
+      ring: more.className.includes('focus-visible:ring-primary-500'), ratio: ratio(more) } : null,
+    active: { slot: document.activeElement?.getAttribute('data-slot') },
+  };
+};
+
+const BROWSER_NAMES = Array.from({ length: 20 }, (_, i) => i === 0 ? 'go_goroutines' : `metric_${i}`);
+
+/** 指标预览网格的受控接口；query_range 可失败或延迟。 */
+async function mockMetricsBrowser(page: Page, opts: { failQuery?: boolean; delayQuery?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ data: BROWSER_NAMES }) }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' });
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 },
+          { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+}
+
+/** 工具栏：搜索边界、排序/布局分组语义与键盘焦点环。 */
+test('Metrics Browser 工具栏语义、分组与键盘边界', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metrics-browser"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(BROWSER_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.iconHidden).toBe('true');
+      expect(s.input?.label).toBe('Search metric');
+      expect(s.input?.auto).toBe('off');
+      expect(s.input?.spell).toBe('false');
+      expect(s.input?.ring && s.sort?.ring).toBe(true);
+      expect(s.layout?.role).toBe('group');
+      expect(s.layout?.label).toBe('布局方式');
+      expect(s.layout?.buttons.length).toBe(2);
+      expect(s.layout?.buttons.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.layout?.buttons.filter(x => x.pressed === 'true').length).toBe(1);
+      await expect.poll(async () => (await page.evaluate(BROWSER_STATE)).count, { timeout: 10_000 }).toBe('20');
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.count).toBe('20');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metrics-browser-search"]').focus();
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.input?.fv).toBe(true);
+      expect(s.input?.shadow).toContain('rgba(59, 130, 246, 0.4)');
+      await page.locator('[data-slot="metrics-browser-layout"] [data-layout="rows"]').click();
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.grid?.layout).toBe('rows');
+      expect(s.layout?.buttons.find(x => x.t === 'Rows')?.pressed).toBe('true');
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 卡片区域语义、深色 Select、avg 装饰点与空结果播报。 */
+test('Metrics Browser 卡片区域语义、深色 Select 与空结果播报', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metrics-browser-card"]').first()).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(BROWSER_STATE);
+      expect(s.cardCount).toBe(12);
+      expect(s.cards.every(x => x.role === 'region' && x.labelled && x.labelledExists
+        && x.labelled === x.titleId && (x.titleRatio ?? 0) >= 4.5
+        && x.select?.ring && x.select.dark && (x.select.ratio ?? 0) >= 4.5
+        && x.avgDot?.hidden === 'true')).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metrics-browser-search"]').fill('zzzz');
+      await expect(page.locator('[data-slot="metrics-browser-empty"]')).toBeVisible();
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.cardCount).toBe(0);
+      expect(s.empty?.role).toBe('status');
+      expect(s.empty?.t).toContain('zzzz');
+      expect(s.empty?.clearRing).toBe(true);
+      expect(s.empty?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metrics-browser-clear"]').click();
+      await expect(page.locator('[data-slot="metrics-browser-search"]')).toHaveValue('');
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 预览忙碌、失败态就地重试与加载更多键盘环。 */
+test('Metrics Browser 忙碌态、失败播报与加载更多键盘环', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowser(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await expect(page.locator('[data-slot="metrics-browser-more"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(BROWSER_STATE);
+      expect(s.more?.ring).toBe(true);
+      expect(s.more?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metrics-browser-more"]').click();
+      await expect(page.locator('[data-slot="metrics-browser-card"]')).toHaveCount(20);
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.more).toBeNull();
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page, { failQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metrics-browser-error"]').first()).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.cards.every(x => x.error?.role === 'alert' && x.error.retry === true)).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page, { delayQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('aria-busy', 'true', { timeout: 15_000 });
+      s = await page.evaluate(BROWSER_STATE);
+      expect(s.cards.every(x => x.preview?.role === 'status' && x.preview.t === '加载中…')).toBe(true);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBrowser(page);
+    }
+  }
+});
