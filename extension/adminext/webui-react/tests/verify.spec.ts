@@ -9935,3 +9935,190 @@ test('共享页头时间弹层与自动刷新播报共存', async ({ page }) => 
     }
   }
 });
+
+/** Metrics 单面板状态：折叠关联、深色条、焦点环与 AA；last=true 时固定看最后一张卡。 */
+const METRIC_PANEL_STATE = (last = false) => {
+  const panels = [...document.querySelectorAll('[data-slot="metric-panel"]')];
+  const panel = last ? panels.at(-1)
+    : (panels.find(e => e.getAttribute('data-view') === 'table') || panels.at(-1));
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const rect = (e: Element | null | undefined) => { if (!e) return null;
+    const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const q = (s: string) => panel?.querySelector(s);
+  const edit = q('[data-slot="metric-panel-edit"]');
+  const remove = q('[data-slot="metric-panel-remove"]');
+  const editor = q('[data-slot="metric-panel-editor"]');
+  const pending = q('[data-slot="metric-panel-metric-pending"]');
+  const apply = q('[data-slot="metric-panel-metric-apply"]');
+  const table = q('[data-slot="metric-table-view"]');
+  const error = q('[data-slot="metric-panel-error"]');
+  const retry = q('[data-slot="metric-panel-retry"]');
+  const needs = q('[data-slot="metric-panel-needs-metric"]');
+  const badge = q('[data-slot="metric-panel-view-label"]');
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set((panel?.outerHTML || '').match(hardRe) || [])],
+    faint: panel?.querySelectorAll('[class*="text-ink-faint"]').length || 0,
+    panel: panel ? { view: panel.getAttribute('data-view'), rect: rect(panel),
+      sw: panel.scrollWidth, cw: panel.clientWidth } : null,
+    edit: edit ? { id: edit.id, expanded: edit.getAttribute('aria-expanded'),
+      controls: edit.getAttribute('aria-controls'), label: edit.getAttribute('aria-label'),
+      cls: edit.className, ring: edit.className.includes('focus-visible:ring-primary-500'),
+      iconHidden: edit.querySelector('i')?.getAttribute('aria-hidden'), ratio: ratio(edit) } : null,
+    remove: remove ? { cls: remove.className, ring: remove.className.includes('focus-visible:ring-primary-500'),
+      iconHidden: remove.querySelector('i')?.getAttribute('aria-hidden'),
+      darkHover: remove.className.includes('dark:hover:text-danger-300'),
+      danger700: remove.className.includes('hover:text-danger-700'),
+      hovered: remove.matches(':hover'), ratio: ratio(remove) } : null,
+    editor: editor ? { id: editor.id, role: editor.getAttribute('role'),
+      labelled: editor.getAttribute('aria-labelledby'), rect: rect(editor),
+      exists: edit?.getAttribute('aria-controls') ? !!document.getElementById(edit.getAttribute('aria-controls')) : null,
+      labelledExists: editor.getAttribute('aria-labelledby') ? !!document.getElementById(editor.getAttribute('aria-labelledby')) : null,
+      labels: [...editor.querySelectorAll(':scope > label')].map(e => {
+        const i = e.querySelector('input,select'), cls = (i?.className || '').toString();
+        return { t: e.textContent?.trim().slice(0, 20),
+          ring: cls.includes('focus-visible:ring-primary-500/40'),
+          combobox: cls.includes('focus:ring-2 focus:ring-primary-500'), ratio: ratio(i) };
+      }) } : null,
+    pending: pending ? { cls: pending.className, t: pending.textContent?.trim(), ratio: ratio(pending),
+      darkVariant: pending.className.includes('dark:bg-primary-900'),
+      applyRing: apply?.className.includes('focus-visible:ring-primary-500'), applyRatio: ratio(apply) } : null,
+    badge: badge ? { t: badge.textContent?.trim(), ratio: ratio(badge) } : null,
+    table: table ? { ths: [...table.querySelectorAll('th')].map(e => ({ t: e.textContent?.trim(),
+      scope: e.getAttribute('scope'), ratio: ratio(e) })) } : null,
+    error: error ? { role: error.getAttribute('role'), retryRing: retry?.className.includes('focus-visible:ring-primary-500'),
+      retryRatio: ratio(retry) } : null,
+    needs: needs ? { role: needs.getAttribute('role'), ratio: ratio(needs) } : null,
+    active: { slot: document.activeElement?.getAttribute('data-slot') },
+  };
+};
+
+/** 面板编辑器折叠关联、装饰图标与键盘边界。 */
+test('Metrics 面板编辑器折叠关联与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => {
+      localStorage.setItem('userTheme', d ? 'dark' : 'light');
+      localStorage.removeItem('otel_admin_metric_panels');
+    }, dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect.poll(async () => await page.locator('[data-slot="metric-panel"]').count(),
+        { timeout: 10_000 }).toBe(3);
+      await page.locator('[data-slot="metric-add-panel"]').click();
+      let s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.edit?.expanded).toBe('true');
+      expect(s.edit?.controls).toBe(s.editor?.id);
+      expect(s.editor?.exists).toBe(true);
+      expect(s.editor?.role).toBe('region');
+      expect(s.editor?.labelled).toBe(s.edit?.id);
+      expect(s.editor?.labelledExists).toBe(true);
+      expect(s.editor?.labels.length).toBe(10);
+      expect(s.editor?.labels.every(x => (x.ring || x.combobox) && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.edit?.ring && s.remove?.ring).toBe(true);
+      expect(s.edit?.iconHidden).toBe('true');
+      expect(s.remove?.iconHidden).toBe('true');
+      expect(s.remove?.danger700 && s.remove?.darkHover).toBe(true);
+      expect((s.badge?.ratio ?? 0) >= 4.5 && (s.edit?.ratio ?? 0) >= 4.5).toBe(true);
+      expect(s.panel?.rect?.l).toBeGreaterThanOrEqual(0);
+      expect(s.panel?.rect?.r).toBeLessThanOrEqual(width);
+      expect(s.editor?.rect?.r).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-panel"]').last().locator('[data-slot="metric-panel-edit"]').click();
+      s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.edit?.expanded).toBe('false');
+      expect(s.edit?.controls).toBeNull();
+      expect(s.editor).toBeNull();
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 待应用指标的深色条、应用环与删除 hover 实测 AA。 */
+test('Metrics 面板待应用深色条与删除 hover 达 AA', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => {
+      localStorage.setItem('userTheme', d ? 'dark' : 'light');
+      localStorage.removeItem('otel_admin_metric_panels');
+    }, dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await page.locator('[data-slot="metric-add-panel"]').click();
+      await page.locator('[data-slot="metric-panel"]').last().locator('input[aria-label="指标名称"]').fill('metric-a');
+      let s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.pending?.t).toContain('metric-a');
+      expect(s.pending?.darkVariant).toBe(true);
+      expect(s.pending?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.pending?.applyRing).toBe(true);
+      expect(s.pending?.applyRatio).toBeGreaterThanOrEqual(4.5);
+      expect(s.hard).toEqual([]);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-panel-metric-apply"]').click();
+      await expect(page.locator('[data-slot="metric-panel-metric-pending"]')).toHaveCount(0);
+      await page.locator('[data-slot="metric-panel"]').last().locator('[data-slot="metric-panel-remove"]').hover();
+      s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.remove?.hovered).toBe(true);
+      expect(s.remove?.ratio).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 数据表列头、失败态重试与空结果播报。 */
+test('Metrics 面板表头语义、失败态与空结果播报', async ({ page }) => {
+  await signIn(page);
+  await mockMetricCombobox(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => {
+      localStorage.setItem('userTheme', d ? 'dark' : 'light');
+      localStorage.removeItem('otel_admin_metric_panels');
+    }, dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await page.locator('[data-slot="metric-panel"]').first().locator('[data-slot="metric-panel-edit"]').click();
+      await page.locator('[data-slot="metric-panel"]').first()
+        .locator('[data-slot="metric-panel-view-select"]').selectOption('table');
+      let s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.panel?.view).toBe('table');
+      expect(s.table?.ths.length).toBe(5);
+      expect(s.table?.ths.every(x => x.scope === 'col' && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-add-panel"]').click();
+      s = await page.evaluate(METRIC_PANEL_STATE, true);
+      expect(s.needs?.role).toBe('status');
+      expect(s.needs?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.route('**/api/v2/observability/metrics/query_range**', route =>
+        route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-panel-error"]').first()).toBeVisible();
+      s = await page.evaluate(METRIC_PANEL_STATE);
+      expect(s.error?.role).toBe('alert');
+      expect(s.error?.retryRing).toBe(true);
+      expect(s.error?.retryRatio).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+    }
+  }
+});

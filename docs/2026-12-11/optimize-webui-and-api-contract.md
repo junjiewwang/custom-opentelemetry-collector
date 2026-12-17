@@ -9809,3 +9809,163 @@ Ingress 抓到扰动入口/CSS/懒块与 124 批字节完全一致：
   刷新 10.35/hover 9.9 与时间弹层几何都达标，没有把「已经达标」写成修复证据。
 - 既有共享 `ui/*` 组件、终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
   本批没有引入新色阶，只复用既有 `primary`/`ink`/`line`/`canvas`。
+
+## 第一百二十六批：Metrics 单面板编辑器的关联、深色态与键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」：本批只盯 Metrics 页的单张面板
+`src/features/metrics/components/MetricPanelCard.tsx`
+（Grafana 风格面板：页头编辑/删除、可折叠查询编辑器、timeseries/stat/table 三种视图、
+加载/无数据/失败态）。用 `/tmp/b131-audit.mjs` 在真实 Ingress 页面上跑 36 态
+（浅/深 × 390/1600 × `idle/editor/pending/stat/table/table-data/error/focus/remove-hover`），
+受控 apps、磁盘用量、指标候选与 `query_range` 夹具，采集 `aria-controls` 可解析性、
+`role`/可访问名、装饰图标、焦点环、最近不透明祖先口径的实测对比度、
+表头语义、失败态与几何。改动前发现：
+
+- 编辑按钮有 `aria-expanded` 但 36 态里 `aria-controls` **一个都没有**；
+  编辑器只是无 `id`/`role`/`aria-labelledby` 的裸 `div`，展开/折叠没有可解析关联。
+- 编辑与删除按钮里的图标没有 `aria-hidden`，两处按钮、待应用「应用」、
+  失败态「重试该面板」都没有键盘焦点环；编辑器 10 个字段共用
+  `outline-none focus:border-primary-500`，键盘聚焦只有 1px 边框变化、
+  没有统一的 `focus-visible` 环（240 个字段实例里 0 个有环）。
+- 待应用指标条只有浅色 `bg-primary-50 text-primary-700`，深色态是一块亮蓝孤岛，
+  没有 `dark:` 变体；删除按钮浅色 hover 用 `text-danger-600` 叠 `bg-danger-50`，
+  实测 **4.41**（低于 AA 4.5），深色 hover 5.28 达标。
+- Table 视图 20 个 `<th>` 全部没有 `scope`，「在上方编辑器里选择一个指标」
+  与「No data」没有空结果播报语义。
+- 改动前 `hard=0`、`faint=0`、低对比 0、`wide=0`、页面异常 0，
+  视图徽标 4.55/6.96、Stat 的 `last` 小字、表头 4.76/5.71、
+  加载态 `role="status"`、失败态 `role="alert"` 与几何都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/features/metrics/components/MetricPanelCard.tsx` 一个产品文件，8 处收敛：
+
+- `useId` 生成 `editorId` / `editButtonId`：编辑按钮
+  `aria-controls={editing ? editorId : undefined}`，编辑器
+  `id={editorId} role="region" aria-labelledby={editButtonId}`；
+  折叠态不留悬空引用，展开态关联与可访问名都可解析。
+- 面板头两个图标补 `aria-hidden="true"`；编辑/删除/应用/重试四个按钮补
+  `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500`；
+  删除按钮浅色 hover 改 `hover:text-danger-700`（4.41 → 5.91），深色变体保持原样。
+- 编辑器共享 `inputClass` 改为
+  `focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40`；
+  118 批已收敛的 `MetricNameCombobox` 输入框保持自己的 `focus:ring` 口径不动。
+- 待应用指标条补 `dark:border-primary-700 dark:bg-primary-900/30 dark:text-primary-200`
+  （深色实测 7.29，浅色 6.16 不变）。
+- Table 视图 5 个 `<th>` 补 `scope="col"`；「No data」与
+  「在上方编辑器里选择一个指标」补 `role="status"`。
+- 面板配置、`useMetricPanels` 持久化与查询签名、三种视图的渲染与统计口径、
+  既有文案/`data-slot`/`title`、阈值与单位选项一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 248 个）：编辑器折叠关联与键盘边界、
+待应用深色条与删除 hover AA、表头语义/失败态/空结果播报，
+均按深浅 × 390/1600 逐视口跑，复用既有 `STATE_CONTRAST` 全页 AA 口径与
+`mockMetricCombobox` 夹具；新增状态提取 `METRIC_PANEL_STATE`
+（支持 `last=true` 固定看最后一张卡，含最近不透明祖先背景口径）。
+
+### 验证证据
+
+- 审计改动后 36 态：`hard=0`、`faint=0`、低对比 `bad=0`、`wide=0`、页面异常 `errors=0`；
+  24 个展开态 `aria-controls` 与 `role="region"`/`aria-labelledby` 全部可解析；
+  36/36 编辑与删除按钮有焦点环、72/72 装饰图标 `aria-hidden`；
+  编辑器 216 个本地字段有 `focus-visible` 环（另 24 个是 118 批组合框，按既有口径放行）；
+  20/20 表头 `scope="col"`；4 个待应用态有深色变体（7.29）；
+  删除 hover 浅色 5.91、深色 5.28；20 个「未选择指标」态有 `role="status"`。
+  改动前后视图徽标 4.55/6.96、表头 4.76/5.71、Stat 小字与几何一致。
+- `/tmp/b131-verify.mjs` 自建护栏 **204/204**：36 组 × 5 项基线
+  （语义令牌/AA 含 hover 实测、几何含编辑器 rect、头部操作、编辑器关联、视图与状态）
+  + `pending/focus/remove-hover/table-data/error/stat` 状态断言。
+- Ingress 正向部署字节：入口 HTML `ddff14ce…`、入口 `index-DjtlUCUY.js` `5d021157…`、
+  `index-CmUi4SUe.css` `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…`、
+  懒块 `MetricsPage-aGCeZxov.js` `a7471ada…`，与本地 `dist` sha256 逐一相等，
+  Ingress 200、pod 就绪。
+- 回归护栏（52 个，扰动前串行跑完，除两处环境抖动外全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208。
+- 定向 3 例 **3 passed**；全量 `npm run test:e2e` **248/248**；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 125 批实现
+（保留新增 3 个用例与 `METRIC_PANEL_STATE` 状态提取），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 125 批字节完全一致：
+
+- 扰动入口 `index-BMIGYpVt.js`（`1948b8cf…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 125 批正向字节相同；入口 HTML `42c0dec8…` 与 Ingress 取回一致，
+  本地 `dist` 的入口/CSS/`MetricsPage-BwyDnfIh.js` 懒块 sha256 也逐一相等，Ingress 200。
+- 护栏 **96/204（108 FAIL，有完整 SUMMARY）**：36 项 `头部操作` 全红
+  （编辑/删除无 `aria-controls`、无焦点环、图标未装饰化、浅色 hover 非 `danger-700`）；
+  24 项 `编辑器关联`（展开态无 `role=region`/id/labelled、字段无 `focus-visible` 环）；
+  其余为 `视图与状态`、`待应用指标`、`数据表列头`、`失败态`、`键盘焦点`、
+  `删除 hover AA` 与浅色 `remove-hover` 的 `语义令牌/AA`（实测 4.41 < 4.5）。
+  96 项 PASS 都是扰动版本来就满足的既有能力（几何、大部分语义令牌/AA、
+  加载态 `role=status`、失败态 `role=alert` 等），未当作修复证据。
+- 定向 e2e **3 failed**：折叠关联例在 `expect(s.edit?.controls).toBe(s.editor?.id)` 失败，
+  深色条例在 `expect(s.pending?.darkVariant).toBe(true)` 失败，
+  表头例在 `expect(s.table?.ths.every(x => x.scope === 'col' ...)).toBe(true)` 失败。
+- 恢复后严格重建/重新部署，入口 HTML `ddff14ce…`、入口 `index-DjtlUCUY.js`
+  `5d021157…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  `MetricsPage-aGCeZxov.js` 懒块 sha256 全部与正向一致。
+- 恢复后护栏 **204/204**、干净全量 Playwright **248/248**，
+  Ingress 200、pod 就绪；既有 Services 焦点竞态单独复跑 2/3 通过后才重跑干净全量，
+  未用「抖动不算」的口径掩盖失败。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功；负向护栏首次运行在
+  用户中断后只留下 23 项 FAIL 的半截日志（无 SUMMARY），
+  改用沙箱进程完整重跑到 SUMMARY 96/204 后才继续，未拿半截日志充当证据。
+
+### 如实记录的工具自查
+
+- 审计首版的 `table` 模式给新增空面板选 Table 视图，没有数据行，
+  `table` 节点始终为 null；补 `table-data` 模式（给有指标的既有面板切 Table）
+  并让状态提取优先选 `data-view="table"` 的面板后，才拿到 5 个 `<th>` 的口径。
+- 审计状态提取首版固定看 `panels.at(-1)`，`table-data` 态因此读到新增面板；
+  改为「有 Table 视图优先」后 36 态口径正确。对应地，新用例
+  `METRIC_PANEL_STATE` 加了 `last=true` 参数用于固定看最后一张卡，
+  第三例首版断言空结果播报时误读第一张卡（`role` undefined），修正后 3/3。
+- 护栏 `CONTRAST` 首版少写一个 `)`（`roots.flatMap(...)` 未闭合），
+  `page.evaluate` 报 `SyntaxError`、0 项结果；补上后 **204/204**，产品断言未放宽。
+- 定向 3 例首跑有 1 例 `page.goto` 30s 超时，单独复跑后 3/3；
+  全量首跑 6 个 `page.goto`/`waitForLoadState` 30s 超时（242 passed / 6 failed），
+  六例单独复跑 **6 passed**，全部是导航超时而非产品断言失败，
+  随后重跑干净全量并按完成通知核对结果，未把抖动写成通过。
+- 恢复后全量出现 1 个**产品侧既有竞态**失败：
+  `Services 描述内联编辑可访问名与键盘归还焦点` 在保存后
+  `active.slot` 仍为 null（期望 `service-info-desc-edit`）。
+  `ServiceInfoTab.tsx` 的 `returnFocus` 用 `requestAnimationFrame`
+  在 `setEditingDesc(false)` 后立即聚焦尚未重新挂载的按钮，
+  与 122 批在 `filter-tags` 里修过的 rAF 早于 React commit 属同类竞态；
+  单独复跑 3 次是 **2 通过 / 1 失败**，确认是时序抖动而非本批回归
+  （本批未改该文件、部署字节与正向完全一致）。如实记录为**未修复的既有边界**，
+  留待后续单页批次处理，没有放宽断言、没有改测试口径，也没有把它写成通过。
+- 52 个历史护栏里 `b101` 首轮在 `page.goto('/ui/ops-config')` 30s 超时崩溃、
+  无 SUMMARY，单独复跑 **27/27**；`b82` 的 `/logs` 无计数节点抖动仍是 **2/3**，
+  单独复跑仍 2/3（失败项是该节点 `ratio=0`）。两处都如实保留，未改产品/护栏口径。
+- 定向/全量多次 `page.goto` 超时与 `b101` 崩溃同属 Chrome/Ingress 瞬时抖动；
+  没有把「抖动不算」当成跳过检查的理由，逐项复跑后才继续扰动。
+- 52 个历史护栏串行转后台执行、核对 52 行后才开始扰动。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Metrics 单面板编辑器的折叠关联、装饰图标、键盘焦点环、
+  待应用深色态、删除 hover AA、表头与空结果播报；没有新增 API、
+  数据源或功能，Tempo 兼容端点与 Go 后端未动，`useMetricPanels`
+  持久化与查询签名、三种视图的渲染/统计口径、阈值与单位选项、
+  既有文案/`data-slot`/`title` 保持原样。
+- 125 批页头时间与刷新操作区、124 批共享时间范围控件、
+  118 批指标名称组合框（本批不改它的 `focus:ring` 口径）未再改动；
+  本批 36 态改动前后 `hard=0`、`faint=0`、低对比 0、`wide=0`、
+  页面异常 0，视图徽标、表头、Stat 小字与失败态 `role="alert"` 都达标，
+  没有把「已经达标」写成修复证据。
+- 既有共享 `ui/*` 组件、终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶，只复用既有 `primary`/`danger`/`ink`/`line`/`canvas`。

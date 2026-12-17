@@ -6,7 +6,7 @@
  * 图例支持底部/右侧与统计列，均由已有 Grafana-style 图表与统计工具提供。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import EmptyState from '@/components/EmptyState';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
@@ -16,7 +16,7 @@ import { AGGREGATION_OPTIONS } from '@/types/metric';
 import type { MetricPanelConfig, MetricPanelState } from '../hooks/useMetricPanels';
 
 const UNITS = ['none', 'percent', 'seconds', 'bytes', 'ops'];
-const inputClass = 'w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink outline-none focus:border-primary-500';
+const inputClass = 'w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40';
 
 export interface MetricPanelCardProps {
   panel: MetricPanelConfig;
@@ -32,6 +32,8 @@ export function MetricPanelCard({
   panel, state, metricNames, onChange, onRemove, onRetry, onChartClick,
 }: MetricPanelCardProps) {
   const [editing, setEditing] = useState(!panel.metric);
+  const editorId = useId();
+  const editButtonId = useId();
   // 指标名先留在本卡片草稿里，选中候选项 / Enter / 点「应用」才提交；
   // 逐字输入不再让整页面板跟着每个字符重查一次。
   const [metricDraft, setMetricDraft] = useState(panel.metric);
@@ -50,7 +52,7 @@ export function MetricPanelCard({
       return <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" role="status">加载中…</div>;
     }
     if (series.length === 0) {
-      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted">No data</div>;
+      return <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" role="status">No data</div>;
     }
     if (view === 'stat') {
       return (
@@ -71,9 +73,9 @@ export function MetricPanelCard({
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-line text-ink-muted">
-                <th className="px-2 py-1.5 text-left font-medium">Series</th>
+                <th scope="col" className="px-2 py-1.5 text-left font-medium">Series</th>
                 {(['min', 'max', 'avg', 'last'] as const).map(k => (
-                  <th key={k} className="px-2 py-1.5 text-right font-medium">{k}</th>
+                  <th key={k} scope="col" className="px-2 py-1.5 text-right font-medium">{k}</th>
                 ))}
               </tr>
             </thead>
@@ -121,37 +123,40 @@ export function MetricPanelCard({
           <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted" data-slot="metric-panel-view-label">{view}</span>
           <button
             type="button"
+            id={editButtonId}
             data-slot="metric-panel-edit"
             aria-expanded={editing}
+            aria-controls={editing ? editorId : undefined}
             onClick={() => setEditing(v => !v)}
-            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-canvas"
+            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             aria-label="编辑面板"
             title="编辑面板"
           >
-            <i className="fas fa-sliders-h" />
+            <i aria-hidden="true" className="fas fa-sliders-h" />
           </button>
           <button
             type="button"
             data-slot="metric-panel-remove"
             onClick={onRemove}
-            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/40 dark:hover:text-danger-300"
+            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-danger-50 hover:text-danger-700 dark:hover:bg-danger-900/40 dark:hover:text-danger-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             aria-label="删除面板"
             title="删除面板"
           >
-            <i className="fas fa-times" />
+            <i aria-hidden="true" className="fas fa-times" />
           </button>
         </div>
       </div>
 
       {editing && (
-        <div className="grid grid-cols-1 gap-2 border-b border-line bg-canvas p-3 sm:grid-cols-2" data-slot="metric-panel-editor">
+        <div id={editorId} role="region" aria-labelledby={editButtonId}
+          className="grid grid-cols-1 gap-2 border-b border-line bg-canvas p-3 sm:grid-cols-2" data-slot="metric-panel-editor">
           {metricDirty && (
             <div data-slot="metric-panel-metric-pending"
-              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary-200 bg-primary-50 px-2 py-1.5 text-[11px] text-primary-700">
+              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary-200 bg-primary-50 px-2 py-1.5 text-[11px] text-primary-700 dark:border-primary-700 dark:bg-primary-900/30 dark:text-primary-200">
               <span>按 Enter 或选择候选项应用「{metricDraft.trim() || '（空）'}」</span>
               <button type="button" data-slot="metric-panel-metric-apply"
                 onClick={() => onChange({ metric: metricDraft.trim() })}
-                className="rounded bg-primary-600 px-2 py-0.5 text-[11px] text-white hover:bg-primary-700">
+                className="rounded bg-primary-600 px-2 py-0.5 text-[11px] text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                 应用
               </button>
             </div>
@@ -234,14 +239,15 @@ export function MetricPanelCard({
               title="查询失败" description={state.error} size="sm"
               action={onRetry && (
                 <button type="button" data-slot="metric-panel-retry" onClick={onRetry}
-                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700">
+                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                   重试该面板
                 </button>
               )}
             />
           </div>
         ) : panel.metric ? renderView() : (
-          <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" data-slot="metric-panel-needs-metric">
+          <div className="flex h-[220px] items-center justify-center text-xs text-ink-muted" role="status"
+            data-slot="metric-panel-needs-metric">
             在上方编辑器里选择一个指标
           </div>
         )}
