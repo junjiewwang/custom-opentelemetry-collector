@@ -2498,12 +2498,12 @@ test('Metrics 交互体验：后退前进还原、焦点不被遮挡与反馈语
   // GROUP BY 下拉：Tab 离开收起（不遮挡后续控件），但点候选项仍能加标签
   const group = page.locator('input[aria-label="按标签分组"]');
   await group.focus();
-  await expect(page.locator('div.px-3.py-2.cursor-pointer').first()).toBeVisible();
-  const label = (await page.locator('div.px-3.py-2.cursor-pointer').first().innerText()).trim();
+  await expect(page.locator('[data-slot="metric-query-dropdown"] [role="option"]').first()).toBeVisible();
+  const label = (await page.locator('[data-slot="metric-query-dropdown"] [role="option"]').first().innerText()).trim();
   await page.keyboard.press('Tab');
-  await expect(page.locator('div.px-3.py-2.cursor-pointer')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-query-dropdown"] [role="option"]')).toHaveCount(0);
   await group.focus();
-  await page.locator('div.px-3.py-2.cursor-pointer').first().click();
+  await page.locator('[data-slot="metric-query-dropdown"] [role="option"]').first().click();
   await expect(page.locator('span.rounded-full.border').filter({ hasText: label })).toBeVisible();
   // 页内点击目标不小于 24px
   const tiny = await page.evaluate(() => [...document.querySelectorAll('button,select,input')]
@@ -10762,6 +10762,256 @@ test('Metrics Browser 忙碌态、失败播报与加载更多键盘环', async (
       expect(s.cards.every(x => x.preview?.role === 'status' && x.preview.t === '加载中…')).toBe(true);
       await page.unroute('**/api/v2/observability/metrics/query_range**');
       await mockMetricsBrowser(page);
+    }
+  }
+});
+
+/** Metrics Query 面板状态：分组语义、标签组合框、chip、Code 与选项。 */
+const METRIC_QUERY_PANEL_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-query-bar"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const q = (s: string) => root.querySelector(s);
+  const qa = (s: string) => [...root.querySelectorAll(s)];
+  const cls = (e: Element | null | undefined) => (e?.className || '').toString();
+  const ring = (e: Element | null | undefined) => cls(e).includes('focus-visible:ring-primary-500');
+  const rect = (e: Element | null | undefined) => { if (!e) return null;
+    const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; };
+  const mode = q('[data-slot="metric-query-mode"]');
+  const modeBox = mode?.querySelector('[data-mode]')?.parentElement;
+  const gi = q('input[aria-label="按标签分组"]');
+  const listbox = q('[data-slot="metric-query-dropdown"]');
+  const options = qa('[data-slot="metric-query-option"]');
+  const chips = qa('input[aria-label="按标签分组"]').flatMap(i => [...(i.parentElement?.querySelectorAll('span') || [])])
+    .filter(s => s.querySelector('button'));
+  const opts = q('[data-slot="metric-query-options"]');
+  const runBtn = qa('button').find(e => e.textContent?.trim() === 'Run Query');
+  const examples = qa('button').filter(e => ['HTTP Duration', 'HTTP Count', 'CPU Usage', 'Memory', 'Goroutines']
+    .includes(e.textContent?.trim() || ''));
+  const errAlert = qa('[role="alert"]').find(e => e.querySelector('i.fa-exclamation-circle'));
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    mode: { role: modeBox?.getAttribute('role'), label: modeBox?.getAttribute('aria-label'),
+      buttons: [...(mode?.querySelectorAll('[data-mode]') || [])].map(e => ({ t: e.textContent?.trim(),
+        pressed: e.getAttribute('aria-pressed'), ring: ring(e), ratio: ratio(e), rect: rect(e) })) },
+    agg: (() => { const e = q('select[aria-label="聚合函数"]'); return e
+      ? { ring: ring(e), ratio: ratio(e), rect: rect(e) } : null; })(),
+    service: (() => { const e = q('input[aria-label="服务过滤"]'); return e
+      ? { ring: ring(e), ratio: ratio(e), rect: rect(e) } : null; })(),
+    labels: (() => { const e = q('[data-slot="metric-query-labels"]'); return e
+      ? { ring: ring(e), ratio: ratio(e), rect: rect(e) } : null; })(),
+    fill: (() => { const e = q('select[aria-label="填充策略"]'); return e
+      ? { ring: ring(e), ratio: ratio(e), rect: rect(e) } : null; })(),
+    groupInput: gi ? { role: gi.getAttribute('role'), label: gi.getAttribute('aria-label'),
+      expanded: gi.getAttribute('aria-expanded'), controls: gi.getAttribute('aria-controls'),
+      controlsExists: !!(gi.getAttribute('aria-controls') && document.getElementById(gi.getAttribute('aria-controls')!)),
+      active: gi.getAttribute('aria-activedescendant'), activeExists: !!(gi.getAttribute('aria-activedescendant')
+        && document.getElementById(gi.getAttribute('aria-activedescendant')!)),
+      auto: gi.getAttribute('autocomplete'), spell: gi.getAttribute('spellcheck'),
+      fv: gi.matches(':focus-visible'), shadow: getComputedStyle(gi).boxShadow, ratio: ratio(gi), rect: rect(gi) } : null,
+    listbox: listbox ? { role: listbox.getAttribute('role'), label: listbox.getAttribute('aria-label'), rect: rect(listbox) } : null,
+    options: options.map(e => ({ t: e.textContent?.trim(), role: e.getAttribute('role'),
+      selected: e.getAttribute('aria-selected'), ratio: ratio(e) })),
+    chips: chips.map(c => ({ t: c.textContent?.trim(), cls: cls(c), ratio: ratio(c), rect: rect(c),
+      remove: (() => { const e = c.querySelector('button'); return e
+        ? { label: e.getAttribute('aria-label'), ring: ring(e), ratio: ratio(e) } : null; })() })),
+    examplesGroup: (() => { const e = qa('[role="group"]').find(x => x.getAttribute('aria-label') === '示例指标');
+      return e ? { role: e.getAttribute('role'), label: e.getAttribute('aria-label') } : null; })(),
+    examples: examples.map(e => ({ t: e.textContent?.trim(), ring: ring(e), ratio: ratio(e), rect: rect(e) })),
+    run: runBtn ? { ring: ring(runBtn), ariaDisabled: runBtn.getAttribute('aria-disabled'), ratio: ratio(runBtn),
+      iconHidden: runBtn.querySelector('i')?.getAttribute('aria-hidden'), shadow: getComputedStyle(runBtn).boxShadow,
+      fv: runBtn.matches(':focus-visible'), rect: rect(runBtn) } : null,
+    optionsRow: opts ? { role: opts.getAttribute('role'), label: opts.getAttribute('aria-label'), rect: rect(opts),
+      selects: [...opts.querySelectorAll('select')].map(e => ({ slot: e.getAttribute('data-slot'),
+        ring: ring(e), ratio: ratio(e), rect: rect(e) })) } : null,
+    code: { textarea: (() => { const e = q('[data-slot="metric-query-expr"]'); return e
+        ? { ring: ring(e), label: e.getAttribute('aria-label'), ratio: ratio(e), rect: rect(e),
+          fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow } : null; })(),
+      run: (() => { const e = q('[data-slot="metric-query-code-run"]'); return e
+        ? { ring: ring(e), iconHidden: e.querySelector('i')?.getAttribute('aria-hidden'), ratio: ratio(e), rect: rect(e) } : null; })(),
+      error: (() => { const e = q('[data-slot="metric-query-code-error"]'); return e
+        ? { role: e.getAttribute('role'), t: e.textContent?.trim().slice(0, 30), ratio: ratio(e) } : null; })() },
+    errAlert: errAlert ? { role: errAlert.getAttribute('role'), ratio: ratio(errAlert),
+      iconHidden: errAlert.querySelector('i')?.getAttribute('aria-hidden') } : null,
+    active: { tag: document.activeElement?.tagName, label: document.activeElement?.getAttribute('aria-label') },
+  };
+};
+
+/** Query 面板的受控接口；query_range 可失败或延迟。 */
+async function mockMetricsQuery(page: Page, opts: { failQuery?: boolean; delayQuery?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines","go_cpu_count","metric_long_name_example"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job","instance","service_name","method"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/service_name/values**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+}
+
+/** 分组语义、Builder 表单键盘环与标签组合框方向键/Enter/Escape/Backspace。 */
+test('Metrics Query 工具栏分组、标签组合框键盘与深色 chip', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.mode.role).toBe('group');
+      expect(s.mode.label).toBe('查询模式');
+      expect(s.mode.buttons.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect([s.agg, s.service, s.labels, s.fill].every(x => x?.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.examplesGroup?.label).toBe('示例指标');
+      expect(s.examples).toHaveLength(5);
+      expect(s.examples.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.run?.ring && s.run.iconHidden).toBe('true');
+      expect(s.optionsRow?.role).toBe('group');
+      expect(s.optionsRow?.label).toBe('查询选项');
+      expect(s.optionsRow?.selects.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const gi = page.locator('input[aria-label="按标签分组"]');
+      await gi.click();
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.groupInput?.role).toBe('combobox');
+      expect(s.groupInput?.expanded).toBe('true');
+      expect(s.groupInput?.controlsExists).toBe(true);
+      expect(s.groupInput?.auto).toBe('off');
+      expect(s.groupInput?.spell).toBe('false');
+      expect(s.listbox?.role).toBe('listbox');
+      expect(s.listbox?.label).toBe('可用分组标签');
+      expect(s.options).toHaveLength(4);
+      expect(s.options.every(x => x.role === 'option' && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      await gi.press('ArrowDown');
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.groupInput?.active).toMatch(/-opt-0$/);
+      expect(s.groupInput?.activeExists).toBe(true);
+      expect(s.options[0]?.selected).toBe('true');
+      await gi.press('Enter');
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.chips).toHaveLength(1);
+      expect(s.chips[0]?.cls).toContain('dark:text-primary-200');
+      expect(s.chips[0]?.remove?.label).toBe('移除分组标签 job');
+      expect(s.chips[0]?.remove?.ring).toBe(true);
+      expect(s.chips[0]?.remove?.ratio).toBeGreaterThanOrEqual(4.5);
+      await gi.press('Escape');
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.groupInput?.expanded).toBe('false');
+      expect(s.listbox).toBeNull();
+      await gi.press('Backspace');
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.chips).toHaveLength(0);
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** Code 编辑器键盘环、表达式错误播报与查询失败条语义色。 */
+test('Metrics Query Code 编辑器、错误播报与查询失败语义', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-mode"] [data-mode="code"]')).toBeVisible({ timeout: 15_000 });
+      await page.locator('[data-slot="metric-query-mode"] [data-mode="code"]').click();
+      await expect(page.locator('[data-slot="metric-query-expr"]')).toBeVisible();
+      let s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.code.textarea?.label).toBe('MetricsQL 表达式');
+      expect(s.code.textarea?.ring).toBe(true);
+      expect(s.code.textarea?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.code.run?.ring && s.code.run.iconHidden).toBe('true');
+      await page.locator('[data-slot="metric-query-expr"]').focus();
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.code.textarea?.fv).toBe(true);
+      expect(s.code.textarea?.shadow).toContain('rgba(59, 130, 246, 0.4)');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-query-expr"]').fill('sum by (job) (metric-a)');
+      await page.locator('[data-slot="metric-query-code-run"]').click();
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.code.error?.role).toBe('alert');
+      expect(s.code.error?.t).toContain('只支持');
+      expect(s.code.error?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page, { failQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-query-bar"] [role="alert"][data-request-id], [data-slot="metric-query-bar"] [role="alert"]').first())
+        .toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.errAlert?.role).toBe('alert');
+      expect(s.errAlert?.iconHidden).toBe('true');
+      expect(s.errAlert?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page);
+    }
+  }
+});
+
+/** 忙碌态按钮、Table 选项收敛与窄屏几何/键盘环回归。 */
+test('Metrics Query 忙碌态、Table 选项与窄屏几何键盘回归', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQuery(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-format"]')).toBeVisible({ timeout: 15_000 });
+      await page.locator('[data-slot="metric-query-format"]').selectOption('table');
+      let s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.optionsRow?.selects.map(x => x.slot)).toEqual(['metric-query-step', 'metric-query-format']);
+      expect(s.optionsRow?.selects.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      await page.locator('[data-slot="metric-query-step"]').focus();
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.optionsRow?.role).toBe('group');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page, { delayQuery: true });
+      await page.reload();
+      await expect(page.locator('button:has-text("Run Query")')).toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+      s = await page.evaluate(METRIC_QUERY_PANEL_STATE);
+      expect(s.run?.iconHidden).toBe('true');
+      expect(s.run?.ring).toBe(true);
+      expect(s.mode.buttons.every(x => x.ring)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQuery(page);
     }
   }
 });

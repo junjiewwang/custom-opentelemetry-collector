@@ -10563,3 +10563,199 @@ Ingress 抓到扰动入口/CSS/懒块与 129 批字节完全一致：
   126 批 Metrics 面板编辑器未再改动；本批 32 态改动前后 `hard=[]`、
   低对比 0、`wide=0`、页面异常 0，几何、网格 `aria-busy`、`aria-pressed`
   与错误文案都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十一批：Metrics Query 面板的分组标签组合框、键盘与语义色收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/features/metrics/components/MetricQueryPanel.tsx`
+（Metrics Query 视图的 Grafana Explore 式查询面板：Builder/Code 切换、
+FROM/SELECT/WHERE/GROUP BY/FILL 表单、示例指标、Options 行与失败播报）。
+用 `/tmp/b136-audit.mjs` 在真实 Ingress 页面上跑 32 态
+（深浅 × 390/1600 × `idle/dropdown/tags/table/code/code-error/error/loading`），
+受控 `metrics/names`、`metrics/labels` 与 `query_range`（正常/失败/延迟）夹具，
+采集硬编码令牌、最近不透明祖先口径的 AA、`role`/可访问名、装饰图标、
+焦点环、aria 关联可解析性、几何与页面异常。改动前发现：
+
+- 32 态里 Builder/Code 切换容器没有 `role`/可访问名，64 个模式按钮、
+  4 × 24 个表单控件（聚合/服务/标签/填充）、24 × 5 个示例按钮、
+  32 个 Run Query 与 32 × 3 个 Options 下拉全无 `focus-visible` 环；
+  Options 行与示例区也都没有分组语义。
+- GROUP BY 多选是纯鼠标交互：输入框只有 `aria-label`，24 个 Builder 态
+  没有 `role="combobox"`/`aria-expanded`/`aria-controls`/`aria-activedescendant`；
+  8 个下拉打开态没有 `role="listbox"`/`role="option"`，候选项只能点、不能
+  方向键高亮/Enter 选取；Escape 不阻止冒泡，空结果也没有 `role="status"`。
+- 已选 chip 在深色态是浅蓝孤岛（无深色变体），移除按钮没有可访问名与焦点环，
+  且 `text-primary-400` × `bg-primary-50` 实测 **2.34** —— 32 态里
+  `bad=4`（4 个 tags 态）全部来自这个 `×`；这是真实的文字对比缺陷。
+- 查询失败条 `text-danger-600` × `bg-danger-50` 实测 **4.41**（浅色 4 态，
+  低于 AA 4.5），错误图标也没有 `aria-hidden`；Code 的错误播报
+  4.83/7.71 达标但 `text-danger-600` 仍偏紧；Code 文本域只有
+  `outline-none focus:border-primary-500`，无 `focus-visible` 环。
+- 改动前后 `hard=[]`、`text-ink-faint` 0、`wide=0`、页面异常 0，
+  模式按钮 6.96/10.3、示例按钮 9.9/12.02、Options 下拉 4.55/6.96、
+  标签输入 14.63/21、Code 文本域 16.3/17.06、几何与默认查询行为都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `src/features/metrics/components/MetricQueryPanel.tsx` 一个产品文件，
+围绕分组标签这一个交互做到极致，并收敛同一面板的语义色与键盘：
+
+- GROUP BY 输入框改为 APG combobox：`useId` 生成 listbox id，
+  `role="combobox"`、`aria-expanded`、`aria-controls`（仅展开时）、
+  `aria-haspopup="listbox"`、`aria-autocomplete="list"`、
+  `aria-activedescendant`、`autoComplete="off"`、`spellCheck={false}`；
+  候选容器改 `role="listbox" aria-label="可用分组标签"`，候选项改
+  `role="option" aria-selected`，深色高亮 `dark:bg-primary-900/40
+  dark:text-primary-200`，无结果项改 `role="status"`。
+- 键盘：新增 ArrowDown/ArrowUp 循环高亮，Enter 优先选高亮项（保留
+  「输入精确标签名后 Enter 加入」与「无高亮/无匹配时执行查询」的既有行为），
+  Escape 收起并 `stopPropagation` 防止连带关闭外层弹层，
+  Backspace 移除末位标签不变；候选集/输入变化时重置高亮，
+  避免 `aria-activedescendant` 指向过期项。
+- chip 补深色变体与 `aria-label="移除分组标签 …"`、`focus-visible` 环，
+  `×` 改 `aria-hidden` 的装饰 span，移除按钮文字色从 `text-primary-400`
+  改为 `text-primary-700 dark:text-primary-200`（2.34 → 6.16/7.29）。
+- Builder/Code 模式容器、示例指标区、Options 行分别补
+  `role="group" aria-label`（查询模式/示例指标/查询选项）；
+  模式/示例/Run Query/Code Run 按钮补 `focus-visible` 环与装饰图标
+  `aria-hidden`，聚合/服务/标签/填充/文本域/三个 Options 下拉统一
+  `focus-visible:border-primary-400 focus-visible:ring-primary-500(/40)`。
+- 失败条文字 `text-danger-600` → `text-danger-700`（4.41 → 5.91），
+  Code 错误播报同口径（4.83 → 6.47），错误图标补 `aria-hidden`。
+- `buildExpr`/`parseExpr`、`useMetricQuery`、`AGGREGATION_OPTIONS`/`FILL_OPTIONS`、
+  `EXAMPLE_METRICS`、`onBlur` 收起下拉、点击外部关闭、onMouseDown 防失焦、
+  首屏默认查询、既有英文/中文文案与全部 `data-slot` 一律不动。
+
+测试侧新增 3 个 Playwright 用例（共 263 个）：工具栏分组/组合框键盘/深色 chip、
+Code 编辑器/错误播报/查询失败语义、忙碌态/Table 选项/窄屏几何键盘回归，
+均按深浅 × 390/1600 逐视口跑，复用 `STATE_CONTRAST` 全页 AA 口径；
+新增 `METRIC_QUERY_PANEL_STATE` 状态提取（避免与既有 `QUERY_STATE` 冲突）
+与 `mockMetricsQuery` 夹具（可失败/延迟 query_range）。
+
+### 验证证据
+
+- 审计改动后 32 态：`hard=[]`、低对比 `bad=0`（改动前 4）、`faint=0`、
+  `wide=0`、页面异常 0；chip 移除按钮 2.34 → 6.16/7.29，
+  chip 深色 6.16 → 7.29，失败条最低 4.41 → 5.28/5.91，
+  Code 错误播报最低 4.83 → 6.47，候选文字 9.85/10.35。
+- 32 组语义/键盘从 0 变为：32 态模式分组/环/Options 分组与下拉环、
+  24 个 Builder 态的 4 个表单环、24 态 combobox、24 态示例按钮环与 Run 装饰化、
+  8 个展开态的 `aria-expanded`/`aria-controls`/listbox/option、
+  4 个 tags 态的深色 chip/移除名/环、8 个 Code 态的文本域/Code Run 环，
+  4 个失败态的图标装饰化；相同口径下改动前全部为 0。
+- `/tmp/b136-verify.mjs` 自建护栏 **212/212**：32 组 × 4 项基线
+  （语义令牌/AA/几何、查询模式与表单键盘、分组标签语义与键盘、
+  代码/选项/播报）+ 各模式断言（默认、方向键高亮/Enter/Escape/Backspace、
+  chip 移除、Table 选项、Code 编辑、错误播报、忙碌态）。
+  候选文字 AA 口径显式包含 `li`，避免漏掉新 listbox 项。
+- 回归护栏（57 个，扰动前串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 156/180 → 口径收窄后 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156。
+- 首次全量 **262/263**（旧样式类名选择器失效，已修测试口径），
+  修口径后干净全量 `npm run test:e2e` **263/263**（13.9m）；
+  定向 3 例 **3 passed**（22.2s）；Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- Ingress 正向部署字节：入口 HTML `e838a20e…`、入口 `index-Cab45k3V.js`
+  `ff4f5433…`、`index-Bv8TIKmj.css` `994222fa…`、
+  `vendor-react-DviGa1c3.js` `83d73694…` 与
+  `LogsPage-BqTYvYiB.js` `1925ff12…`、`MetricsPage-CR990dz4.js` `2b8deee9…`、
+  `StorageAdminPage-DX5CjPJ4.js` `5dff432a…`、`TracesPage-DhtR595q.js` `520f7f21…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 130 批实现
+（保留新增 3 个用例、既有交互例的语义化选择器与
+`METRIC_QUERY_PANEL_STATE`/`mockMetricsQuery`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 130 批字节完全一致：
+
+- 扰动入口 `index-LTthQM3d.js`（`bd34a59c…`）+ `index-Bv8TIKmj.css`
+  （`994222fa…`）与 130 批正向字节相同；入口 HTML `f61aa6dc…`
+  与 Ingress 取回一致，本地 `dist` 的入口/CSS/`vendor-react` 与
+  4 个页面懒块 sha256 也逐一相等，Ingress 200。
+- 同一口径（AA 叶子含 `li`）在扰动版复跑 32 态改动前审计：
+  `bad=4` 全部是 4 个 tags 态的 chip `×`（2.34），
+  `hard=[]`、`wide=0`、页面异常 0，与初次改动前数字一致。
+- 护栏 **56/212（156 FAIL，有完整 SUMMARY）**：32 项 `查询模式与表单键盘`
+  （无分组/环/示例区语义）、32 项 `代码/选项/播报`（Options 无分组、下拉无环、
+  错误图标未装饰化/失败条 4.41）、24 项 `分组标签语义与键盘`
+  （无 combobox/listbox/option 关联）、4 项 `语义令牌/AA/几何`（chip `×` 2.34），
+  以及方向键高亮/Enter/Escape/Backspace、chip 移除、Code 编辑器、
+  Table 选项、忙碌与失败播报等模式断言共 64 项全红。
+  56 项 PASS 都是扰动版本来就满足的既有能力（几何、模式按钮 `aria-pressed`、
+  默认 Builder、Expr 文本与 `role="alert"` 文本等），未当作修复证据。
+- 定向 e2e **3 failed**：工具栏例在 `expect(s.mode.role).toBe('group')`
+  收到 null，Code 例在 `expect(s.code.textarea?.ring).toBe(true)` 收到 false，
+  忙碌态例在 `expect(s.optionsRow?.selects.every(x => x.ring ...)).toBe(true)` 收到 false；三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `e838a20e…`、入口 `index-Cab45k3V.js`
+  `ff4f5433…`、CSS `994222fa…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **212/212**、定向 **3 passed**（21.4s）、
+  干净全量 Playwright **263/263**，Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（各 1 次成功，
+  有 `Built`），没有走离线二进制换入路径，也没有把
+  `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版把「示例指标分组/5 个示例按钮环」当成全模式必检项，
+  但 Code 模式下示例区不渲染；又把页面第一个 `[role="alert"]` 当作查询失败条，
+  在 `code-error` 态读到了没有图标的 Code 错误播报，得到 12 项假失败
+  （**200/212**）。收窄为「存在示例按钮才检查分组」、
+  「失败条定位到含 `fa-exclamation-circle` 的 alert」后 **212/212**，
+  产品断言未放宽（Builder 态仍逐项校验分组/环/AA，Code 错误播报另由
+  `code.error` 全项校验）。
+- 新增用例的状态提取原本叫 `QUERY_STATE`，与本文件 8253 行既有的
+  `QUERY_STATE` 重名（首次追加被断言拦下，未写入测试文件）；改名
+  `METRIC_QUERY_PANEL_STATE` 后 `npx tsc --noEmit` rc=0，
+  没有覆盖或改动既有夹具。
+- 审计首版 AA 叶子口径不含 `li`；补 `li` 后把改动后 32 态重跑一遍仍是
+  `bad=0`（新增 listbox 候选 9.85/10.35 也被覆盖），
+  扰动阶段再用同一口径复跑改动前审计，保证前后数字可比。
+- 首次全量 **262 passed / 1 failed** 是真实的兼容回归：既有
+  「后退前进还原、焦点不被遮挡」例用 `div.px-3.py-2.cursor-pointer`
+  这个样式类名定位 GROUP BY 候选项，本批把候选项改成语义化
+  `li[role="option"]` 后该选择器落空。没有靠改产品保留旧类名掩盖，
+  而是把该例 3 处选择器换成 `[data-slot="metric-query-dropdown"] [role="option"]`，
+  单独复跑 **1 passed (5.2s)** 后再跑干净全量；断言意图（Tab 收起、
+  点候选项加 chip、点击目标 ≥24px）未放宽。
+- 焦点环一律按 `focus-visible` 口径实测（Code 文本域的
+  `box-shadow` 含 `rgba(59, 130, 246, 0.4)`），没有用 `className`
+  出现环字符串代替真实计算样式。
+- 57 个历史护栏里 `b123` 首次 **156/180**：它的 `roles.combobox`
+  统计整页并断言恰好 1 个，本批新增的 GROUP BY combobox 让它读到 2 个，
+  属于 118/123 批为「页面只有一个组合框」写下的口径碰撞，不是产品回归。
+  把 b123 的 `combobox/listbox/option` 角色统计收窄到
+  `[data-slot="metric-name-combobox"]` 子树（原本 `status` 已按子树统计），
+  单独复跑 **180/180**，其余 24 项断言与产品代码未改；
+  新 combobox 的语义由本批 212 项护栏与 3 个新增 e2e 独立覆盖。
+- 57 个历史护栏串行转后台执行、核对每个 SUMMARY 后才开始扰动；
+  定向 3 例与全量 263 例分别跑完，没有把进度猜测写成结果。
+- 扰动护栏首版在 tags 态用 `getByRole('button', {name:'移除分组标签 job'})`
+  无条件等待点击，扰动版没有这个按钮，脚本 30s 超时后崩溃且**没有 SUMMARY**
+  （只有 16 行 FAIL）；改成「无可访问名时跳过点击并显式记 FAIL」后
+  得到完整 **56/212**，恢复后再用同一脚本复跑 **212/212**，
+  没有放宽产品断言（移除按钮可访问名仍是独立检查项）。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Metrics Query 面板的分组标签组合框键盘/语义、深色 chip、
+  失败条语义色、Options 与模式分组、各控件 `focus-visible` 环与装饰图标；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `buildExpr`/`parseExpr`、`useMetricQuery`、`AGGREGATION_OPTIONS`/`FILL_OPTIONS`、
+  `EXAMPLE_METRICS`、首屏默认查询、点击外部关闭、`onBlur` 收起下拉、
+  既有英文/中文文案与全部 `data-slot` 保持原样。
+- 130 批 Metrics Browser、129 批共享时间序列图、128 批共享 Tabs 未再改动；
+  本批 32 态改动前后 `hard=[]`、页面异常 0、`wide=0`，
+  模式按钮/示例/Options/文本域的对比度与几何都达标，
+  没有把「已经达标」写成修复证据；本批真实的低对比只有
+  chip `×`（2.34）与失败条文字（4.41）两处。

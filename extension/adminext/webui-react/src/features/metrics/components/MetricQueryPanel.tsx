@@ -9,7 +9,7 @@
  * - 示例 metric 快捷按钮
  */
 
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
 import { AGGREGATION_OPTIONS, FILL_OPTIONS } from '@/types/metric';
 import { buildExpr, parseExpr } from '../utils/expr';
@@ -59,9 +59,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
   // -- GROUP BY tag multi-select state ---------------------------------
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [codeError, setCodeError] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listboxId = useId();
 
   // Parse current groupBy string into tag array
   const selectedTags = useMemo(
@@ -98,9 +100,24 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
     setGroupBy(selectedTags.filter(t => t !== label).join(','));
   }, [selectedTags, setGroupBy]);
 
+  // 候选集或输入变化时清空高亮，避免 aria-activedescendant 指向过期项。
+  useEffect(() => { setActiveIndex(-1); }, [filterText, groupBy]);
+
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      if (filterText.trim() && labelNames.includes(filterText.trim())) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setDropdownOpen(true);
+      const max = availableLabels.length - 1;
+      if (max < 0) return;
+      setActiveIndex(i => e.key === 'ArrowDown'
+        ? (i >= max ? 0 : i + 1)
+        : (i <= 0 ? max : i - 1));
+    } else if (e.key === 'Enter') {
+      const highlighted = dropdownOpen && activeIndex >= 0 ? availableLabels[activeIndex] : undefined;
+      if (highlighted) {
+        e.preventDefault();
+        addTag(highlighted);
+      } else if (filterText.trim() && labelNames.includes(filterText.trim())) {
         e.preventDefault();
         addTag(filterText.trim());
       } else {
@@ -108,13 +125,15 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         executeQuery();
       }
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
       setDropdownOpen(false);
       setFilterText('');
+      setActiveIndex(-1);
     } else if (e.key === 'Backspace' && filterText === '' && selectedTags.length > 0) {
       const lastTag = selectedTags[selectedTags.length - 1];
       if (lastTag) removeTag(lastTag);
     }
-  }, [filterText, labelNames, addTag, removeTag, selectedTags, executeQuery]);
+  }, [availableLabels, dropdownOpen, activeIndex, filterText, labelNames, addTag, removeTag, selectedTags, executeQuery]);
 
   const runCode = useCallback(() => {
     const parsed = parseExpr(explore.expr);
@@ -136,11 +155,12 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
     <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
       {/* Grafana Explore 式 Builder / Code 切换 */}
       <div className="mb-3 flex items-center justify-between gap-2" data-slot="metric-query-mode">
-        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5">
+        <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5"
+          role="group" aria-label="查询模式">
           {(['builder', 'code'] as const).map(v => (
             <button key={v} type="button" data-mode={v} aria-pressed={explore.mode === v}
               onClick={() => switchMode(v)}
-              className={`rounded-md px-3 py-1 text-xs ${explore.mode === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
+              className={`rounded-md px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${explore.mode === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
               {v === 'builder' ? 'Builder' : 'Code'}
             </button>
           ))}
@@ -171,7 +191,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             aria-label="聚合函数"
             value={aggregation}
             onChange={(e) => setAggregation(e.target.value)}
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           >
             {AGGREGATION_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -183,11 +203,11 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           onClick={() => { if (!loading) void executeQuery(); }}
           disabled={!metricInput.trim()}
           aria-disabled={loading || undefined}
-          className={`px-6 py-2 bg-primary-600 text-white rounded-lg transition flex items-center gap-2 h-[42px] ${
+          className={`px-6 py-2 bg-primary-600 text-white rounded-lg transition flex items-center gap-2 h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
             loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
           }`}
         >
-          {loading ? <i className="fas fa-spinner fa-spin" /> : <i className="fas fa-play" />}
+          {loading ? <i aria-hidden="true" className="fas fa-spinner fa-spin" /> : <i aria-hidden="true" className="fas fa-play" />}
           <span>Run Query</span>
         </button>
       </div>
@@ -203,7 +223,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             onKeyDown={(e) => e.key === 'Enter' && void executeQuery()}
             aria-label="服务过滤"
             placeholder="Service (optional)"
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           />
         </div>
 
@@ -211,7 +231,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           <label className="block text-xs font-medium text-ink-muted mb-1">标签过滤 (key:value,...)</label>
           <input type="text" value={labels} onChange={e => setLabels(e.target.value)}
             aria-label="标签过滤" placeholder="e.g. job:vm-self" data-slot="metric-query-labels"
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40" />
         </div>
 
         <div className="w-full min-w-0 sm:flex-1" ref={dropdownRef}>
@@ -225,15 +245,16 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             {selectedTags.map(tag => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 px-2 py-0.5 bg-primary-50 text-primary-700 text-xs rounded-full border border-primary-200"
+                className="inline-flex items-center gap-1 px-2 py-0.5 bg-primary-50 text-primary-700 text-xs rounded-full border border-primary-200 dark:bg-primary-900/30 dark:border-primary-700 dark:text-primary-200"
               >
                 {tag}
                 <button
                   type="button"
+                  aria-label={`移除分组标签 ${tag}`}
                   onClick={(e) => { e.stopPropagation(); removeTag(tag); }}
-                  className="flex h-6 w-6 items-center justify-center rounded leading-none text-primary-400 hover:bg-primary-100 hover:text-primary-600"
+                  className="flex h-6 w-6 items-center justify-center rounded leading-none text-primary-700 hover:bg-primary-100 hover:text-primary-900 dark:text-primary-200 dark:hover:bg-primary-900/60 dark:hover:text-primary-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 >
-                  ×
+                  <span aria-hidden="true">×</span>
                 </button>
               </span>
             ))}
@@ -241,7 +262,15 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               ref={inputRef}
               type="text"
               value={filterText}
+              role="combobox"
               aria-label="按标签分组"
+              aria-expanded={dropdownOpen}
+              aria-controls={dropdownOpen ? listboxId : undefined}
+              aria-haspopup="listbox"
+              aria-autocomplete="list"
+              aria-activedescendant={dropdownOpen && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+              autoComplete="off"
+              spellCheck={false}
               onChange={(e) => { setFilterText(e.target.value); setDropdownOpen(true); }}
               onFocus={() => setDropdownOpen(true)}
               // Tab 离开输入框时收起下拉，否则候选项会悬浮遮住后续控件。
@@ -253,25 +282,38 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           </div>
           {dropdownOpen && labelNames.length > 0 && (
             <div className="relative">
-              <div className="absolute z-20 mt-1 w-full bg-surface border border-line rounded-lg shadow-lg max-h-48 overflow-y-auto">
+              <ul id={listboxId} role="listbox" aria-label="可用分组标签" data-slot="metric-query-dropdown"
+                className="absolute z-20 mt-1 w-full bg-surface border border-line rounded-lg shadow-lg max-h-48 overflow-y-auto">
                 {availableLabels.length > 0 ? (
-                  availableLabels.map(label => (
-                    <div
+                  availableLabels.map((label, i) => (
+                    <li
                       key={label}
+                      id={`${listboxId}-opt-${i}`}
+                      role="option"
+                      aria-selected={i === activeIndex}
+                      data-slot="metric-query-option"
+                      data-option-index={i}
+                      onMouseEnter={() => setActiveIndex(i)}
                       onClick={() => addTag(label)}
                       // 阻止 mousedown 让输入框失焦，onBlur 才不会先把下拉收掉。
                       onMouseDown={e => e.preventDefault()}
-                      className="px-3 py-2 text-sm cursor-pointer hover:bg-primary-50 transition-colors"
+                      className={`px-3 py-2 text-sm cursor-pointer transition-colors ${
+                        i === activeIndex
+                          ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                          : 'text-ink-soft hover:bg-primary-50 dark:hover:bg-primary-900/30'
+                      }`}
                     >
-                      <span className="text-ink-soft">{label}</span>
-                    </div>
+                      {label}
+                    </li>
                   ))
                 ) : (
-                  <div className="px-3 py-2 text-sm text-ink-muted">
-                    {filterText ? 'No matching labels' : 'All labels selected'}
-                  </div>
+                  <li role="presentation">
+                    <div role="status" className="px-3 py-2 text-sm text-ink-muted">
+                      {filterText ? 'No matching labels' : 'All labels selected'}
+                    </div>
+                  </li>
                 )}
-              </div>
+              </ul>
             </div>
           )}
         </div>
@@ -282,7 +324,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             aria-label="填充策略"
             value={fill}
             onChange={(e) => setFill(e.target.value)}
-            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-surface focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
           >
             {FILL_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -292,13 +334,13 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
       </div>
 
       {/* Example Metrics */}
-      <div className="mt-3 flex items-center gap-2 flex-wrap">
+      <div className="mt-3 flex items-center gap-2 flex-wrap" role="group" aria-label="示例指标">
         <span className="text-xs text-ink-muted">Examples:</span>
         {EXAMPLE_METRICS.map(eq => (
           <button
             key={eq.label}
             onClick={() => setMetricInput(eq.metric)}
-            className="px-2 py-1 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition"
+            className="px-2 py-1 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             {eq.label}
           </button>
@@ -318,41 +360,41 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               data-slot="metric-query-expr"
               rows={2}
               placeholder='avg(go_goroutines{job="vm-self"})'
-              className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink outline-none focus:border-primary-500"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40"
             />
             <button type="button" onClick={() => { if (!loading) void runCode(); }} aria-disabled={loading || undefined}
               data-slot="metric-query-code-run"
-              className={`flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white ${
+              className={`flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
                 loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
               }`}>
-              <i className="fas fa-play text-xs mr-1.5" />Run Query
+              <i aria-hidden="true" className="fas fa-play text-xs mr-1.5" />Run Query
             </button>
           </div>
-          {codeError && <p className="mt-2 text-xs text-danger-600 dark:text-danger-300" data-slot="metric-query-code-error" role="alert">{codeError}</p>}
+          {codeError && <p className="mt-2 text-xs text-danger-700 dark:text-danger-300" data-slot="metric-query-code-error" role="alert">{codeError}</p>}
         </div>
       )}
 
       {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐） */}
-      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" data-slot="metric-query-options">
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" role="group" aria-label="查询选项" data-slot="metric-query-options">
         <span className="font-medium text-ink-muted">Options</span>
         {/* Legend 只作用于图表统计，Table 模式下不展示这个无效选项 */}
         {explore.format !== 'table' && (
           <label className="flex items-center gap-1.5">Legend:
             <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
-              data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1">
+              data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
               <option value="verbose">Verbose</option><option value="hidden">Hidden</option>
             </select>
           </label>
         )}
         <label className="flex items-center gap-1.5">Step:
           <select value={step} onChange={e => setStep(e.target.value)}
-            data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1">
+            data-slot="metric-query-step" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
             <option value="">auto</option><option value="15s">15s</option><option value="1m">1m</option><option value="5m">5m</option>
           </select>
         </label>
         <label className="flex items-center gap-1.5">Format:
           <select value={explore.format} onChange={e => explore.setFormat(e.target.value as 'timeseries' | 'table')}
-            data-slot="metric-query-format" className="rounded border border-line bg-canvas px-1.5 py-1">
+            data-slot="metric-query-format" className="rounded border border-line bg-canvas px-1.5 py-1 focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">
             <option value="timeseries">Time series</option><option value="table">Table</option>
           </select>
         </label>
@@ -360,10 +402,10 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 
       {/* Error */}
       {error && (
-        <div className="mt-4 rounded-ui border border-danger-100 bg-danger-50 px-4 py-2 text-sm text-danger-600 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300" role="alert"
+        <div className="mt-4 rounded-ui border border-danger-100 bg-danger-50 px-4 py-2 text-sm text-danger-700 dark:border-danger-800 dark:bg-danger-900/30 dark:text-danger-300" role="alert"
           title={requestId ? `请求 ID: ${requestId}` : undefined}
           data-request-id={requestId || undefined}>
-          <i className="fas fa-exclamation-circle mr-2" />
+          <i aria-hidden="true" className="fas fa-exclamation-circle mr-2" />
           {error}
         </div>
       )}
