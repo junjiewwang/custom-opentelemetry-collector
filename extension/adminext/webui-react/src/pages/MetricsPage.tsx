@@ -390,7 +390,7 @@ export default function MetricsPage() {
                 <>
                   {metricQuery.chartSeries.length > 0 && (
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="metric-result-toolbar">
-                      <span className="text-sm font-medium text-ink-soft">
+                      <span className="text-sm font-medium text-ink-soft" role="status" aria-live="polite" aria-atomic="true">
                         {metricQuery.loading ? '正在更新…' : `Found ${metricQuery.chartSeries.length} series`}
                       </span>
                     </div>
@@ -405,18 +405,21 @@ export default function MetricsPage() {
                         ? '当前 Filters 下没有匹配的序列'
                         : '所选时间范围内的指标序列'}
                     actions={metricQuery.chartSeries.length > 0 && (
-                      <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-slot="metric-viz-switch">
+                      <div className="flex max-w-full flex-wrap items-center justify-end gap-2" role="group" aria-label="结果展示" data-slot="metric-viz-switch">
                         {metricQuery.loading
-                          ? <i className="fas fa-sync-alt fa-spin text-xs text-ink-faint" aria-label="更新中" />
+                          ? <span role="status" className="inline-flex items-center text-xs text-ink-muted">
+                              <i aria-hidden="true" className="fas fa-sync-alt fa-spin" /><span className="sr-only">更新中</span>
+                            </span>
                           : <span className="text-xs text-ink-muted">{metricQuery.chartSeries.length} series</span>}
                         {/* Viz 快捷切换只作用于图表；Table 模式下不展示这组无效按钮 */}
                         {queryFormat !== 'table' && (
-                          <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5">
+                          <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5"
+                            role="group" aria-label="图表类型">
                             {VIZ_OPTIONS.map(opt => (
                               <button key={opt.value} type="button" data-viz={opt.value}
                                 aria-pressed={queryViz === opt.value}
                                 onClick={() => setQueryViz(opt.value)}
-                                className={`rounded-md px-2 py-1 text-[11px] ${queryViz === opt.value ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
+                                className={`rounded-md px-2 py-1 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${queryViz === opt.value ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'}`}>
                                 {opt.label}
                               </button>
                             ))}
@@ -428,11 +431,11 @@ export default function MetricsPage() {
                     busy={metricQuery.loading}
                   >
                     {!metricQuery.loading && metricQuery.chartSeries.length === 0 && adhocFilters.length > 0 && (
-                      <div data-slot="metric-empty-hint"
+                      <div data-slot="metric-empty-hint" role="status"
                         className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted">
                         <span>试试放宽顶部 Filters 或调整查询条件。</span>
                         <button type="button" onClick={() => changeFilters([])}
-                          className="rounded px-1.5 py-0.5 font-medium text-primary-600 hover:text-primary-700 hover:underline">
+                          className="rounded px-1.5 py-0.5 font-medium text-primary-700 hover:text-primary-800 hover:underline dark:text-primary-300 dark:hover:text-primary-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                           清除 Filters
                         </button>
                       </div>
@@ -449,7 +452,7 @@ export default function MetricsPage() {
                           action={(
                             <button type="button" data-slot="metric-query-retry"
                               onClick={() => void metricQuery.executeQuery()}
-                              className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700">
+                              className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">
                               重试查询
                             </button>
                           )}

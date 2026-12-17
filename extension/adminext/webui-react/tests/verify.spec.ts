@@ -11558,3 +11558,213 @@ test('Metrics Dashboard 空结果、忙碌与失败态播报回归', async ({ pa
     }
   }
 });
+
+/** Query 结果区状态：计数播报、可视化分组、忙碌 spinner、空/失败态语义。 */
+const RESULT_AREA_STATE = () => {
+  const root = document.querySelector('[data-slot="panel-card"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const q = (s: string) => document.querySelector(s), qa = (s: string) => [...document.querySelectorAll(s)];
+  const cls = (e: Element | null) => (e?.className || '').toString();
+  const btn = (e: Element | null) => e ? { t: e.textContent?.trim(), cls: cls(e),
+    ring: cls(e).includes('focus-visible:ring-primary-500'), ratio: ratio(e),
+    fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow } : null;
+  const toolbar = q('[data-slot="metric-result-toolbar"] span');
+  const viz = q('[data-slot="metric-viz-switch"]');
+  const box = viz?.querySelector('[data-viz]')?.parentElement;
+  const spinner = viz?.querySelector('i.fa-spin');
+  const hint = q('[data-slot="metric-empty-hint"]');
+  const error = q('[data-slot="metric-query-error"]');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return { sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    toolbar: toolbar ? { t: toolbar.textContent?.trim(), role: toolbar.getAttribute('role'),
+      live: toolbar.getAttribute('aria-live'), atomic: toolbar.getAttribute('aria-atomic'), ratio: ratio(toolbar) } : null,
+    viz: viz ? { role: viz.getAttribute('role'), label: viz.getAttribute('aria-label'),
+      series: [...viz.querySelectorAll('span')].find(e => /series$/.test(e.textContent?.trim() || ''))?.textContent?.trim() || null,
+      seriesRatio: ratio([...viz.querySelectorAll('span')].find(e => /series$/.test(e.textContent?.trim() || ''))) } : null,
+    box: box ? { role: box.getAttribute('role'), label: box.getAttribute('aria-label') } : null,
+    buttons: [...(viz?.querySelectorAll('[data-viz]') || [])].map(e => ({ viz: e.getAttribute('data-viz'),
+      pressed: e.getAttribute('aria-pressed'), ...btn(e) })),
+    spinner: spinner ? { hidden: spinner.getAttribute('aria-hidden'), ratio: ratio(spinner),
+      wrapRole: spinner.parentElement?.getAttribute('role'),
+      wrapRatio: ratio(spinner.parentElement),
+      sr: spinner.parentElement?.querySelector('.sr-only')?.textContent?.trim() || null } : null,
+    hint: hint ? { role: hint.getAttribute('role'), ratio: ratio(hint), clear: btn(hint.querySelector('button')) } : null,
+    error: error ? { role: error.getAttribute('role'), retry: btn(q('[data-slot="metric-query-retry"]')),
+      iconHidden: error.querySelector('i')?.getAttribute('aria-hidden') || null } : null,
+    panel: { busy: root.getAttribute('aria-busy'), canvas: !!root.querySelector('canvas'), table: !!root.querySelector('table') },
+    statuses: qa('[role="status"]').map(e => e.textContent?.trim().slice(0, 40)) };
+};
+
+/** Query 结果区受控接口；可失败、空结果，或仅延迟第二次取数。 */
+async function mockMetricsResultArea(page: Page,
+  opts: { failQuery?: boolean; emptyQuery?: boolean; delayRefresh?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  let req = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    req += 1;
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    if (opts.delayRefresh && req === 2) await new Promise(r => setTimeout(r, 2600));
+    if (opts.emptyQuery) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+}
+
+/** 结果计数播报、可视化分组与 6 个类型按钮的键盘环。 */
+test('Metrics Query 结果计数播报、可视化分组与键盘环', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsResultArea(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz]').first()).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.toolbar?.role).toBe('status');
+      expect(s.toolbar?.live).toBe('polite');
+      expect(s.toolbar?.atomic).toBe('true');
+      expect(s.toolbar?.t).toBe('Found 1 series');
+      expect(s.toolbar?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.viz?.role).toBe('group');
+      expect(s.viz?.label).toBe('结果展示');
+      expect(s.box?.role).toBe('group');
+      expect(s.box?.label).toBe('图表类型');
+      expect(s.buttons.length).toBe(6);
+      expect(s.buttons.every(x => x.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.buttons.filter(x => x.pressed === 'true').length).toBe(1);
+      expect(s.viz?.series).toBe('1 series');
+      expect(s.viz?.seriesRatio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metric-viz-switch"] [data-viz="area"]').focus();
+      s = await page.evaluate(RESULT_AREA_STATE);
+      const focused = s.buttons.find(x => x.viz === 'area');
+      expect(focused?.fv).toBe(true);
+      expect(focused?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 忙碌 spinner 语义、Table/Legend 模式下分组与无效按钮收敛。 */
+test('Metrics Query 忙碌播报与 Table 模式结果区收敛', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsResultArea(page, { delayRefresh: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsResultArea(page, { delayRefresh: true });
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 1 series', { timeout: 15_000 });
+      await page.getByRole('button', { name: 'Run Query' }).click();
+      await expect(page.locator('[data-slot="panel-card"]')).toHaveAttribute('aria-busy', 'true', { timeout: 10_000 });
+      let s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.toolbar?.t).toBe('正在更新…');
+      expect(s.toolbar?.role).toBe('status');
+      expect(s.spinner?.hidden).toBe('true');
+      expect(s.spinner?.wrapRole).toBe('status');
+      expect(s.spinner?.sr).toBe('更新中');
+      expect(s.spinner?.wrapRatio).toBeGreaterThanOrEqual(4.5);
+      expect(s.spinner?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.statuses).toContain('更新中');
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      await expect(page.locator('[data-slot="panel-card"]')).not.toHaveAttribute('aria-busy', 'true', { timeout: 15_000 });
+      await page.locator('[data-slot="metric-query-format"]').selectOption('table');
+      s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.buttons.length).toBe(0);
+      expect(s.viz?.role).toBe('group');
+      expect(s.viz?.series).toBe('1 series');
+      expect(s.panel.table).toBe(true);
+      expect(s.panel.canvas).toBe(false);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.locator('[data-slot="metric-query-format"]').selectOption('timeseries');
+      await page.locator('[data-slot="metric-query-legend"]').selectOption('hidden');
+      s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.buttons.length).toBe(6);
+      expect(s.box?.label).toBe('图表类型');
+      await expect.poll(async () => (await page.evaluate(RESULT_AREA_STATE)).panel.canvas, { timeout: 10_000 }).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 空筛选提示与失败态重试：语义色、播报和键盘环。 */
+test('Metrics Query 空筛选提示与失败态重试的语义色和键盘环', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsResultArea(page, { emptyQuery: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&filters=job=svc-a');
+      await expect(page.locator('[data-slot="metric-empty-hint"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(RESULT_AREA_STATE);
+      await expect.poll(async () => { s = await page.evaluate(RESULT_AREA_STATE);
+        return s.hint?.ratio ?? -1; }, { timeout: 10_000 }).toBeGreaterThanOrEqual(4.5);
+      expect(s.hint?.role).toBe('status');
+      expect(s.hint?.clear?.ring).toBe(true);
+      expect(s.hint?.clear?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.hint?.clear?.cls).toContain('dark:text-primary-');
+      await page.locator('[data-slot="metric-empty-hint"] button').focus();
+      s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.hint?.clear?.fv).toBe(true);
+      expect(s.hint?.clear?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.locator('[data-slot="metric-empty-hint"] button').click();
+      await expect(page).not.toHaveURL(/filters=/);
+      await expect(page.locator('[data-slot="metric-empty-hint"]')).toHaveCount(0);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsResultArea(page, { failQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-query-error"]')).toContainText('查询失败', { timeout: 15_000 });
+      await expect.poll(async () => { s = await page.evaluate(RESULT_AREA_STATE);
+        return s.error?.retry?.ratio ?? -1; }, { timeout: 10_000 }).toBeGreaterThanOrEqual(4.5);
+      expect(s.error?.role).toBe('alert');
+      expect(s.error?.iconHidden).toBe('true');
+      expect(s.error?.retry?.ring).toBe(true);
+      expect(s.error?.retry?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.locator('[data-slot="metric-query-retry"]').focus();
+      s = await page.evaluate(RESULT_AREA_STATE);
+      expect(s.error?.retry?.fv).toBe(true);
+      expect(s.error?.retry?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsResultArea(page, { emptyQuery: true });
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

@@ -11260,3 +11260,230 @@ empty/error/loading`），受控面板 localStorage 与 `query_range`
   时间平移 affordance 都**没有**在本批处理；本批 32 态改动前后
   `hard=[]`、常规 AA `bad=0`、页面异常 0、`wide=0`、
   几何与面板/列数行为都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十五批：Metrics Query 结果区的播报、分组、键盘环与忙碌语义收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/pages/MetricsPage.tsx` 的 Query 结果区
+（结果计数 / 可视化快捷切换 / 忙碌 spinner / 空筛选提示 / 失败态重试），
+不新增功能、不动查询逻辑。
+先用 `/tmp/b140-audit.mjs` 在真实 Ingress 页面上跑 36 态
+（深浅 × 390/1600 × `idle/viz-bar/viz-area/table/legend-hidden/
+loading/refresh-busy/error/empty-filters`），受控 `query_range`
+（正常/空/失败/首屏延迟/二次取数延迟）夹具与 `?filters=job=svc-a` 深链，
+采集分组 `role`/可访问名、`aria-live`/`aria-atomic`/`aria-busy`、
+装饰图标、`focus-visible` 实算环、最近不透明祖先口径的 AA、几何与页面异常。
+改动前发现：
+
+- `Found 1 series` / `正在更新…` 计数是裸 `span`：24 个有计数态
+  全无 `role`/`aria-live`/`aria-atomic`；可视化快捷切换的外层容器与
+  6 按钮内框也全无 `role`/可访问名（24/20 态），6 个按钮
+  在 20 态里全无 `focus-visible` 环（共 120 个按钮测量点）。
+- 忙碌 spinner 是一枚 `text-ink-faint` 的裸 `<i aria-label="更新中">`：
+  `aria-label` 落在 generic 元素上不形成播报；图标未 `aria-hidden`；
+  4 个 `refresh-busy` 态里 `hard=['text-ink-faint']`，
+  实测对比浅色 **2.56** / 深色 **3.07**（连非文本 3:1 都不稳）。
+- **真实对比缺陷**：深色空筛选态「清除 Filters」按钮
+  `text-primary-600` 无深色变体，实测 **3.45**（低于 AA 4.5，
+  36 态常规 AA `bad` 只有这 2 个深色态）；按钮也没有焦点环。
+- 空筛选提示容器没有 `role="status"`，失败态「重试查询」没有焦点环；
+  改动前 `hint status`/`clear ring`/`retry ring` 均为 0（各 4 态）。
+- 改动前后 `wide=0`、页面异常 0、`aria-busy` 8/8、图表 canvas 16/16、
+  Table 4/4、6 按钮 AA 下限 4.55、`role="alert"` 4/4 均达标；
+  这些「本已达标」不作为本批修复证据。
+
+另外：上一轮曾考虑 `MetricVariableBar` 的 rAF 焦点归还，
+用 20× CPU 节流的 32 态审计（`/tmp/b140-variablebar-audit.log`）
+证实无焦点竞态、无 AA/语义缺陷，**没有**为此制造改动；
+该组件本批保持原样。
+
+### 改动
+
+只改 `MetricsPage.tsx` 一个产品文件：
+
+- 计数 `span` 补 `role="status" aria-live="polite" aria-atomic="true"`；
+  外层 `[data-slot="metric-viz-switch"]` 补
+  `role="group" aria-label="结果展示"`，6 按钮内框补
+  `role="group" aria-label="图表类型"`；6 个类型按钮统一
+  `focus-visible:outline-none focus-visible:ring-2
+  focus-visible:ring-primary-500`（`aria-pressed` 原已正确）。
+- 忙碌 spinner 改 `<span role="status" className="… text-ink-muted">`
+  包 `<i aria-hidden="true" className="fas fa-sync-alt fa-spin" />`
+  与 `<span className="sr-only">更新中</span>`：
+  播报语义落在 status 上、图标装饰化、可见旋转色由
+  `text-ink-faint` → `text-ink-muted`。
+- 空筛选提示容器补 `role="status"`；「清除 Filters」改
+  `text-primary-700 hover:text-primary-800 dark:text-primary-300
+  dark:hover:text-primary-200` 并补焦点环。
+- 失败态「重试查询」补
+  `focus-visible:outline-none focus-visible:ring-2
+  focus-visible:ring-primary-500 focus-visible:ring-offset-2`。
+- 没有新增功能/API，也不动 `EmptyState` 的 `iconColor="text-danger-600"`
+  （`b110` 护栏对 ErrorBoundary 语义色有既有口径）；
+  `PanelCard`、`useMetricQuery`、`TimeSeriesChart`、
+  `QueryResultTable`、Viz/Format/Legend 行为、既有英文/中文文案
+  与全部 `data-slot` 一律不动。
+
+测试侧新增 3 个 Playwright 用例（252 个 test 声明）：
+结果计数播报/分组/键盘环、忙碌 spinner 与 Table/legend 收敛、
+空筛选提示与失败态重试的语义色和键盘环；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径；新增 `RESULT_AREA_STATE`
+状态提取与 `mockMetricsResultArea` 夹具（可失败/空/仅延迟第二次取数）。
+
+### 验证证据
+
+- 审计改动前 → 后 36 态：常规 AA `bad` 2 → 0，
+  `hard`/`faint` 4 → 0；计数 status/live/atomic 0 → 24，
+  外层分组与名字 0 → 24，内框分组与名字 0 → 20，
+  6 按钮焦点环 0 → 20 态（120 个按钮）；
+  忙碌 spinner 装饰化/status 包裹/sr 文案/AA 0 → 4
+  （图标实测 2.56/3.07 → 4.76/5.71）；
+  空提示 status 0 → 4、「清除 Filters」焦点环 0 → 4、
+  对比 4.94/3.45 → 6.41/9.90；重试环 0 → 4（文字 5.17）。
+  基线 `wide=0`、页面异常 0、`aria-busy` 8/8、canvas 16/16、
+  Table 4/4、按钮 AA 下限 4.55 不变；36 态里 toolbar/viz/hint/error/panel
+  与 6 个类型按钮的横向 `rect` 逐一比对 **0 处偏移**，布局未变。
+- `/tmp/b140-verify.mjs` 自建护栏 **172/172**：36 组 × 4 项
+  （基线语义/AA/几何、计数播报与忙碌语义、
+  可视化分组/键盘环/装饰、空结果/失败态与既有能力）
+  + 实算焦点环、类型切换、Table 无效按钮收敛、
+  忙碌播报、空筛选语义色等模式断言。
+- Ingress 正向部署字节：入口 HTML `d58227cf…`、入口
+  `index-C4Zs9ZF0.js` `50e0aca3…`、`index-F6edXnEg.css`
+  `5672d5b2…`、`vendor-react-DviGa1c3.js` `83d73694…`；
+  17 个 `dist/assets` 文件（含 `MetricsPage-BCBiEgSi.js`
+  `8030c285…`、`LogsPage-BNkgecjd.js` `ed2b2f2a…`、
+  `StorageAdminPage-Bvc0Bnv2.js` `dba7a61d…`、
+  `TracesPage-DSppLBz-.js` `e5bf7e41…`）与 Ingress sha256 逐一相等，
+  Ingress 200、pod `custom-otlp-collector-86cc5755dd-4crlm` 就绪。
+- 回归护栏（最终构建上 62 个串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164、138 192/192、139 164/164、140 172/172（合计 4849/4850，唯一缺口是 b82 既有抖动）。
+- 定向 3 例 **3 passed**（30.1s）；干净全量 `npm run test:e2e` **275/275**（14.8m，首跑无抖动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 134 批实现
+（保留新增 3 个用例与 `RESULT_AREA_STATE`/`mockMetricsResultArea`），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS/懒块与 134 批字节完全一致：
+
+- 扰动入口 HTML `c5a3d211…`、`index-CwSG2g1g.js`
+  （`4e88046f…`）+ `index-D3Z1WB_c.css`（`f7139c26…`），
+  与 134 批正向字节相同；本地 `dist` 的入口/CSS/`vendor-react`
+  与 4 个页面懒块（`LogsPage-D4FFRk9z.js` `a8b7816b…`、
+  `MetricsPage-DlMS9LaR.js` `728dec08…`、
+  `StorageAdminPage-BtFK5HR8.js` `fbf69f85…`、
+  `TracesPage-DnR8CfSF.js` `acf19ab8…`）的 sha256 也逐一相等，Ingress 200。
+- **最终版**审计脚本在扰动版复跑 36 态
+  （`/tmp/b140-audit-negative.json`），与同口径的正向
+  `/tmp/b140-audit-after.json` 对照：常规 AA `bad` 2 → 0、
+  `hard`/`faint` 4 → 0；计数 status/live/atomic 0 → 24、
+  外层分组 0 → 24、内框分组 0 → 20、6 按钮环 0 → 20 态、
+  spinner 装饰化/status/sr/AA 0 → 4（2.56/3.07 → 4.76/5.71）、
+  空提示 status 0 → 4、清除环 0 → 4、清除 AA 2 → 4 态
+  （4.94/3.45 → 6.41/9.90）、重试环 0 → 4；
+  `wide=0`、页面异常 0、`aria-busy` 8/8、canvas 16/16、
+  Table 4/4、几何 `rect` 0 处偏移不变。
+- 护栏 **94/172（78 FAIL，有完整 SUMMARY）**：
+  24 项 `结果计数播报与忙碌语义`、24 项 `可视化分组/键盘环/装饰`、
+  8 项 `空结果/失败态与既有能力`、8 项 `实算焦点环`、
+  6 项 `基线语义令牌/AA/几何`（4 态 `text-ink-faint` +
+  2 态深色清除按钮 3.45）、4 项 `空筛选提示语义色`、
+  4 项 `忙碌播报与装饰 spinner`。
+  94 项 PASS 都是扰动版本来就满足的既有能力，
+  未当作修复证据。
+- 定向 e2e **3 failed**：第 1 例在
+  `expect(s.toolbar?.role).toBe('status')` 收到 null，
+  第 2 例在 `expect(s.toolbar?.role).toBe('status')` 收到 null，
+  第 3 例在 `expect(s.hint?.role).toBe('status')` 收到 null；
+  三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `d58227cf…`、入口
+  `index-C4Zs9ZF0.js` `50e0aca3…`、CSS `index-F6edXnEg.css`
+  `5672d5b2…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **172/172**、干净全量 Playwright **275/275**，
+  Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- `/tmp/b140-audit.mjs` 最初是本批探索阶段的变量栏 20× 节流审计
+  （32 态，结论：无焦点竞态、无 AA/语义缺陷）；改写为结果区审计前，
+  原日志另存为 `/tmp/b140-variablebar-audit.log`，没有把「找不到缺陷」
+  硬凑成一个改动。
+- 结果区审计首版 8 模式 × 4 = 32 态从未采到 spinner：
+  首次加载 `chartSeries.length === 0` 时不渲染
+  `[data-slot="metric-viz-switch"]`，旧 `<i>` 根本没出现在页面上。
+  补 `refresh-busy` 模式（首请求正常、第二次取数延迟）后 36 态
+  才观察到真实的 2.56/3.07 与 `text-ink-faint`，没有把空集当达标。
+- 审计 `STATE` 首版从 `metric-result-toolbar` 的 `<div>` 读
+  `role`/`aria-live`，而播报语义加在内部 `<span>` 上；
+  改为读 `<span>` 并补 spinner 外层 status / sr 文案采集。
+  因此 `/tmp/b140-audit-before-final.json` 只作探索证据，
+  严格的同口径改动前/后对照在负向验证阶段用**最终版**脚本
+  在扰动版上重跑（`/tmp/b140-audit-negative.json`）与
+  `/tmp/b140-audit-after.json` 对比。
+- 定向第 2 例首版在切回 Time series 后立即断言 canvas，
+  ECharts 懒块尚未挂载 → 1 例失败；改为 `expect.poll` 等待 canvas。
+  同例首版 `delayRefresh` 的请求计数跨 4 个视口累加，
+  第 2 个视口的二次取数不再延迟、忙碌态瞬间结束，
+  `toolbar.t` 收到 `Found 1 series` → 1 例失败；
+  改为每个视口 `unroute` + 重挂夹具重置计数，
+  3 例 **3 passed**；两处都是测试口径修正，没有放宽产品断言。
+- 恢复后干净全量首跑出现 **274/275**：新增第 3 例在
+  `expect(s.hint?.role).toBe('status')` 收到 `undefined`
+  （`RESULT_AREA_STATE` 的 `hint` 为 null）。先加
+  `expect.poll` 等 `hint?.role`，但随后仍另做一次 evaluate，
+  单独复跑 3/3 在 `s.hint?.ratio` 又收到 `undefined`；
+  用 `/tmp/b140-diag.mjs` 按 20ms 采样真实页面，
+  抓到加载期 `[data-slot="panel-card"]` / 空提示短暂缺席
+  与 `filters=job%3Dsvc-a&app_id=…&q=…` 的连续 URL patch 导航。
+  终版改为**在同一个 `expect.poll` 回调内**取状态并让
+  `hint?.ratio`/`error?.retry?.ratio` 的 AA 断言直接消费该状态，
+  不再有第二次 evaluate 的竞态窗口；单独复跑 **3/3 passed**，
+  干净全量复验 **275/275**（14.8m）。产品断言没有放宽，
+  负向验证的红是在更早一版测试上跑出的，
+  其扰动版仍会在同一 `status` 断言上超时变红，
+  期间产品代码未再改动。
+- 焦点环一律实算 `box-shadow`（含 `rgb(59, 130, 246)`），
+  没有把 `className` 字符串当作键盘焦点已可见的证据。
+- 改动前检查了 `b110` 对 ErrorBoundary `text-danger-600` 的
+  既有语义色口径、以及会精确计 `role="status"` 数量的历史护栏；
+  失败态 `EmptyState` 图标实测 4.41 但已 `aria-hidden`，
+  按非文本 3:1 口径达标，本批没有顺手改它，
+  也没有触碰其他页面的 status 计数口径。
+- 62 个护栏串行执行脚本里日志的 `rc=` 取的是
+  `grep SUMMARY` 的退出码而不是 `node` 的退出码，
+  所以核对每个护栏一律以完整 `SUMMARY` 的 `pass/total`
+  是否相等为准（合计 4849/4850）；唯一缺口 `b82` 的
+  `/logs` 无计数节点 2/3 是既有抖动，与本批结果区改动无关，
+  如实保留，未改产品/护栏口径；本轮 `b95` 为 7/7。
+- 62 个历史护栏在最终正向构建上串行跑完、核对每个 SUMMARY
+  后才开始扰动；扰动与恢复后都严格重建/重新部署，
+  恢复后自建护栏 172/172 与干净全量 275/275 复验。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（minikube builder 缓存回收
+7.883GB）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Query 结果区的计数播报、分组/可访问名、6 个类型按钮与
+  清除/重试按钮的 `focus-visible` 环、忙碌 spinner 的装饰化与可读色、
+  深色「清除 Filters」语义色与空提示播报；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`PanelCard`、`useMetricQuery`、
+  Viz/Format/Legend、Table/图表渲染、既有英文/中文文案与全部
+  `data-slot` 保持原样。
+- 上一轮对比中另外指出的 Select 后 76 序列面板、首图垂直位置与
+  时间平移 affordance 都**没有**在本批处理；本批 36 态改动前后
+  `wide=0`、页面异常 0、`aria-busy` 8/8、canvas 16/16、Table 4/4、
+  6 按钮 AA 下限 4.55 都达标，没有把「已经达标」写成修复证据。
