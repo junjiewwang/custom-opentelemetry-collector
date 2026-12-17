@@ -11370,3 +11370,191 @@ test('Metrics Query 组合框展开、标签与忙碌态字段底色稳定', asy
     }
   }
 });
+
+/** Dashboard 工具栏/网格状态：分组、键盘环、播报与面板计数。 */
+const DASHBOARD_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-dashboard"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const q = (s: string) => root.querySelector(s), qa = (s: string) => [...root.querySelectorAll(s)];
+  const cls = (e: Element | null) => (e?.className || '').toString();
+  const btn = (s: string) => { const e = q(s); if (!e) return null;
+    return { t: e.textContent?.trim(), cls: cls(e), role: e.getAttribute('role'),
+      ring: cls(e).includes('focus-visible:ring-primary-500'), offset: cls(e).includes('focus-visible:ring-offset-2'),
+      live: e.getAttribute('aria-live'), pressed: e.getAttribute('aria-pressed'),
+      iconHidden: e.querySelector('i')?.getAttribute('aria-hidden'),
+      fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow, ratio: ratio(e) }; };
+  const layout = q('[data-slot="metric-layout"]');
+  const grid = q('[data-slot="metric-panel-grid"]');
+  const empty = q('[data-slot="metric-dashboard-empty"]');
+  const count = qa('span').find(e => /^\d+ panels$/.test(e.textContent?.trim() || '')) ?? null;
+  const save = q('[data-slot="metric-save-view"]');
+  return { sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(/(?:bg|text|border|ring)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+/g) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    add: btn('[data-slot="metric-add-panel"]'), refresh: btn('[data-slot="metric-refresh-panels"]'),
+    reset: btn('[data-slot="metric-reset-panels"]'),
+    col1: (() => { const e = layout?.querySelector('[data-columns="1"]'); return e ? { t: e.textContent?.trim(),
+      pressed: e.getAttribute('aria-pressed'), ring: cls(e).includes('focus-visible:ring-primary-500'),
+      fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow, ratio: ratio(e) } : null; })(),
+    col2: (() => { const e = layout?.querySelector('[data-columns="2"]'); return e ? { t: e.textContent?.trim(),
+      pressed: e.getAttribute('aria-pressed'), ring: cls(e).includes('focus-visible:ring-primary-500'),
+      fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow, ratio: ratio(e) } : null; })(),
+    layout: layout ? { role: layout.getAttribute('role'), label: layout.getAttribute('aria-label') } : null,
+    count: count ? { t: count.textContent?.trim(), role: count.getAttribute('role'),
+      live: count.getAttribute('aria-live'), atomic: count.getAttribute('aria-atomic'), ratio: ratio(count) } : null,
+    save: save ? { role: save.getAttribute('role'), t: save.textContent?.trim(),
+      iconHidden: save.querySelector('i')?.getAttribute('aria-hidden'), ratio: ratio(save) } : null,
+    grid: grid ? { role: grid.getAttribute('role'), label: grid.getAttribute('aria-label'),
+      cols: grid.getAttribute('data-columns'), busy: grid.getAttribute('aria-busy'),
+      panelCount: grid.querySelectorAll('[data-slot="metric-panel"]').length } : null,
+    empty: empty ? { role: empty.getAttribute('role'), t: empty.textContent?.trim().slice(0, 50), ratio: ratio(empty) } : null,
+    alerts: qa('[role="alert"]').map(e => e.textContent?.trim().slice(0, 40)) };
+};
+
+/** Dashboard 面板查询受控接口；可失败或延迟。 */
+async function mockMetricsDashboard(page: Page, opts: { failQuery?: boolean; delayQuery?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines","process_cpu_seconds_total","otelcol_process_memory_rss"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' });
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+}
+
+/** 工具栏分组、装饰图标、键盘环与计数/保存播报。 */
+test('Metrics Dashboard 工具栏分组、焦点环与播报语义', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsDashboard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.layout?.role).toBe('group');
+      expect(s.layout?.label).toBe('面板列数');
+      expect([s.add, s.refresh, s.reset, s.col1, s.col2].every(x => x?.ring && (x.ratio ?? 0) >= 4.5)).toBe(true);
+      expect([s.add, s.refresh, s.reset].every(x => x?.iconHidden === 'true')).toBe(true);
+      expect(s.add?.offset).toBe(true);
+      expect(s.count?.role).toBe('status');
+      expect(s.count?.live).toBe('polite');
+      expect(s.count?.atomic).toBe('true');
+      expect(s.count?.t).toBe('3 panels');
+      expect(s.save?.role).toBe('status');
+      expect(s.save?.iconHidden).toBe('true');
+      expect(s.reset?.live).toBe('polite');
+      expect(s.grid?.role).toBe('group');
+      expect(s.grid?.label).toBe('指标面板网格');
+      expect(s.grid?.panelCount).toBe(3);
+      await page.locator('[data-slot="metric-layout"] [data-columns="2"]').focus();
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.col2?.fv).toBe(true);
+      expect(s.col2?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 单列切换、重置确认语义色、新增面板计数播报。 */
+test('Metrics Dashboard 单列、重置确认与新增面板播报', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsDashboard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect(page.locator('[data-slot="metric-layout"]')).toBeVisible({ timeout: 15_000 });
+      await page.locator('[data-slot="metric-layout"] [data-columns="1"]').click();
+      let s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.grid?.cols).toBe('1');
+      expect(s.col1?.pressed).toBe('true');
+      expect(s.col2?.pressed).toBe('false');
+      await page.locator('[data-slot="metric-reset-panels"]').click();
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.reset?.t).toBe('确认重置？');
+      expect(s.reset?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.reset?.iconHidden).toBe('true');
+      await page.locator('[data-slot="metric-reset-panels"]').click();
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.reset?.t).toBe('Reset');
+      expect(s.grid?.panelCount).toBe(3);
+      await page.locator('[data-slot="metric-add-panel"]').click();
+      await expect.poll(async () => (await page.evaluate(DASHBOARD_STATE)).count?.t, { timeout: 5_000 }).toBe('4 panels');
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.grid?.panelCount).toBe(4);
+      expect(s.save?.role).toBe('status');
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** 空结果、忙碌与失败态下播报语义和工具栏不退化。 */
+test('Metrics Dashboard 空结果、忙碌与失败态播报回归', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsDashboard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible({ timeout: 15_000 });
+      await page.evaluate(() => localStorage.setItem('otel_admin_metric_panels', '[]'));
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-dashboard-empty"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.empty?.role).toBe('status');
+      expect(s.empty?.t).toContain('Add panel');
+      expect(s.empty?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.grid).toBeNull();
+      expect(s.add?.ring).toBe(true);
+      await page.evaluate(() => localStorage.removeItem('otel_admin_metric_panels'));
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsDashboard(page, { delayQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-panel-grid"]')).toHaveAttribute('aria-busy', 'true', { timeout: 15_000 });
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.grid?.busy).toBe('true');
+      expect(s.grid?.role).toBe('group');
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsDashboard(page, { failQuery: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-panel-error"]').first()).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(DASHBOARD_STATE);
+      expect(s.alerts.length).toBeGreaterThan(0);
+      expect(s.layout?.role).toBe('group');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsDashboard(page);
+      await page.evaluate(() => localStorage.removeItem('otel_admin_metric_panels'));
+    }
+  }
+});

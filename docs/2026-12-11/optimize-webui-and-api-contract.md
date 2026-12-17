@@ -11095,3 +11095,168 @@ Ingress 抓到扰动入口/CSS/懒块与 132 批字节完全一致：
   时间平移 affordance 都**没有**在本批处理；本批 32 态改动前后
   `hard=[]`、常规 AA `bad=0`、页面异常 0、`wide=0`、
   几何与组合框语义都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十四批：Metrics Dashboard 工具栏与面板网格的分组、播报和键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/features/metrics/components/MetricDashboard.tsx`
+（Dashboard 视图顶部操作条：Add panel / 1 col·2 col / 面板计数 /
+Refresh / Reset 两步确认 / 已自动保存，以及下面的面板网格与空结果）。
+用 `/tmp/b139-audit.mjs` 在真实 Ingress 页面上跑 32 态
+（深浅 × 390/1600 × `idle/one-col/confirm-reset/reset-done/add-panel/
+empty/error/loading`），受控面板 localStorage 与 `query_range`
+（正常/失败/延迟）夹具，采集 `role`/可访问名、装饰图标、焦点环、
+`aria-live`/`aria-busy`、最近不透明祖先口径的 AA、几何与页面异常。
+改动前发现：
+
+- 32 态里 5 个工具栏按钮（Add panel / 1 col / 2 col / Refresh / Reset）
+  全部没有 `focus-visible` 环，4 个装饰图标没有 `aria-hidden`；
+  列数切换容器没有 `role`/可访问名（`aria-pressed` 已有）。
+- `3 panels` 计数只是裸 `span`，「已自动保存」只有 `title`，
+  两步 Reset 的文案变化（Reset → 确认重置？）没有播报语义，
+  空结果容器与面板网格都没有 `role`/`aria-busy`；
+  32 态里这些播报/分组语义均为 0。
+- **真实对比缺陷**：浅色态「确认重置？」按钮
+  `text-danger-600` × `bg-danger-50` 实测 **4.41**（低于 AA 4.5，
+  4 个 confirm-reset 态中的 2 个浅色态）；常规叶子 AA 口径没覆盖带图标的
+  按钮本身，所以此前未暴露。
+- 改动前后 `hard=[]`、`text-ink-faint` 0、常规 AA `bad=0`、
+  `wide=0`、页面异常 0，几何、默认 3 面板/2 列、1 列切换、
+  Reset 两步逻辑与 126 批面板卡片能力都达标；
+  这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `MetricDashboard.tsx` 一个产品文件：
+
+- 5 个按钮统一 `focus-visible:outline-none focus-visible:ring-2
+  focus-visible:ring-primary-500`，Add panel 另加
+  `focus-visible:ring-offset-2`（与主色按钮口径一致）；
+  4 个装饰 `<i>` 补 `aria-hidden="true"`。
+- 列数容器加 `role="group" aria-label="面板列数"`；
+  面板计数改 `role="status" aria-live="polite" aria-atomic="true"`；
+  「已自动保存」补 `role="status"`；Reset 按钮补 `aria-live="polite"`
+  让两步确认文案变化可播报。
+- 面板网格加 `role="group" aria-label="指标面板网格"` 与
+  `aria-busy`（由 `states` 的 loading 派生，仅忙碌时存在）；
+  空结果容器补 `role="status"`。
+- 「确认重置？」文字 `text-danger-600` → `text-danger-700`
+  （4.41 → 5.91），深色态不变。
+- 没有新增功能/API，`useMetricPanels` 的持久化与竞态口径、
+  `MetricPanelCard`、默认 3 面板、列数持久化、Refresh/Reset 行为、
+  既有英文/中文文案与全部 `data-slot` 一律不动。
+
+测试侧新增 3 个 Playwright 用例（252 个 test 声明）：
+工具栏分组/焦点环/播报语义、单列与重置确认及新增面板播报、
+空结果/忙碌/失败态播报回归；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径；新增 `DASHBOARD_STATE`
+状态提取与 `mockMetricsDashboard` 夹具（可失败/延迟 query_range）。
+
+### 验证证据
+
+- 审计改动前 → 后 32 态：5 个按钮的焦点环、4 个图标装饰化、
+  列数分组、计数 status/live、已自动保存 status、Reset live、
+  网格分组/可访问名、空结果播报均从 0 → 32（网格分组/名字 0 → 28，
+  `aria-busy` 0 → 4，4 个空结果态补播报）；
+  最低文字对比 4.41 → 4.55（确认态本身 4.41 → 5.91）。
+  `hard=[]`、常规 AA `bad=0`、页面异常 0、`wide=0` 不变，
+  面板数（3/4）与列数（1/2）行为不变。
+- `/tmp/b139-verify.mjs` 自建护栏 **164/164**：32 组 × 4 项基线
+  （语义令牌/AA/几何、工具栏键盘与装饰、分组与播报、
+  面板既有能力不退化）+ 模式断言（默认列数按钮实算聚焦环、
+  单列切换、确认重置语义色、重置回默认、新增面板播报、
+  空结果、失败与忙碌态）。
+- Ingress 正向部署字节：入口 HTML `c5a3d211…`、入口 `index-CwSG2g1g.js`
+  `4e88046f…`、`index-D3Z1WB_c.css` `f7139c26…`、
+  `vendor-react-DviGa1c3.js` `83d73694…` 与
+  `LogsPage-BmJI8xhN.js` `4b615c6e…`、`MetricsPage-osuUP4S9.js` `35ef8139…`、
+  `StorageAdminPage-CbBscS02.js` `9511341f…`、`TracesPage-Oj3j1Buj.js` `8dda0ed6…`
+  均与本地 `dist` sha256 相等，Ingress 200、pod 就绪。
+- 回归护栏（最终构建上 60 个串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 6/7 → 单独复跑 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164、138 192/192。
+- 定向 3 例 **3 passed**（25.5s）；干净全量 `npm run test:e2e` **272/272**（首跑无抖动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 133 批实现
+（保留新增 3 个用例与 `DASHBOARD_STATE`/`mockMetricsDashboard`），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS/懒块与 133 批字节完全一致：
+
+- 扰动入口 `index-BDx_7cCl.js`（`81b86a4a…`）+ `index-D3Z1WB_c.css`
+  （`f7139c26…`）与 133 批正向字节相同；入口 HTML `81af84e0…`
+  与 Ingress 取回一致，本地 `dist` 的入口/CSS/`vendor-react` 与
+  4 个页面懒块 sha256 也逐一相等，Ingress 200。
+- 同一口径的 32 态审计在扰动版复跑：确认态 4.41 回到最低值，
+  所有分组/播报/环/装饰语义达标项回到 0，
+  `hard=[]`、常规 AA `bad=0`、`wide=0`、页面异常 0 不变。
+- 护栏 **76/164（88 FAIL，有完整 SUMMARY）**：32 项
+  `工具栏键盘与装饰`（无环/图标未装饰化）、32 项 `分组与播报`
+  （无列数分组、计数/保存/Reset 播报、网格分组与空结果播报），
+  以及 `列数按钮聚焦环`/`确认重置语义色`/`新增面板播报`/
+  `空结果播报`/`失败态不破坏工具栏`/`忙碌态` 各 4 项。
+  76 项 PASS 都是扰动版本来就满足的既有能力
+  （基线语义/AA/几何、默认 3 面板/2 列、1 列切换、
+  重置两步逻辑与面板/列数行为），未当作修复证据。
+- 定向 e2e **3 failed**：工具栏例在 `expect(s.layout?.role).toBe('group')`
+  收到 null，重置例在 `expect(s.reset?.ratio).toBeGreaterThanOrEqual(4.5)`
+  收到 4.41，空结果例在 `expect(s.empty?.role).toBe('status')`
+  收到 null；三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `c5a3d211…`、入口 `index-CwSG2g1g.js`
+  `4e88046f…`、CSS `f7139c26…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **164/164**、干净全量 Playwright **272/272**，
+  Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版想在 idle 态实算列数按钮的 `:focus-visible` 环，
+  但 `STATE` 只给 3 个 `fld` 按钮采了 `fv`/`shadow`，
+  col1/col2 没有这两个字段，得到 4 项假失败（**160/164**）；
+  给两个列数按钮补同样的计算样式采集后 **164/164**，
+  产品断言未放宽。
+- 面板计数首版用 `[data-slot="panel-card"]` 取面板数，
+  实际 126 批面板卡的槽是 `[data-slot="metric-panel"]`，
+  导致 `panelCount` 恒为 0；修正选择器后改动前/后审计都用
+  同一口径复跑（3/4 面板、1/2 列），没有把空集当成达标。
+- 定向第 3 例首版用 `page.addInitScript` 写入空面板配置，
+  该脚本会在后续 reload 反复生效，导致忙碌/失败态没有面板；
+  改成 `page.evaluate` 设一次 localStorage + reload，
+  并在换夹具前显式移除，3 例 **3 passed**。
+- 焦点环一律实算 `box-shadow`（含 `rgb(59, 130, 246)`），
+  没有把 `className` 字符串当作键盘焦点已可见的证据。
+- 最终 60 个历史护栏里只剩 `b82` 的 `/logs` 无计数节点 **2/3**
+  与 `b95` 窄屏加载态一次 **6/7**（单独复跑 **7/7**）两个已知抖动，
+  与本批工具栏改动无关，如实保留，未改产品/护栏口径。
+- 60 个历史护栏串行转后台执行、核对每个 SUMMARY 后才开始扰动；
+  因装饰勾改动重新部署后，完整护栏集与干净全量都重新跑过。
+- 首轮 60 个历史护栏里 `b134` 出现 **114/116**：
+  它的 AA 口径扫描所有 `[role="status"]` 子树，我们新加的「已自动保存」
+  status 里有一枚 `text-primary-500` 装饰勾，浅色对 `bg-canvas` 只有 3.52。
+  没有放宽 b134 口径，而是把勾改成
+  `text-primary-700 dark:text-primary-200`（≥4.5 且仍是语义色），
+  单独复跑 **116/116** 后严格重建/重新部署，再跑干净全量与完整护栏集。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Dashboard 工具栏/网格的分组、播报、`aria-busy`、
+  装饰图标、`focus-visible` 环与确认态语义色；没有新增 API、
+  数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `useMetricPanels`、`MetricPanelCard`、默认面板集、列数持久化、
+  Refresh/Reset 行为、既有英文/中文文案与全部 `data-slot` 保持原样。
+- 上一轮对比中另外指出的 Select 后 76 序列面板、首图垂直位置与
+  时间平移 affordance 都**没有**在本批处理；本批 32 态改动前后
+  `hard=[]`、常规 AA `bad=0`、页面异常 0、`wide=0`、
+  几何与面板/列数行为都达标，没有把「已经达标」写成修复证据。
