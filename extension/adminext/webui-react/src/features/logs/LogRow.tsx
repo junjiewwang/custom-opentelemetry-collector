@@ -5,6 +5,7 @@
  */
 
 import { Link } from 'react-router-dom';
+import { useId } from 'react';
 import { toTraceDetail, currentReferer } from '@/lib/drilldown';
 import { SEVERITY_BADGE_COLORS } from '@/types/log';
 import { formatTimestamp, anyValueToDisplay } from '@/utils/trace';
@@ -18,12 +19,16 @@ interface LogRowProps {
 
 export function LogRow({ log, expanded, onToggle }: LogRowProps) {
   const timestamp = formatTimestamp(log.timeUnixNano);
+  const buttonId = useId();
+  const panelId = `${buttonId}-detail`;
 
   return (
     <div className="group" data-slot="log-result-row">
       <button
         type="button"
+        id={buttonId}
         aria-expanded={expanded}
+        aria-controls={expanded ? panelId : undefined}
         className="w-full px-4 py-2 flex items-start gap-3 text-left cursor-pointer hover:bg-canvas transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
         onClick={onToggle}
       >
@@ -42,13 +47,14 @@ export function LogRow({ log, expanded, onToggle }: LogRowProps) {
         <span className="min-w-0 flex-1 text-sm text-ink truncate font-mono">
           {log.body}
         </span>
-        <span className="flex-shrink-0 text-ink-muted mt-0.5">
+        <span aria-hidden="true" className="flex-shrink-0 text-ink-muted mt-0.5">
           {expanded ? '▾' : '▸'}
         </span>
       </button>
 
       {expanded && (
-        <div className="px-4 py-3 bg-canvas border-t border-line">
+        <div id={panelId} role="region" aria-labelledby={buttonId}
+          className="px-4 py-3 bg-canvas border-t border-line">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             <div className="min-w-0 space-y-2">
               <h4 className="font-medium text-ink-soft">元数据</h4>

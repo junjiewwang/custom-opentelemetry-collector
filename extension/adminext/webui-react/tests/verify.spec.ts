@@ -9449,3 +9449,163 @@ test('Logs 筛选回显复用与清空回归', async ({ page }) => {
     }
   }
 });
+
+/** Logs 页夹具：含 severity 分布、traceId 下钻与属性的单条日志。 */
+const LOGS_SURFACE_LOG = { id: 'log-1', timeUnixNano: String(Date.now() * 1_000_000),
+  severityNumber: 9, severityText: 'INFO', body: 'hello log with a fairly long body for narrow viewport',
+  serviceName: 'svc-a', traceId: 'abcdef1234567890abcdef1234567890',
+  attributes: [{ key: 'http.method', value: { stringValue: 'GET' } }],
+  resource: [{ key: 'service.name', value: { stringValue: 'svc-a' } }] };
+async function mockLogsSurface(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces/services**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' }));
+  await page.route('**/api/v2/observability/logs**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.includes('/logs/stats')) return route.fulfill({ status: 200,
+      contentType: 'application/json',
+      body: '{"totalCount":120,"severityCounts":{"error":3,"info":100,"warn":17}}' });
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ logs: [LOGS_SURFACE_LOG], total: 1 }) });
+  });
+}
+const LOGS_SURFACE_STATE = () => {
+  const facet = document.querySelector('[data-slot="log-severity-facet"]');
+  const row = document.querySelector('[data-slot="log-result-row"]');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const search = facet?.querySelector('[data-slot="log-severity-search"]');
+  const opts = [...(facet?.querySelectorAll('[data-slot="log-severity-option"]') || [])];
+  const btn = row?.querySelector('button');
+  const panel = row && row.children.length > 1 ? row.children[1] : null;
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set(((facet?.innerHTML || '') + (row?.innerHTML || '')).match(hardRe) || [])],
+    faint: (facet?.querySelectorAll('[class*="text-ink-faint"]').length || 0)
+      + (row?.querySelectorAll('[class*="text-ink-faint"]').length || 0),
+    facet: facet ? { role: facet.getAttribute('role'), label: facet.getAttribute('aria-label'),
+      described: facet.getAttribute('aria-describedby'),
+      describedOk: (() => { const id = facet.getAttribute('aria-describedby');
+        const e = id ? document.getElementById(id) : null;
+        return !!e && e.getAttribute('data-slot') === 'log-severity-selected'; })(),
+      selected: facet.querySelector('[data-slot="log-severity-selected"]')?.textContent?.trim(),
+      searchIconHidden: facet.querySelector('i.fa-search')?.getAttribute('aria-hidden'),
+      search: search ? { label: search.getAttribute('aria-label'), cls: search.className,
+        ring: search.className.includes('focus:ring-primary-500/40'),
+        native: search.getAttribute('autocomplete'), spell: search.getAttribute('spellcheck'),
+        described: search.getAttribute('aria-describedby') } : null,
+      options: opts.map(e => ({ t: e.textContent?.trim().slice(0, 40),
+        pressed: e.getAttribute('aria-pressed'), cls: e.className,
+        iconHidden: e.querySelector('i')?.getAttribute('aria-hidden'),
+        dotHidden: e.querySelector('span.h-2')?.getAttribute('aria-hidden'),
+        countCls: e.querySelector('[data-slot="log-severity-count"] span.w-8')?.className || '' })),
+      empty: facet.querySelector('[role="status"]')?.textContent?.trim() || null } : null,
+    row: row ? { expanded: btn?.getAttribute('aria-expanded'), controls: btn?.getAttribute('aria-controls'),
+      buttonId: btn?.id || null, ring: btn?.className.includes('focus-visible:ring-primary-500'),
+      indicatorHidden: [...btn.querySelectorAll('span')].at(-1)?.getAttribute('aria-hidden'),
+      panel: panel ? { id: panel.id, role: panel.getAttribute('role'),
+        labelled: panel.getAttribute('aria-labelledby') } : null,
+      links: [...row.querySelectorAll('a')].map(e => e.getAttribute('href')) } : null,
+  };
+};
+
+/** Severity 维度：分组/描述关联、搜索边界与键盘点击后的状态。 */
+test('Logs Severity 维度分组语义与键盘边界', async ({ page }) => {
+  await signIn(page);
+  await mockLogsSurface(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/logs');
+      await expect(page.locator('[data-slot="log-severity-option"]').first()).toBeVisible();
+      let s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.facet?.role).toBe('group');
+      expect(s.facet?.label).toBe('Severity 维度筛选');
+      expect(s.facet?.describedOk).toBe(true);
+      expect(s.facet?.search?.described).toBe(s.facet?.described);
+      expect(s.facet?.searchIconHidden).toBe('true');
+      expect(s.facet?.search?.ring).toBe(true);
+      expect(s.facet?.search?.native).toBe('off');
+      expect(s.facet?.search?.spell).toBe('false');
+      expect(s.facet?.options.every(o => o.iconHidden === 'true' && o.dotHidden === 'true')).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const option = page.locator('[data-slot="log-severity-option"]').filter({ hasText: 'ERROR' });
+      await option.click();
+      await expect(option).toHaveAttribute('aria-pressed', 'true');
+      s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.facet?.selected).toContain('ERROR');
+      expect(s.hard).toEqual([]);
+    }
+  }
+});
+
+/** 选中态深色语义色、计数小字 AA 与无结果播报。 */
+test('Logs Severity 选中态语义色与无结果播报', async ({ page }) => {
+  await signIn(page);
+  await mockLogsSurface(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/logs?severity=ERROR,WARN');
+      await expect(page.locator('[data-slot="log-severity-option"][aria-pressed="true"]')).toHaveCount(2);
+      let s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.facet?.selected).toBe('已选：ERROR, WARN');
+      expect(s.facet?.options.filter(o => o.pressed === 'true').every(o =>
+        o.cls.includes('dark:bg-primary-900/40')
+        && /text-primary-700 dark:text-primary-200/.test(o.countCls))).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="log-severity-search"]').fill('zzz');
+      await expect(page.locator('[data-slot="log-severity-facet"] [role="status"]')).toHaveText('没有匹配的候选值');
+      s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.facet?.options.length).toBe(0);
+      expect(s.hard).toEqual([]);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 结果行：展开面板的 aria-controls / region 关联与 Trace 下钻保持。 */
+test('Logs 结果行详情面板关联与下钻回归', async ({ page }) => {
+  await signIn(page);
+  await mockLogsSurface(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/logs');
+      const btn = page.locator('[data-slot="log-result-row"] > button');
+      await expect(btn).toBeVisible();
+      let s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.row?.expanded).toBe('false');
+      expect(s.row?.controls).toBeNull();
+      expect(s.row?.panel).toBeNull();
+      expect(s.row?.indicatorHidden).toBe('true');
+      expect(s.row?.ring).toBe(true);
+      await btn.click();
+      s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.row?.expanded).toBe('true');
+      expect(s.row?.controls).toBe(s.row?.panel?.id);
+      expect(s.row?.panel?.role).toBe('region');
+      expect(s.row?.panel?.labelled).toBe(s.row?.buttonId);
+      expect(s.row?.links[0]).toContain('/ui/traces?traceID=');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await btn.click();
+      s = await page.evaluate(LOGS_SURFACE_STATE);
+      expect(s.row?.controls).toBeNull();
+      expect(s.row?.panel).toBeNull();
+    }
+  }
+});

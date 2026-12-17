@@ -9411,3 +9411,114 @@ logs-tags 共 24 态，按视口量计算色、对比度、ARIA、焦点与几�
   本批没有引入新色阶。清空筛选后整组消失、焦点交还调用方仍是明确边界。
 - 120/121 批共享筛选分组与表单原语未再改动；本批 24 态改动前后 `wide=0`、
   页面异常 0、低对比 0，没有把「已经达标」写成修复证据。
+
+## 第一百二十三轮：Logs Severity 维度与结果行详情的语义、深色态与关联收敛
+
+### 起因
+
+继续「一个页面精细打磨」，`/loop 继续严苛` 本轮回到 `/ui/logs` 的
+Severity 多选维度（`src/features/logs/LogSeverityFacet.tsx`）与结果行详情
+（`src/features/logs/LogRow.tsx`）。85 批处理过 Logs 整页的竞态/加载态/长值/小字，
+107/116 批处理过同类候选高亮，但这两个文件没有单独量过 ARIA/深色态/面板关联。
+在真实 Ingress 用受控日志+severity 分布夹具跑 `/tmp/b128-audit.mjs`：
+深浅色 × 390/1600 × facet-idle/facet-selected/facet-search/facet-empty/
+row-expanded/row-collapsed 共 24 态，按视口量计算色、对比度、ARIA、焦点与几何。
+改动前的证据：
+
+- `facet-selected` 是唯一有低对比的态：选中项仍是浅色
+  `bg-primary-50 text-primary-700`（无 dark 变体），计数小字 `text-ink-muted`
+  在浅色 **4.37**、深色 **2.36**；深色下浅蓝底与深色文字串味。
+- facet 容器无 `role`/`aria-label`/`aria-describedby`；搜索图标、复选图标、
+  Severity 色点、分布条都没有 `aria-hidden`；搜索框只有
+  `focus:border-primary-500`，无语义焦点环、无 `autoComplete`/`spellCheck`；
+  「没有匹配的候选值」是普通 `<div>` 无 `role`。
+- 结果行按钮有 `aria-expanded` 但**没有** `aria-controls`；展开面板无
+  `id`/`role`/`aria-labelledby`，`▾`/`▸` 指示字符没有 `aria-hidden`。
+- `hard=0`、`faint=0`、`wide=0`、页面异常 0；白字 severity 徽标 6.7、
+  行焦点环、Trace ID 下钻链接、`<dl>` 元数据均已达标（85 批基线保持）。
+
+### 改动
+
+- `src/features/logs/LogSeverityFacet.tsx`：容器补
+  `role="group" aria-label="Severity 维度筛选"`，用 `useId` 给「已选」摘要补
+  `id` + `aria-live="polite"`，容器/搜索框都用 `aria-describedby` 关联；
+  搜索框补 `autoComplete="off" spellCheck={false}` 与
+  `focus:ring-2 focus:ring-primary-500/40`；搜索/复选/色点/分布条图标装饰化。
+- 选中项补 `dark:bg-primary-900/40 dark:text-primary-200`，计数小字按选中态
+  切到 `text-primary-700 dark:text-primary-200`（非选中仍 `text-ink-muted`）；
+  无结果态补 `role="status"`。
+- `src/features/logs/LogRow.tsx`：用 `useId` 给按钮与展开面板补 `id`、
+  `aria-controls`（仅展开时给出）、`role="region" aria-labelledby`，
+  指示字符 `aria-hidden`；不改行 DOM、徽标颜色、链接与元数据清单。
+- `tests/verify.spec.ts`：新增 3 例（Severity 维度分组语义与键盘边界、
+  选中态语义色与无结果播报、结果行详情面板关联与下钻回归），共 **239** 例；
+  配套 `mockLogsSurface`/`LOGS_SURFACE_STATE` 独立夹具。
+
+### 验证证据
+
+| 检查 | 结果 |
+|---|---|
+| 严格 `npm run build`（`✓ built`）/ `tsc --noEmit` / 镜像构建 / pod 就绪 / Ingress 200 | 正向、扰动、恢复各一次，均为 `eval $(minikube docker-env) && make MINIKUBE=1 docker-build` 标准路径 |
+| 部署字节证据 | 正向入口 `index-RpP_o5Kb.js`（`6ad69632…`）+ `index-CmUi4SUe.css`（`bf309c82…`）、入口 HTML `fcfc2023…`；两个组件在懒块 `LogsPage-CDShox1K.js`（`4d13e559…`），入口与懒块都和 Ingress 取回逐字节 sha256 一致；扰动/恢复按字节核对 |
+| 真实页面审计（正向前/后各 24 态） | 正向 24 态：`hard=0`、`faint=0`、低对比 4.37/2.36→**0**、`errors=0`、`wide=0`；facet `role=group`/`aria-describedby` 到位，搜索框 `off`/`false`/焦点环，6 个候选的图标与色点 `aria-hidden=true`；选中态两项 `dark:bg-primary-900/40` 且计数前景按态切换；空结果 `role=status`；展开态 `aria-controls===panel.id`、`role=region`、`aria-labelledby===button.id`、指示符装饰化 |
+| Playwright（Ingress） | **239/239 通过**（236 + 新增 3 例），既有 Logs 首屏查询、Severity 多选写 URL、结果行展开/折叠、Trace 下钻与 85 批小字用例未退化；恢复后全量再跑仍 239/239 |
+| 真实页面护栏 `/tmp/b128-verify.mjs` | **136/136**：深浅色 × 390/1600 × 6 态共 24 组，每组 5 项基线（令牌/AA、几何、Severity 分组与搜索、候选语义与装饰化、结果行关联）+ 多选深色高亮、候选过滤、无结果播报、详情面板下钻等状态断言 |
+| 回归护栏（49 个） | 76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、**82 3/3（本轮 `/logs` 数据抖动未复现）**、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108（本轮 49/49 全绿） |
+| Go 测试（0 FAIL）/ `go build ./...` / `tsc --noEmit` / `git diff --check` / `src`+`tests` 关键词扫描 | 全通过、0 命中 |
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 122 批实现（保留 3 个新用例），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS 与 122 批字节一致：
+
+- 扰动入口 `index-CZwQ_Zp2.js`（`f70903fc…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 122 批正向字节完全相同；入口 HTML `68a23e9b…` 与 Ingress 取回一致，Ingress 200。
+- 护栏 **52/136（84 FAIL，有完整 SUMMARY）**：facet 无
+  `role`/`aria-label`/`aria-describedby`，搜索图标/复选图标/色点/分布条
+  `aria-hidden=null`，搜索框无焦点环/`autoComplete`/`spellCheck`；
+  选中态浅色计数 4.37、深色 2.36 且无 dark 变体，空结果无 `role=status`；
+  结果行无 `aria-controls`/面板 `id`/`role=region`，指示符未装饰化。
+  52 项 PASS 都是扰动版本来就满足的既有能力（几何、页面异常、徽标 AA、
+  `aria-pressed`、焦点环等），未当作修复证据。
+- 定向 e2e **3 failed**：三例分别在分组语义、选中态语义色、
+  详情面板关联的 `toBe(...)` 断言处失败。
+- 恢复后入口/CSS/HTML 与 `LogsPage-CDShox1K.js` 懒块 sha256 全部与正向一致，
+  护栏 **136/136**、Playwright **239/239**（干净全量）、Ingress 200、pod 就绪。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`（Docker Hub 429 未复现），
+  没有走离线二进制换入路径，也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计 `STATE` 首版用「`main` 里文本正好等于『没有匹配的候选值』的首个 div」
+  找空结果，实际命中外层容器（无 role），把已补的 `role="status"` 记成 null；
+  改为 `facet.querySelector('[role="status"]')` 后 24 态口径正确。
+- 护栏 `CONTRAST` 首版少写一个 `)`（`roots.flatMap(...)` 未闭合），
+  `page.evaluate` 报 `SyntaxError`、0 项结果；修正后仍有 16 项失败，原因是
+  无计数的候选项 `countCls=''` 被当成不合规；改为允许「无计数则空」后
+  136/136。两次都是工具口径，产品断言未放宽。
+- 49 个历史护栏串行转后台执行、核对 49 行后才开始扰动；本轮 49/49 全绿
+  （`b82` 的 `/logs` 数据抖动未复现，未据此改任何产品/护栏）。
+  负向版护栏与定向 e2e 都完整跑完，无工具超时/无 SUMMARY 的情况。
+- 恢复后「护栏 + 全量 e2e」合并命令超过前台 600s 上限转后台，
+  按完成通知核对 136/136 与 239/239 后才写文档，未凭进度猜测结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Logs 的 Severity 维度与结果行详情：分组/描述关联、搜索边界、
+  选中态深色语义色与计数小字、空结果播报、展开面板关联与装饰图标；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  severity 多选写 URL、`/logs/stats` 分布口径、`SEVERITY_COLORS`/
+  `SEVERITY_BADGE_COLORS` 身份色、行 DOM 顺序与跨信号下钻链接保持原样。
+- 既有英文/中文文案、可访问名、`data-slot` 与共享 `ui/*` 组件，
+  以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶。
+- 122 批筛选回显/列设置、120/121 批共享分组与表单原语未再改动；
+  本批 24 态改动前后 `wide=0`、页面异常 0、徽标 AA 6.7，
+  没有把「已经达标」写成修复证据。
