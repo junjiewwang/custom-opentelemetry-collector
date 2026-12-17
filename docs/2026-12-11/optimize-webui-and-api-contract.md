@@ -9522,3 +9522,144 @@ row-expanded/row-collapsed 共 24 态，按视口量计算色、对比度、ARIA
 - 122 批筛选回显/列设置、120/121 批共享分组与表单原语未再改动；
   本批 24 态改动前后 `wide=0`、页面异常 0、徽标 AA 6.7，
   没有把「已经达标」写成修复证据。
+
+## 第一百二十四批：共享时间范围控件的折叠关联、预设深色态与自定义范围键盘收敛
+
+### 起因
+
+继续「一个页面精细打磨」的逐视口审计，本批只盯全站页头共用的
+`src/components/TimeRangeControl.tsx`（Traces / Metrics / Logs / Service Info 等页的时间选择入口）。
+用 `/tmp/b129-audit.mjs` 在 Ingress 真实页面上跑 24 态
+（浅/深 × 390/1600 × `idle/open/preset-hover/invalid/escape/confirm`），
+受控 apps、磁盘用量、Traces 列表与候选值夹具，入口 `/ui/traces?service=svc-a&lookback=1h`，
+采集 `aria-controls` 可解析性、`role`/可访问名、`:hover` 后的实测对比度、
+`::placeholder`/输入前景、焦点环、弹层几何与焦点归属。改动前发现：
+
+- 触发按钮的 `aria-controls="time-range-popover"` 一直挂着，折叠态指向不存在的节点；
+  12 个 `idle/escape/confirm` 态 `exists:false`，属于悬空引用（其余 12 个展开态正常）。
+- 预设网格只是裸 `div`，没有 `role="group"` / `aria-label`；12 个预设按钮、
+  两个 `datetime-local` 输入与「确定」按钮均无键盘焦点环。
+- 深色态悬停「近 15 分钟」沿用浅色 `hover:bg-primary-50`，
+  前景 `rgb(203, 213, 225)` 叠浅蓝底 `rgb(239, 246, 255)` 实测 **1.36**，
+  24 态里 `bad=2` 全部来自深浅各自的这一态；浅色 hover 为 9.51。
+- `datetime-local` 未走语义令牌，浏览器 UA 默认白底黑字（浅色 21）
+  与深灰底白字（深色 11.2），深色弹层里出现与 `--ui-canvas` 不一致的一块亮灰；
+  两个输入、`::placeholder` 与主题色体系脱节。
+- 折叠关联、非法区间 `role="alert"`、`aria-invalid`/`aria-describedby`、确定禁用、
+  Escape/确定后的焦点归还与自定义标签（如 `2026-12-16 10:00 → 11:00`）本来正确，
+  本批不改值语义、不改预设集合、不改 custom 编码，也不碰 Tempo 兼容查询。
+
+### 改动
+
+只改 `src/components/TimeRangeControl.tsx` 一个产品文件，5 处收敛：
+
+- 触发按钮 `aria-controls={open ? 'time-range-popover' : undefined}`：
+  展开时关联真实 `role="dialog" aria-label="时间选择"` 面板，折叠时不再留悬空 id；
+  `aria-haspopup="dialog"`、`aria-expanded` 与原有焦点归还逻辑保持原样。
+- 预设网格加 `role="group" aria-label="时间范围预设"`，
+  让 12 个预设在辅助技术下成为有名字的一组，而不是散落按钮。
+- 预设按钮用语义令牌重写：`border-line text-ink-soft` +
+  `hover:border-primary-400 hover:bg-primary-50`
+  `dark:hover:bg-primary-900/40 dark:hover:text-primary-200`，
+  并补 `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500`；
+  选中态仍是 `bg-primary-600 text-white border-primary-600`。
+  深色 hover 前景改 `rgb(191, 219, 254)`，叠 `rgba(30, 58, 138, 0.4)` 实测 **7.29**。
+- 两个 `datetime-local` 输入改为
+  `w-full min-w-0 ... bg-canvas text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500/40`：
+  浅色 17.06、深色 16.3，UA 默认底色归到 `--ui-canvas`，`min-w-0` 保证 390px 弹层不外溢。
+- 「确定」按钮补 `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500`，
+  禁用态 `disabled:opacity-50` 与非法区间播报不动。
+
+测试侧新增 3 个 Playwright 用例（共 242 个）：折叠关联与预设语义、
+深色 hover 与 Escape 键盘归还、自定义范围校验与确认，
+均按深浅 × 390/1600 逐视口跑，并复用既有 `STATE_CONTRAST` 全页 AA 口径；
+新增独立夹具 `mockTimeRangeControl` 与状态提取 `TIME_RANGE_STATE`（含最近不透明祖先背景口径）。
+
+### 验证证据
+
+- 审计改动后 24 态：`hard=0`、`faint=0`、低对比 `bad=0`、`wide=0`、页面异常 `errors=0`；
+  折叠态 `controls=null / exists=null` 共 12 态，展开 12 态 `exists=true`；
+  预设 `role="group" aria-label="时间范围预设"`；深色 hovered 最低 **7.29**（改动前 1.36），
+  浅色 hovered 9.51；输入 17.06 / 16.3；Escape 与确定后 `active.slot=time-range-control`，
+  自定义标签 `2026-12-16 10:00 → 11:00`。改动前后均 `wide=0`、几何与徽标 AA 达标，
+  不把「本已达标」写成修复证据。
+- `/tmp/b129-verify.mjs` 自建护栏 **112/112**：24 组 × 4 项基线
+  （语义令牌/AA 含 hovered 实测、几何含弹层 rect、触发关联、弹层控件）
+  + `invalid/escape/confirm/preset-hover` 的状态断言。
+- Ingress 正向部署字节：入口 HTML `6fb94c51…`、入口 `index-BbUBrxgu.js` `e4e1807a…`、
+  `index-CmUi4SUe.css` `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…`、
+  懒块 `TracesPage-C6ybgSNc.js` `e4167518…`，与本地 `dist` sha256 逐一相等，Ingress 200、pod 就绪。
+- 回归护栏（50 个，扰动前串行跑完 50/50 全绿）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 3/3、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136。
+- 定向 3 例 **3 passed**；全量 `npm run test:e2e` **242/242**（9.5m）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，`src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 123 批实现
+（保留新增 3 个用例与 `TIME_RANGE_STATE` 夹具），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS 与 123 批字节一致：
+
+- 扰动入口 `index-RpP_o5Kb.js`（`6ad69632…`）+ `index-CmUi4SUe.css`（`bf309c82…`），
+  与 123 批既有 CSS 字节相同；入口 HTML `fcfc2023…` 与 Ingress 取回一致，
+  Ingress 200；本地 `dist` 的入口/CSS/`LogsPage-CDShox1K.js` 懒块 sha256 与 Ingress 逐一相等。
+- 护栏 **84/112（28 FAIL，有完整 SUMMARY）**：4 组折叠态 `触发关联` 共 16 项
+  （`aria-controls` 恒指不存在的面板）；4 组展开态 `弹层控件` 共 16 项
+  （无 `role=group`/`aria-label`，12 个预设与 2 个输入及「确定」无焦点环，
+  输入仍为 UA 默认底色、无 dark:hover 变体）；深色 `preset-hover` 的
+  `语义令牌/AA` 与 `深色预设 hover` 共 4 项，hovered 实测 **1.36**。
+  84 项 PASS 都是扰动版本来就满足的既有能力（几何、页面异常、
+  `role=alert` 播报、焦点归还、非法区间禁用、浅色 hover AA 等），未当作修复证据。
+- 定向 e2e **3 failed**：折叠关联例在 `expect(s.trigger?.controls).toBeNull()` 失败，
+  深色 hover 例在 `darkHover` 断言失败，自定义范围例在确认后的
+  `expect(s.trigger?.controls).toBeNull()` 失败；三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `6fb94c51…`、入口 `index-BbUBrxgu.js`
+  `e4e1807a…`、CSS `bf309c82…`、`vendor-react-DviGa1c3.js` `83d73694…` 与
+  懒块 `TracesPage-C6ybgSNc.js` `e4167518…` 全部与正向字节一致。
+- 恢复后护栏 **112/112**、干净全量 Playwright **242/242**（9.5m），
+  Ingress 200、pod 就绪；首次全量 3 个超时抖动单独复跑 3/3 后才重跑干净全量，
+  未用「抖动不算」的口径掩盖失败。
+- 本批扰动/恢复均为标准 `make MINIKUBE=1 docker-build`，没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 审计 `STATE` 首版用 `Set.concat`（`Set` 无此方法）合并深浅色硬编码令牌，
+  24 态中途报 `Set.concat is not a function`；改为数组展开 `[...new Set([...a, ...b])]` 后口径正确。
+- 审计的 `ratio` 直接取预设按钮自身 `backgroundColor`，透明按钮得到 `rgba(0,0,0,0)`
+  被当成白色，算出 2.03 的假低对比；护栏首版沿用该口径导致 **100/112**、
+  12 项 `弹层控件` FAIL，且误把选中态（`bg-primary-600` 无 dark:hover）判为不合规。
+  改为「沿祖先链找最近不透明背景」并显式放行 `active` 后 **112/112**；
+  两次都是工具口径，产品断言未放宽（hovered 实测仍要求 ≥ 4.5）。
+- `/ui` + `/ui/assets/...` 拼路径重复了一次，取回的是 Ingress SPA 回退的 `index.html`；
+  改回直接用 `/ui/assets/...` 后才完成入口/CSS/懒块 sha256 逐一比对。
+- 50 个历史护栏串行转后台执行、核对 50 行后才开始扰动；
+  定向 3 例与全量 242 例分别跑完，没有把进度猜测写成结果。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+- 恢复后合并「护栏 + 全量 e2e」的首次全量跑出现 3 个 `page.goto` /
+  `page.waitForLoadState` 30s 超时（视觉基线、Storage 畸形数据、
+  Metrics 面板编辑器），**239 passed / 3 failed**；三例单独复跑 **3 passed (15.6s)**，
+  断言口径与产品代码未改，判定为 Chrome/Ingress 瞬时超时抖动而非回归；
+  随后再跑一次干净全量，按完成通知核对结果后才写文档。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛共享时间范围控件的折叠关联、预设分组与深色悬停、
+  自定义输入语义令牌与键盘焦点环；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`TIME_RANGE_PRESETS` 预设集合、
+  `encodeCustomRange`/`parseCustomRange` 自定义编码、`formatTimeRangeLabel`
+  文案、Escape/外部点击关闭、`role="dialog"` 面板、
+  非法区间播报与 URL 时间状态保持原样。
+- 既有英文/中文文案、可访问名、`data-slot` 与共享 `ui/*` 组件，
+  以及终端/Sidebar/SearchableSelect 反色形态仍按既有边界保留；
+  本批没有引入新色阶，只复用既有 `primary`/`ink`/`line`/`canvas`。
+- 123 批 Logs Severity 与结果行、122 批筛选回显/列设置、
+  120/121 批共享分组与表单原语未再改动；本批 24 态改动前后
+  `wide=0`、页面异常 0、几何与徽标 AA 达标，没有把「已经达标」写成修复证据。

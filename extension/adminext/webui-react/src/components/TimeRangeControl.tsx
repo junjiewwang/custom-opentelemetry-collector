@@ -107,7 +107,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
         title={formatTimeRangeLabel(value)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls="time-range-popover"
+        aria-controls={open ? 'time-range-popover' : undefined}
         onClick={() => setOpen(o => !o)}
         className="w-full px-3 py-2 border border-line rounded-lg text-sm text-left bg-surface hover:border-primary-400 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 flex items-center justify-between gap-1"
       >
@@ -119,16 +119,16 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
         <div id="time-range-popover" role="dialog" aria-label="时间选择"
           className="absolute z-20 mt-1 right-0 bg-surface rounded-lg shadow-lg border border-line p-4 w-[420px] max-w-[calc(100vw-2rem)]">
           <div className="text-sm font-medium text-ink-soft mb-3">时间选择</div>
-          <div className="grid grid-cols-4 gap-2 mb-3">
+          <div className="grid grid-cols-4 gap-2 mb-3" role="group" aria-label="时间范围预设">
             {PRESETS.map(p => (
               <button
                 key={p.value}
                 type="button"
                 onClick={() => { setActivePreset(p.value); onChange(p.value); setOpen(false); triggerRef.current?.focus(); }}
-                className={`px-2 py-1.5 text-xs border rounded transition-colors ${
+                className={`px-2 py-1.5 text-xs border rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                   activePreset === p.value || (!activePreset && value === p.value)
                     ? 'bg-primary-600 text-white border-primary-600'
-                    : 'border-line text-ink-soft hover:border-primary-400 hover:bg-primary-50'
+                    : 'border-line text-ink-soft hover:border-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/40 dark:hover:text-primary-200'
                 }`}
               >
                 {p.label}
@@ -144,7 +144,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
                 aria-label="起始时间"
                 value={draftStart}
                 onChange={e => { setDraftStart(e.target.value); setActivePreset(null); }}
-                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm"
+                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm bg-canvas text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500/40"
               />
             </label>
             <label className="block">
@@ -156,7 +156,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
                 aria-describedby={invalidRange ? 'time-range-error' : undefined}
                 value={draftEnd}
                 onChange={e => { setDraftEnd(e.target.value); setActivePreset(null); }}
-                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm"
+                className="w-full min-w-0 px-2 py-1.5 border border-line rounded text-sm bg-canvas text-ink focus:border-primary-500 focus:ring-2 focus:ring-primary-500/40"
               />
             </label>
           </div>
@@ -168,7 +168,7 @@ export default function TimeRangeControl({ value, onChange }: TimeRangeControlPr
             type="button"
             onClick={confirm}
             disabled={!draftStart || !draftEnd || invalidRange}
-            className="w-full px-3 py-1.5 bg-primary-600 text-white text-sm rounded hover:bg-primary-700 transition-colors disabled:opacity-50"
+            className="w-full px-3 py-1.5 bg-primary-600 text-white text-sm rounded hover:bg-primary-700 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             确定
           </button>

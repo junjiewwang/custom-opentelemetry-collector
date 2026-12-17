@@ -9609,3 +9609,163 @@ test('Logs 结果行详情面板关联与下钻回归', async ({ page }) => {
     }
   }
 });
+
+/** 时间范围控件夹具：Traces 页头用到的最小受控响应。 */
+async function mockTimeRangeControl(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json',
+      body: '{"points":[{"date":"2026.12.13","bySignal":{},"byApp":{"app-2":1024}}]}' }));
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') return route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify({ traces: [{
+        traceId: 'abcdef1234567890abcdef1234567890', durationNano: '1000000', spanCount: 2,
+        serviceCount: 1, rootServiceName: 'svc-a', rootSpanName: '/v1/traces', spans: [] }], total: 1 }) });
+    if (u.pathname.includes('/services')) return route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"data":[{"name":"svc-a"}]}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["GET","POST"]}' });
+  });
+}
+const TIME_RANGE_STATE = () => {
+  const trigger = document.querySelector('[data-slot="time-range-control"]');
+  const pop = document.querySelector('#time-range-popover');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element) => { const fg = parse(getComputedStyle(e).color);
+    if (!fg) return 10; const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const presets = pop ? [...pop.querySelectorAll('div.grid button')] : [];
+  const hovered = presets.find(e => e.matches(':hover'));
+  return {
+    sw: document.documentElement.scrollWidth,
+    hard: [...new Set([...((trigger?.outerHTML || '').match(hardRe) || []), ...((pop?.innerHTML || '').match(hardRe) || [])])],
+    trigger: trigger ? { expanded: trigger.getAttribute('aria-expanded'),
+      controls: trigger.getAttribute('aria-controls'), haspopup: trigger.getAttribute('aria-haspopup'),
+      label: trigger.textContent?.trim().slice(0, 50),
+      exists: trigger.getAttribute('aria-controls')
+        ? !!document.getElementById(trigger.getAttribute('aria-controls')) : null } : null,
+    popover: pop ? { role: pop.getAttribute('role'), label: pop.getAttribute('aria-label'),
+      group: (() => { const g = pop.querySelector('div.grid'); return g ? { role: g.getAttribute('role'), label: g.getAttribute('aria-label') } : null; })(),
+      presets: presets.map(e => ({ t: e.textContent?.trim(), cls: e.className,
+        ring: e.className.includes('focus-visible:ring-primary-500'),
+        darkHover: e.className.includes('dark:hover:bg-primary-900/40'), ratio: ratio(e) })),
+      hovered: hovered ? { t: hovered.textContent?.trim(), ratio: ratio(hovered) } : null,
+      inputs: [...pop.querySelectorAll('input[type="datetime-local"]')].map(e => ({ label: e.getAttribute('aria-label'),
+        cls: e.className, ring: e.className.includes('focus:ring-primary-500/40'),
+        invalid: e.getAttribute('aria-invalid'), described: e.getAttribute('aria-describedby'), ratio: ratio(e) })),
+      confirm: (() => { const e = pop.querySelector('button.w-full'); return e ? { cls: e.className,
+        ring: e.className.includes('focus-visible:ring-primary-500'), disabled: e.hasAttribute('disabled') } : null; })(),
+      error: (() => { const e = pop.querySelector('[data-slot="time-range-error"]'); return e ? { id: e.id,
+        role: e.getAttribute('role'), t: e.textContent?.trim() } : null; })() } : null,
+  };
+};
+
+/** 时间范围预设：折叠关联、分组语义、焦点环与 AA。 */
+test('共享时间范围控件折叠关联与预设语义', async ({ page }) => {
+  await signIn(page);
+  await mockTimeRangeControl(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      const trigger = page.locator('[data-slot="time-range-control"]');
+      await expect(trigger).toBeVisible();
+      let s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
+      expect(s.trigger?.expanded).toBe('false');
+      expect(s.trigger?.controls).toBeNull();
+      expect(s.trigger?.exists).toBeNull();
+      expect(s.trigger?.haspopup).toBe('dialog');
+      await trigger.click();
+      const popover = page.locator('#time-range-popover');
+      await expect(popover).toBeVisible();
+      s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.trigger?.controls).toBe('time-range-popover');
+      expect(s.trigger?.exists).toBe(true);
+      expect(s.popover?.role).toBe('dialog');
+      expect(s.popover?.label).toBe('时间选择');
+      expect(s.popover?.group).toEqual({ role: 'group', label: '时间范围预设' });
+      expect(s.popover?.presets.length).toBeGreaterThanOrEqual(4);
+      expect(s.popover?.presets.every(p => p.ring && p.ratio >= 4.5)).toBe(true);
+      expect(s.popover?.inputs.length).toBe(2);
+      expect(s.popover?.inputs.every(i => i.ring && i.ratio >= 4.5
+        && i.cls.includes('bg-canvas') && i.cls.includes('text-ink'))).toBe(true);
+      expect(s.popover?.confirm?.ring).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 深色预设 hover 与 Escape 焦点归还。 */
+test('共享时间范围控件深色预设 hover 与键盘归还', async ({ page }) => {
+  await signIn(page);
+  await mockTimeRangeControl(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      await page.locator('[data-slot="time-range-control"]').click();
+      const preset = page.locator('#time-range-popover div.grid button').filter({ hasText: '近 15 分钟' });
+      await preset.hover();
+      await expect.poll(async () => (await page.evaluate(TIME_RANGE_STATE)).popover?.hovered?.ratio,
+        { timeout: 5_000 }).toBeGreaterThanOrEqual(4.5);
+      let s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.popover?.presets.find(p => p.t === '近 15 分钟')?.darkHover).toBe(true);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#time-range-popover')).toHaveCount(0);
+      await expect(page.locator('[data-slot="time-range-control"]')).toBeFocused();
+      s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.trigger?.controls).toBeNull();
+      expect(s.trigger?.expanded).toBe('false');
+    }
+  }
+});
+
+/** 自定义范围：非法区间播报、确定后焦点归还与标签更新。 */
+test('共享时间范围控件自定义范围校验与确认', async ({ page }) => {
+  await signIn(page);
+  await mockTimeRangeControl(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces?service=svc-a&lookback=1h');
+      await page.locator('[data-slot="time-range-control"]').click();
+      const start = page.locator('#time-range-popover input[aria-label="起始时间"]');
+      const end = page.locator('#time-range-popover input[aria-label="结束时间"]');
+      await start.fill('2026-12-16T12:00');
+      await end.fill('2026-12-16T11:00');
+      const error = page.locator('[data-slot="time-range-error"]');
+      await expect(error).toHaveAttribute('role', 'alert');
+      let s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.popover?.inputs[1]?.invalid).toBe('true');
+      expect(s.popover?.inputs[1]?.described).toBe('time-range-error');
+      expect(s.popover?.confirm?.disabled).toBe(true);
+      expect(s.hard).toEqual([]);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await end.fill('2026-12-16T13:00');
+      await page.locator('#time-range-popover button.w-full').click();
+      await expect(page.locator('#time-range-popover')).toHaveCount(0);
+      await expect(page.locator('[data-slot="time-range-control"]')).toBeFocused();
+      s = await page.evaluate(TIME_RANGE_STATE);
+      expect(s.trigger?.label).toContain('2026-12-16');
+      expect(s.trigger?.controls).toBeNull();
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
