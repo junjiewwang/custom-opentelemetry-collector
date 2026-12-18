@@ -12179,7 +12179,22 @@ const BREAKDOWN_STATE = () => {
     hard: [...new Set(root.outerHTML.match(hardRe) || [])],
     faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
     metric: root.getAttribute('data-metric'), groupby: root.getAttribute('data-groupby'),
-    total: root.getAttribute('data-total'),
+    op: root.getAttribute('data-op'), total: root.getAttribute('data-total'),
+    opGroup: (() => { const e = q('[data-slot="metric-breakdown-op"]'); return e ? {
+      role: e.getAttribute('role'), label: e.getAttribute('aria-label'),
+      buttons: [...e.querySelectorAll('[data-slot="metric-breakdown-op-button"]')].map(b => ({
+        op: b.getAttribute('data-op'), pressed: b.getAttribute('aria-pressed'),
+        ring: cls(b).includes('focus-visible:ring-primary-500'), ratio: ratio(b) })) } : null; })(),
+    dimCount: q('[data-slot="metric-breakdown-dim-count"]')?.textContent?.trim() || null,
+    staleHint: q('[data-slot="metric-breakdown-stale-hint"]')?.textContent?.trim() || null,
+    path: (() => { const e = q('[data-slot="metric-breakdown-path"]'); return e ? {
+      depth: e.getAttribute('data-depth'),
+      steps: [...e.querySelectorAll('[data-slot="metric-breakdown-path-step"]')].map(x => ({
+        depth: x.getAttribute('data-depth'), op: x.getAttribute('data-op'),
+        current: x.getAttribute('aria-current'), t: x.textContent?.trim(), ratio: ratio(x) })),
+      removes: [...e.querySelectorAll('[data-slot="metric-breakdown-path-remove"]')].map(x => ({
+        depth: x.getAttribute('data-depth'), label: x.getAttribute('aria-label'),
+        ring: cls(x).includes('focus-visible:ring-primary-500'), ratio: ratio(x) })) } : null; })(),
     back: (() => { const e = q('[data-slot="metric-breakdown-back"]'); return e ? {
       ring: cls(e).includes('focus-visible:ring-primary-500'), iconHidden: e.querySelector('i')?.getAttribute('aria-hidden'),
       ratio: ratio(e) } : null; })(),
@@ -12218,7 +12233,7 @@ const BREAKDOWN_STATE = () => {
 
 /** Breakdown 受控接口：9 条序列、3 个组件 × 3 个状态码，可失败/延迟/空。 */
 async function mockMetricsBreakdown(page: Page,
-  opts: { failQuery?: boolean; delayQuery?: boolean; emptyQuery?: boolean } = {}) {
+  opts: { failQuery?: boolean; delayQuery?: boolean; emptyQuery?: boolean; onQuery?: (u: URL) => void } = {}) {
   await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
     body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
   await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
@@ -12233,15 +12248,25 @@ async function mockMetricsBreakdown(page: Page,
     if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
     if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
     const u = new URL(route.request().url());
+    opts.onQuery?.(u);
     let labels = [];
     for (const component of ['httpasyncclient', 'elasticsearch-rest', 'tomcat'])
       for (const code of ['200', '201', '404']) labels.push({ component, http_response_status_code: code,
         operation: code === '404' ? 'GET' : 'POST', service_name: 'demo', time_bucket: code === '200' ? '0-1' : '1-5' });
     const scoped = u.searchParams.get('labels');
+    const scopedNot = u.searchParams.get('labelNot');
     if (scoped) for (const part of scoped.split(',')) {
       const i = part.indexOf(':'); if (i < 0) continue;
       labels = labels.filter((l: Record<string, string>) => l[part.slice(0, i)] === part.slice(i + 1));
     }
+    if (scopedNot) for (const part of scopedNot.split(',')) {
+      const i = part.indexOf(':'); if (i < 0) continue;
+      labels = labels.filter((l: Record<string, string>) => l[part.slice(0, i)] !== part.slice(i + 1));
+    }
+    // 真实数据里某些 label 只出现在部分序列上：筛掉一个 component 后
+    // time_bucket 维度就整列消失，用来复现「分组键过期」的分享链接。
+    if (scoped?.includes('component:tomcat')) labels = labels.map((l: Record<string, string>) => {
+      const { time_bucket: _, ...rest } = l; return rest; });
     if (opts.emptyQuery || u.searchParams.get('metric') !== 'active_requests') labels = [];
     const now = Date.now();
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data:
@@ -12459,6 +12484,119 @@ test('Metrics Breakdown 跨应用空结果与切换出路', async ({ page }) => 
       await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('4');
       const s = await page.evaluate(BREAKDOWN_STATE);
       expect(s.cards.map(c => c.title)).toContain('le (4)');
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 排除算子：点维度取值写 labelNot，路径上显式标出 != 且每级可直接撤销。 */
+test('Metrics Breakdown 排除算子与下钻路径撤销', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const params: string[] = [];
+  await mockMetricsBreakdown(page, { onQuery: u => params.push(u.searchParams.get('labelNot') || '') });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.op).toBe('=');
+      expect(s.opGroup?.role).toBe('group');
+      expect(s.opGroup?.buttons.map(b => b.op)).toEqual(['=', '!=']);
+      expect(s.opGroup?.buttons.map(b => b.pressed)).toEqual(['true', 'false']);
+      expect(s.opGroup?.buttons.every(b => b.ring)).toBe(true);
+      await page.locator('[data-slot="metric-breakdown-op-button"][data-op="!="]').click();
+      await expect(page).toHaveURL(/bdOp=exclude/);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.op; },
+        { timeout: 5_000 }).toBe('!=');
+      expect(s.opGroup?.buttons.map(b => b.pressed)).toEqual(['false', 'true']);
+      const chip = page.locator('[data-slot="metric-breakdown-card"][data-label="http_response_status_code"] [data-value="200"]');
+      expect(await chip.getAttribute('aria-label')).toBe('排除 http_response_status_code!=200');
+      expect(await chip.getAttribute('title')).toBe('http_response_status_code!=200');
+      await chip.click();
+      await expect(page).toHaveURL(/filters=http_response_status_code%21%3D200/);
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('6');
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.cards.find(c => c.label === 'http_response_status_code')?.values.map(v => v.value)).toEqual(['201', '404']);
+      expect(s.path?.depth).toBe('1');
+      expect(s.path?.steps[1]?.op).toBe('!=');
+      expect(s.path?.steps[1]?.t).toContain('http_response_status_code!=200');
+      expect(s.path?.removes).toHaveLength(1);
+      expect(s.path?.removes[0]?.label).toContain('撤销第 1 级及之后筛选');
+      expect(s.path?.removes[0]?.ring).toBe(true);
+      expect(params.some(v => v.includes('http_response_status_code:200'))).toBe(true);
+      // 已排除的取值不再出现在卡片上，唯一出路是路径上的 ×
+      await page.locator('[data-slot="metric-breakdown-path-remove"][data-depth="0"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '0', { timeout: 10_000 });
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 同一取值的 = / != 互转：改算子而不是叠加互斥条件。 */
+test('Metrics Breakdown 包含排除算子互转', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&filters=http_response_status_code=200&bdOp=exclude');
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('3');
+      const chip = page.locator('[data-slot="metric-breakdown-card"][data-label="http_response_status_code"] [data-value="200"]');
+      expect(await chip.getAttribute('aria-label')).toBe('改为排除 http_response_status_code!=200');
+      expect(await chip.getAttribute('aria-pressed')).toBe('true');
+      expect(await chip.getAttribute('data-other-op')).toBe('true');
+      await chip.click();
+      await expect(page).toHaveURL(/filters=http_response_status_code%21%3D200/);
+      await expect(page).not.toHaveURL(/http_response_status_code%3D200/);
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('6');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.path?.depth).toBe('1');
+      expect(s.path?.steps[1]?.op).toBe('!=');
+      expect(s.path?.removes).toHaveLength(1);
+      expect(s.cards.find(c => c.label === 'http_response_status_code')?.values.map(v => v.value)).toEqual(['201', '404']);
+      await expect(page.locator('[data-slot="metric-breakdown-empty"]')).toHaveCount(0);
+      await page.locator('[data-slot="metric-breakdown-op-button"][data-op="="]').click();
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.op; },
+        { timeout: 5_000 }).toBe('=');
+      const back = page.locator('[data-slot="metric-breakdown-card"][data-label="http_response_status_code"] [data-value="201"]');
+      expect(await back.getAttribute('aria-label')).toBe('筛选 http_response_status_code=201');
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 分享链接里分组键因筛选消失：自愈到全部维度，不留 0 维度 / 空 Select。 */
+test('Metrics Breakdown 过期分组键自愈', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=time_bucket&filters=component=tomcat');
+      await expect(page).not.toHaveURL(/byLabel=/, { timeout: 10_000 });
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('3');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.cards.length; },
+        { timeout: 10_000 }).toBe(4);
+      expect(s.groupby).toBe('all');
+      expect(s.by?.value).toBe('all');
+      expect(s.dimCount).toBe('4 个维度');
+      expect(s.cards.map(c => c.label)).not.toContain('time_bucket');
+      expect(s.path?.steps[1]?.t).toContain('component=tomcat');
       expect(s.hard).toEqual([]);
       expect(s.sw).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);

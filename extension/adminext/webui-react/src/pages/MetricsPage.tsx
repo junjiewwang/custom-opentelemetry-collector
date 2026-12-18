@@ -70,6 +70,8 @@ export default function MetricsPage() {
   const breakdownMetric = searchParams.get('breakdown') ?? '';
   const breakdownBy = searchParams.get('byLabel') ?? 'all';
   const breakdownLayout: 'grid' | 'rows' = searchParams.get('bdLayout') === 'rows' ? 'rows' : 'grid';
+  // 点维度取值时的算子：包含（默认）或排除；同样落在 URL 上，分享链接能还原交互口径
+  const breakdownOp: '=' | '!=' = searchParams.get('bdOp') === 'exclude' ? '!=' : '=';
   // Grafana 式 ad hoc filter 变量：作用到整页所有查询
   const [adhocFilters, setAdhocFilters] = useState<AdHocFilter[]>(() => decodeFilters(searchParams.get('filters')));
   const filterKey = encodeFilters(adhocFilters);
@@ -155,15 +157,24 @@ export default function MetricsPage() {
   const selectBrowserMetric = useCallback((name: string) => {
     setActiveTab('browser');
     // 导航级动作入历史栈；搜索词与布局留在 URL，回来还能继续挑下一个指标。
-    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null }, { replace: false });
+    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null, bdOp: null }, { replace: false });
   }, [patch]);
   const changeBreakdownBy = useCallback((value: string) => patch({ byLabel: value === 'all' ? null : value }), [patch]);
   const changeBreakdownLayout = useCallback((value: 'grid' | 'rows') =>
     patch({ bdLayout: value === 'grid' ? null : value }), [patch]);
-  /** 点维度取值 = 追加一条 ad hoc filter，所有指标查询随之下钻。 */
-  const pickBreakdownValue = useCallback((key: string, value: string) => {
-    if (adhocFilters.some(f => f.key === key && f.op === '=' && f.value === value)) return;
-    changeFilters([...adhocFilters, { key, op: '=', value }]);
+  const changeBreakdownOp = useCallback((value: '=' | '!=') =>
+    patch({ bdOp: value === '=' ? null : 'exclude' }), [patch]);
+  /** 点维度取值 = 追加一条 ad hoc filter，所有指标查询随之下钻；排除态写 labelNot。 */
+  const pickBreakdownValue = useCallback((key: string, value: string, op: '=' | '!=') => {
+    if (adhocFilters.some(f => f.key === key && f.op === op && f.value === value)) return;
+    // 同一 key/value 已有相反算子时改算子而不是追加：否则 =v 与 !=v 同时存在，
+    // 后端必然返回空序列，用户会以为筛选把数据弄丢了。
+    const opposite = adhocFilters.findIndex(f => f.key === key && f.op !== op && f.value === value);
+    if (opposite >= 0) {
+      changeFilters(adhocFilters.map((f, i) => i === opposite ? { ...f, op } : f));
+      return;
+    }
+    changeFilters([...adhocFilters, { key, op, value }]);
   }, [adhocFilters, changeFilters]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
@@ -348,7 +359,7 @@ export default function MetricsPage() {
             onChange={(id) => {
               setActiveTab(id as TabType);
               // 切视图是导航级动作，入历史栈以便浏览器后退；筛选类调整仍用 replace。
-              patch({ tab: id === 'dashboard' ? null : id, breakdown: null, byLabel: null, bdLayout: null },
+              patch({ tab: id === 'dashboard' ? null : id, breakdown: null, byLabel: null, bdLayout: null, bdOp: null },
                 { replace: false });
             }}
           />
@@ -365,9 +376,11 @@ export default function MetricsPage() {
               refreshKey={browserRefreshKey}
               groupBy={breakdownBy}
               layout={breakdownLayout}
+              op={breakdownOp}
               onGroupBy={changeBreakdownBy}
               onLayout={changeBreakdownLayout}
-              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null }, { replace: false })}
+              onOp={changeBreakdownOp}
+              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null, bdOp: null }, { replace: false })}
               onPickValue={pickBreakdownValue}
               onTruncate={(depth) => changeFilters(adhocFilters.slice(0, depth))}
               apps={apps}

@@ -12044,3 +12044,194 @@ Ingress 抓到扰动入口/CSS/懒块与 137 批字节完全一致：
   时间平移箭头与缩放、adhoc filter 的 `!=` 编辑 UI（下钻只用 `=`）、
   histogram 的 `histogram_quantile`/heatmap 专用呈现
   （本批把 `le` 当作普通维度值展示）。没有把它们伪装成已实现。
+
+## 第一百三十九批：Breakdown 筛选闭环（包含/排除、路径撤销、过期分组键自愈）
+
+### 起因
+
+上一批把 Select → Breakdown → 多级下钻做完之后，没有停下来继续堆页面，
+而是用**真实 Ingress 页面 + 真实数据**逐态审计这一张页面，找出三个具体交互缺陷：
+
+- **过期分组键**：`?tab=browser&breakdown=active_requests&byLabel=db_system&filters=http_response_status_code=200`
+  是用户从 `By label=db_system` 视图下钻/分享后很容易得到的链接。
+  真实页面显示「0 个维度」、零张卡片、空的维度网格，`By label` 组合框
+  显示 `All` 而 `data-groupby` 仍是 `db_system`，画面与 URL 不一致，
+  也没有告诉用户为什么一片空白（真实证据 `/tmp/b144-probe.mjs` 的
+  `STALE-BY`，改前 `total=45`、`by` 选项里已无 `db_system`）。
+- **排除态在下钻视图里没有闭环**：`MetricVariableBar` 早就支持 `=` / `!=`
+  算子编辑器，但 Breakdown 的取值芯片只会写 `=`；从变量栏加了
+  `http_response_status_code!=200` 后，路径把它当成「第 1 级」台阶，
+  点台阶只会**停在该级并保留排除**，而被排除的取值不再出现在任何卡片上，
+  所以唯一能撤销的地方是页面顶部的变量栏。下钻路径没有 × 撤销入口。
+- **矛盾筛选陷阱**：`filters=http_response_status_code=200` 下切到「排除」，
+  点 `200` 会追加 `!=200`，真实页面变成
+  `filters=http_response_status_code%3D200%2Chttp_response_status_code%21%3D200`、
+  `total=0`、空态文案「当前筛选下没有匹配的序列」（证据
+  `/tmp/b144-contradict.mjs` 改前输出与 `b144-contradict.png`）。
+  这不是「没数据」，是我们自己把两条互斥条件叠在一起。
+
+Grafana 12.2.0 + Metrics Drilldown 1.0.34 的对照证据（只读浏览器探测，
+`/tmp/b144-grafana-adhoc.mjs`、`/tmp/b144-grafana-filters.mjs`）：
+Filters 变量栏有 `Filter by label values` 组合框与 `var-filters` URL 变量，
+Breakdown 面板把维度取值作为一等图例，工具栏还有
+`Move time range backwards/forwards`、`Zoom out time range`；
+没有把 Grafana 没有的排除动作硬说成已有功能——本批补的是**我们自己的
+ad hoc filter 口径在下钻视图里的完整闭环**。
+
+### 改动
+
+只改 `MetricBreakdown.tsx`、`MetricsPage.tsx` 与回归用例，不动后端接口、
+不动 Tempo 兼容端点、不改 `MetricsBrowser` / Dashboard / Query 视图：
+
+- **包含/排除算子**：Breakdown 工具栏新增 `role="group"` 的
+  `维度值下钻方式` 分段控件（包含 (=) / 排除 (!=)，`aria-pressed`、
+  `title`、焦点环）；状态写 URL `bdOp=exclude`（默认包含不写键），
+  刷新/分享可还原。取值芯片的 `title`、`aria-label`、`data-op`
+  随算子变化，点击写 `=`（labels）或 `!=`（labelNot）。
+- **路径可撤销**：每一级台阶补一个 × 按钮
+  (`metric-breakdown-path-remove`，`aria-label=撤销第 N 级及之后筛选 k!=v`)
+  → `onTruncate(i)`；台阶本身仍是「停在第 N 级」→ `onTruncate(i+1)`。
+  台阶加 `data-op`，`!=` 的 key/op 前缀用语义危险色以区别包含态；
+  空态提示同步改为「点台阶停在某级，或点该级的 × 撤销它及之后的筛选」。
+- **算子互转**：`pickBreakdownValue` 遇到同一 key/value 已有**相反**算子时
+  改那条筛选的算子而不是追加互斥条件；对应芯片 `aria-pressed=true`、
+  `data-other-op=true`、`aria-label=改为包含/排除 …` 与独立描边样式。
+  这样「包含 200 → 排除 200」是一步切换，路径仍保持 1 级、不会空结果。
+- **过期分组键自愈**：`effectiveGroupBy` 立即按 `all` 渲染，
+  `staleGroupBy` 仅在非加载/非失败/有数据且维度非空时为真，
+  `useEffect` 把 `byLabel` 写回 `null`；过渡帧给出
+  `role="status"` 的「分组 X 在当前筛选下已无取值，已显示全部维度」，
+  稳态由常驻 `N 个维度` 播报与 `By label=All` 承接（提示是过渡态、不自称常驻）；
+  `By label` 组合框与 `data-groupby` 用 effective 值，URL 与画面一致。
+  自愈期间不会误伤加载/错误/空结果（口径有 `data.total > 0` 门槛）。
+- 3 个新 Playwright 用例（266 个 `test(` 声明）覆盖排除算子与路径 × 撤销、
+  `=` / `!=` 互转不叠加、过期分组键自愈；`BREAKDOWN_STATE` 增补
+  `op`/`opGroup`/`path.removes`/`dimCount`/`staleHint` 等口径，
+  fixture 支持 `labelNot` 且能复现「筛掉一个 component 后某维度整列消失」。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b144-real.mjs`，深浅 × 1600，用真实 API key 与真实数据）：
+  **8/8**。根级 `包含 (=)` 选中、12 张维度卡；切到排除并点 `200` 后
+  URL 写入 `bdOp=exclude&filters=http_response_status_code%21%3D200`，
+  顶图序列数下降、11 个维度、`200` 从 `http_response_status_code` 卡片消失，
+  路径 `data-op="!="` 且出现 ×；点 × 后回到 0 级、序列数与 chip 数复原；
+  `byLabel=db_system&filters=http_response_status_code=200` 的分享链接
+  自动清掉 `byLabel`、`data-groupby=all`、不再是「0 个维度」。
+- 另一条真实链路（`/tmp/b144-real2.mjs`）：从**变量栏**加的
+  `filters=http_response_status_code!=200` 在路径上带 `data-op="!="` 与 ×，
+  点 × 后 33 → 74 条序列、11 → 12 个维度、变量栏 chip 清空，
+  说明排除态不再只能回到页顶变量栏撤销。
+  截图 `b144-ours-exclude-{light,dark}.png`、`b144-ours-stale-{light,dark}.png`
+  已肉眼看过渡件栏分组、路径配色与深色主题。
+- 定向 8 例 **8 passed**（46.7s）；干净全量 `npm run test:e2e`
+  **289/289**（下节负向验证后复跑同样口径）。
+- 自建护栏 `/tmp/b144-verify.mjs` **716/716**：
+  19 个模式 × 深浅 × 390/1600 = 76 态，含
+  `browser/select/all/by/rows/filtered/value/back/level2/stepback/
+  apphint/loading/error/empty/exclude/opinclude/pathremove/stale/flip`；
+  断言覆盖基线语义/AA/几何、导航与分组控件、多级路径、聚合与维度语义、
+  维度值展示与既有能力、算子控件与按钮语义、路径可撤销、
+  过期分组键自愈、排除写回 URL 与数据口径、逐级撤销保留前序筛选、
+  算子互转不叠加、回到包含算子。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、`wide=0`、页面异常 0。
+- 66 个护栏（65 个既有 + 本批自建）在最终正向构建上串行跑完：
+  76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs`
+  节点抖动，既有）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、
+  92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、
+  99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、
+  105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、
+  111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、
+  117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、
+  122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、
+  127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、
+  132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、
+  137 164/164、138 192/192、139 164/164、140 172/172、141 96/96、
+  142 172/172、143 336/336、144 716/716（合计 **6169/6170**，唯一缺口
+  是 b82 既有抖动，核对每个完整 `SUMMARY` 后才开始扰动）；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `261c2658…`、入口
+  `index-B07E0KcM.js` `33822013…`、`index-B5J6IXkE.css` `244f3f61…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、懒块
+  `MetricsPage-D_WJzsHY.js` `c7a97ff1…`；17 个 `dist/assets`
+  文件与 Ingress sha256 逐一相等，Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份产品文件后用 `git show HEAD:<path>` 精确退回 138 批实现
+（只退 `MetricBreakdown.tsx` 与 `MetricsPage.tsx`；保留 3 个新增用例、
+更新后的 `BREAKDOWN_STATE` 与夹具），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 138 批字节完全一致：
+
+- 扰动入口 HTML `f8fc27ee…`、入口 `index-DHzGUoXj.js`
+  `2e71fcd3…`、`index-D1w8ZosA.css` `70699230…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`、
+  `MetricsPage-C40UlCkz.js` `5d29e313…`；17 个 `dist/assets`
+  文件与 Ingress sha256 逐一相等，Ingress 200。
+- 最终版护栏在扰动版复跑 **412/716（304 FAIL，有完整 SUMMARY）**：
+  68 项 `算子按钮语义`、68 项 `排除/包含算子控件`、
+  52 项 `聚合口径与维度数量`、48 项 `维度值展示与既有能力`、
+  32 项 `下钻路径可撤销`、16 项 `多级下钻路径`，以及
+  逐级撤销/过期分组键自愈/算子互转/排除写回/回到包含等模式断言。
+  412 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **3 failed / 5 passed**，红的全是 3 个新增用例且都跑到断言处：
+  `expect(s.op).toBe('=')` 得到 null（无算子控件）、
+  `改为排除 …` 得到 `撤销第 1 级筛选 …=200`（无互转语义）、
+  `not.toHaveURL(/byLabel=/)` 一直停在
+  `byLabel=time_bucket&filters=component=tomcat`（过期分组键不自愈）。
+- 恢复后严格重建/重新部署，入口 HTML `261c2658…`、
+  `index-B07E0KcM.js` `33822013…`、`index-B5J6IXkE.css` `244f3f61…`
+  与 17 个资源 sha256 全部与正向一致。
+- 恢复后护栏 **716/716**、定向 8 例 **8 passed**、
+  干净全量 Playwright **289/289**（下节运维记录复跑口径），
+  Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 自建护栏首版 **648/672**：新增的芯片 `aria-label` 断言没考虑已应用芯片
+  本来就是「撤销第 N 级筛选 …」，24 个假失败；把护栏口径改成
+  允许 `撤销第`/`改为` 前缀后 **672/672**（随后加入 flip 模式为
+  **716/716**），产品断言没有放宽。
+- 新增用例首版 5 passed / 2 failed：`BREAKDOWN_STATE.path.steps[0]`
+  是根级台阶（`data-depth="0"`），不是第一条筛选；改用 `steps[1]`
+  后 8 例全绿。
+- 真实 Ingress 首版 **0/8** 全是口径错误：实时数据序列数在两次抓之间
+  从 80→81、35→34、45→44，且应用列表首项变成 collector-self 后
+  默认 `app_id` 变成 `z1l8pFk0vpogGHVL`。改为关系断言
+  （排除后序列数严格小于基线、撤销后等于基线）并显式
+  `&app_id=xUXCbjcSnSy5LZUJ` 后 **8/8**；没有把空集当达标。
+- Grafana 只读探测首版有 JS 括号语法错误，且 `data-testid` 的**值**
+  本身带 `data-testid ` 前缀（打印 `outerHTML` 才发现）；
+  修正选择器后才拿到 Filters 变量栏与工具栏按钮证据。
+- 捕获 `labelNot` 查询参数首版另加一条 `route.continue()`，
+  由于 Playwright 路由 LIFO 会绕过夹具请求真实后端；改为夹具回调
+  `onQuery` 后在夹具内部记录，口径不变。
+- 本批中途在真实页面发现「`=v` 与 `!=v` 叠加必然空结果」的陷阱
+  （`/tmp/b144-contradict.mjs` 改前 `total=0` 与
+  `b144-contradict.png`），于是**停止**正在跑的中间构建全量 e2e 与
+  65 个护栏，补上算子互转后严格重建/重新部署，从零重跑；
+  没有把中间构建的结果冒充最终证据。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host 0B、minikube builder 缓存回收 10.21GB）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次只把 Breakdown 这一张页面里的**筛选交互闭环**打磨到位：
+  包含/排除算子、URL 状态、路径逐步撤销、算子互转、过期分组键自愈。
+  没有新增后端 API、数据源；`MetricsBrowser` 卡片、3 个顶层页签、
+  Dashboard 面板配置、Query 视图与 TimeSeriesChart 默认口径保持原样。
+- 与 Grafana 对照后**明确未做**的功能：Related metrics / Related logs
+  页签、命令面板 `ctrl+k`、查询历史、Split、时间平移箭头与缩放、
+  histogram 的 `histogram_quantile`/heatmap 专用呈现
+  （本批仍把 `le` 当作普通维度值展示）。没有把它们伪装成已实现。
