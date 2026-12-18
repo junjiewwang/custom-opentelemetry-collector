@@ -83,6 +83,8 @@ export async function probeMetricApps(
 
 export interface UseMetricBreakdownReturn {
   data: BreakdownData;
+  /** 原始序列：桶热力图需要 le 逐序列求和，不能用聚合后的 avg。 */
+  series: ChartSeries[];
   loading: boolean;
   error: string;
   retry: () => void;
@@ -128,7 +130,7 @@ export function useMetricBreakdown(
   }, [metric, appId, service, getTimeParams, enabled, filterKey, refreshKey, retryKey]);
 
   const data = useMemo(() => buildBreakdown(metric, series), [metric, series]);
-  return { data, loading, error, retry: () => setRetryKey(k => k + 1) };
+  return { data, series, loading, error, retry: () => setRetryKey(k => k + 1) };
 }
 
 export default useMetricBreakdown;

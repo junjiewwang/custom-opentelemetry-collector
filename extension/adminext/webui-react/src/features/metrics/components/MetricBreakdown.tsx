@@ -9,6 +9,8 @@
 
 import { useId, useEffect, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import BucketHeatmap from './BucketHeatmap';
+import { useThemeContext } from '@/hooks/useTheme';
 import { GRAFANA_COLORS } from '@/components/charts/chartTheme';
 import { PanelCard } from '@/components/ui/panel-card';
 import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '../hooks/useMetricBreakdown';
@@ -30,6 +32,8 @@ export interface MetricBreakdownProps {
   layout: 'grid' | 'rows';
   /** 点维度取值写入的算子：'=' 包含、'!=' 排除 */
   op: '=' | '!=';
+  /** query_range 的采样步长，用来把累计计数换成每秒速率 */
+  step: string;
   onGroupBy: (value: string) => void;
   onLayout: (value: 'grid' | 'rows') => void;
   onOp: (value: '=' | '!=') => void;
@@ -166,24 +170,87 @@ function DimensionCard({ dim, layout, groupBy, steps, op, onGroupBy, onPickValue
   );
 }
 
+/** 直方图指标的 label 收窄板：只给取值芯片，不画累计计数折线。 */
+function BucketLabelBoard({ dimensions, steps, op, layout, onPickValue, onTruncate }: {
+  dimensions: BreakdownDimension[];
+  steps: AdHocFilter[];
+  op: '=' | '!=';
+  layout: 'grid' | 'rows';
+  onPickValue: (key: string, value: string, op: '=' | '!=') => void;
+  onTruncate: (depth: number) => void;
+}) {
+  const titleId = useId();
+  return (
+    <section className="rounded-xl border border-line bg-surface p-3 shadow-sm"
+      role="region" aria-labelledby={titleId} data-slot="bucket-label-board">
+      <h3 id={titleId} className="mb-1 text-sm font-semibold text-ink-soft">按 label 收窄</h3>
+      <p className="mb-3 text-xs text-ink-muted" role="status" data-slot="bucket-label-hint">
+        直方图指标以 le × 时间热力图呈现；点取值继续收窄，已应用的取值可撤销该级
+      </p>
+      <div className={layout === 'grid' ? 'grid grid-cols-1 gap-3 lg:grid-cols-3' : 'flex flex-col gap-3'}
+        role="group" aria-label="直方图 label 分组" data-slot="bucket-label-groups" data-layout={layout}>
+        {dimensions.map(dim => (
+          <div key={dim.key} className="min-w-0 rounded-lg border border-line bg-canvas p-2"
+            role="group" aria-label={`${dim.key} 取值`} data-slot="bucket-label-group" data-label={dim.key}>
+            <h4 className="mb-2 text-xs font-semibold text-ink-soft">{dim.key} ({dim.series.length})</h4>
+            <div className="flex flex-wrap gap-1">
+              {dim.series.map((v, i) => {
+                const unspecified = v.name.startsWith('<unspecified ');
+                const applied = steps.findIndex(f => f.key === dim.key && f.op === op && f.value === v.name);
+                const dot = <span aria-hidden="true" data-slot="bucket-label-dot"
+                  data-series-color={GRAFANA_COLORS[i % GRAFANA_COLORS.length]}
+                  className="inline-block h-2.5 w-2.5 flex-shrink-0 rounded-full"
+                  style={{ backgroundColor: GRAFANA_COLORS[i % GRAFANA_COLORS.length] }} />;
+                const body = <><span className="min-w-0 max-w-[180px] truncate">{v.name}</span>{dot}</>;
+                return unspecified
+                  ? <span key={v.name} title={v.name} data-slot="bucket-label-value" data-unspecified="true"
+                      className="flex max-w-full items-center gap-1.5 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-ink-muted">{body}</span>
+                  : <button key={v.name} type="button" title={`${dim.key}${op}${v.name}`}
+                      data-slot="bucket-label-value" data-value={v.name} data-op={op}
+                      data-applied={applied >= 0 ? 'true' : undefined}
+                      aria-pressed={applied >= 0}
+                      aria-label={applied >= 0
+                        ? `撤销第 ${applied + 1} 级筛选 ${dim.key}${op}${v.name}`
+                        : op === '=' ? `筛选 ${dim.key}=${v.name}` : `排除 ${dim.key}!=${v.name}`}
+                      onClick={() => applied >= 0 ? onTruncate(applied) : onPickValue(dim.key, v.name, op)}
+                      className={`flex max-w-full items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] ${RING} ${
+                        applied >= 0
+                          ? 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-line-strong dark:border-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                          : 'border-line bg-surface text-ink-soft hover:bg-line-strong'
+                      }`}>{body}</button>;
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function MetricBreakdown({
   metric, getTimeParams, appId, service, filterKey = '', enabled, refreshKey = 0,
-  groupBy, layout, op, onGroupBy, onLayout, onOp, onBack, onPickValue, onTruncate, apps, onSwitchApp,
+  groupBy, layout, op, step, onGroupBy, onLayout, onOp, onBack, onPickValue, onTruncate, apps, onSwitchApp,
 }: MetricBreakdownProps) {
-  const { data, loading, error, retry } = useMetricBreakdown(
+  const { data, series, loading, error, retry } = useMetricBreakdown(
     metric, getTimeParams, appId, service, enabled, filterKey, refreshKey);
   const steps = useMemo(() => decodeFilters(filterKey), [filterKey]);
   // 分组键可能因下钻筛选而消失（例如筛 status=200 后 db_system 不再有取值）。
   // 不把过期的 groupBy 渲染成「0 个维度 + 一个没有选中项的 Select」，
   // 先按 all 渲染并写回 URL，让 URL 与画面始终一致。
-  const hasGroup = groupBy === 'all' || data.dimensions.some(d => d.key === groupBy);
+  const { theme } = useThemeContext();
+  const dark = theme === 'dark';
+  // 直方图指标整页只用热力图口径：le 是 Y 轴，不再作为普通维度出现在 By label 里，
+  // 也不画累计计数折线；其它 label 通过取值芯片收窄（见 BucketLabelBoard）。
+  const isBucket = metric.endsWith('_bucket') && data.dimensions.some(d => d.key === 'le');
+  const byOptions = isBucket ? data.dimensions.filter(d => d.key !== 'le') : data.dimensions;
+  const hasGroup = groupBy === 'all' || byOptions.some(d => d.key === groupBy);
   const effectiveGroupBy = hasGroup ? groupBy : 'all';
-  const staleGroupBy = !loading && !error && data.total > 0 && data.dimensions.length > 0
+  const staleGroupBy = !loading && !error && data.total > 0 && byOptions.length > 0
     && groupBy !== 'all' && !hasGroup;
   useEffect(() => {
     if (staleGroupBy) onGroupBy('all');
   }, [staleGroupBy, onGroupBy]);
-  const dimensions = data.dimensions.filter(d => effectiveGroupBy === 'all' || d.key === effectiveGroupBy);
+  const dimensions = byOptions.filter(d => effectiveGroupBy === 'all' || d.key === effectiveGroupBy);
   const byId = useId();
   const [otherApps, setOtherApps] = useState<{ id: string; name: string; count: number }[]>([]);
   const isEmpty = !loading && !error && data.total === 0 && enabled && steps.length === 0;
@@ -196,7 +263,8 @@ export function MetricBreakdown({
   }, [isEmpty, metric, apps, appId, getTimeParams, filterKey]);
 
   return (
-    <div data-slot="metric-breakdown" data-metric={metric} data-groupby={effectiveGroupBy} data-op={op} data-total={data.total}>
+    <div data-slot="metric-breakdown" data-metric={metric} data-groupby={effectiveGroupBy} data-op={op}
+      data-view={isBucket ? 'heatmap' : 'line'} data-total={data.total}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3"
         data-slot="metric-breakdown-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -213,7 +281,7 @@ export function MetricBreakdown({
             value={effectiveGroupBy} onChange={e => onGroupBy(e.target.value)}
             className={`rounded border border-line bg-canvas px-2 py-1 text-xs text-ink ${RING}`}>
             <option value="all">All</option>
-            {data.dimensions.map(d => <option key={d.key} value={d.key}>{d.key} ({d.series.length})</option>)}
+            {byOptions.map(d => <option key={d.key} value={d.key}>{d.key} ({d.series.length})</option>)}
           </select>
           <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
             role="group" aria-label="维度值下钻方式" data-slot="metric-breakdown-op">
@@ -283,13 +351,19 @@ export function MetricBreakdown({
       ) : (
         <>
           <div data-slot="metric-breakdown-top">
-            <PanelCard title={metric} description={`avg · 共 ${data.total} 条原始序列`}
-              actions={<span className="text-xs text-ink-muted" role="status">avg</span>} className="mb-4">
-              <TimeSeriesChart series={data.aggregate} height={220} showLegendStats={false} showDataZoom={false} />
-            </PanelCard>
+            {isBucket ? (
+              <BucketHeatmap metric={metric} series={series} step={step} dark={dark} />
+            ) : (
+              <PanelCard title={metric} description={`avg · 共 ${data.total} 条原始序列`}
+                actions={<span className="text-xs text-ink-muted" role="status">avg</span>} className="mb-4">
+                <TimeSeriesChart series={data.aggregate} height={220} showLegendStats={false} showDataZoom={false} />
+              </PanelCard>
+            )}
           </div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink-soft">By label</h3>
+            {isBucket && <span className="text-xs text-ink-muted" role="status"
+              data-slot="bucket-heatmap-le-hint">le 已作为热力图 Y 轴</span>}
             <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true"
               data-slot="metric-breakdown-dim-count">
               {dimensions.length} 个维度
@@ -301,13 +375,18 @@ export function MetricBreakdown({
               分组 {groupBy} 在当前筛选下已无取值，已显示全部维度
             </p>
           )}
-          <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
-            role="group" aria-label="指标维度分组" data-slot="metric-breakdown-grid" data-layout={layout}>
-            {dimensions.map(dim => (
-              <DimensionCard key={dim.key} dim={dim} layout={layout} groupBy={effectiveGroupBy} steps={steps} op={op}
-                onGroupBy={onGroupBy} onPickValue={onPickValue} onTruncate={onTruncate} />
-            ))}
-          </div>
+          {isBucket ? (
+            <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout}
+              onPickValue={onPickValue} onTruncate={onTruncate} />
+          ) : (
+            <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
+              role="group" aria-label="指标维度分组" data-slot="metric-breakdown-grid" data-layout={layout}>
+              {dimensions.map(dim => (
+                <DimensionCard key={dim.key} dim={dim} layout={layout} groupBy={effectiveGroupBy} steps={steps} op={op}
+                  onGroupBy={onGroupBy} onPickValue={onPickValue} onTruncate={onTruncate} />
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

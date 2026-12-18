@@ -12483,7 +12483,15 @@ test('Metrics Breakdown 跨应用空结果与切换出路', async ({ page }) => 
       await expect(page).toHaveURL(/app_id=collector-self/);
       await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('4');
       const s = await page.evaluate(BREAKDOWN_STATE);
-      expect(s.cards.map(c => c.title)).toContain('le (4)');
+      // bucket 指标切到有数据的应用后是热力图口径：le 作 Y 轴，不再是一张普通维度卡
+      const h = await page.evaluate(HEATMAP_STATE);
+      expect(h.view).toBe('heatmap');
+      expect(h.heat?.buckets).toBe('4');
+      expect(h.leCard).toBe(false);
+      expect(h.lineCanvases).toBe(0);
+      expect(h.cards).toBe(0);
+      expect(h.toggle).toBe(false);
+      expect(h.board).toBe(true);
       expect(s.hard).toEqual([]);
       expect(s.sw).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
@@ -12600,6 +12608,142 @@ test('Metrics Breakdown 过期分组键自愈', async ({ page }) => {
       expect(s.hard).toEqual([]);
       expect(s.sw).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** _bucket 指标：Grafana 式 le × 时间热力图与可访问数值表。 */
+const HEATMAP_STATE = () => {
+  const q = (s: string) => document.querySelector(s);
+  const root = q('[data-slot="metric-breakdown"]');
+  const heat = q('[data-slot="bucket-heatmap"]');
+  const table = q('[data-slot="bucket-heatmap-table"]');
+  return {
+    view: root?.getAttribute('data-view') || null,
+    board: !!q('[data-slot="bucket-label-board"]'),
+    boardHint: q('[data-slot="bucket-label-hint"]')?.textContent?.trim() || null,
+    groups: [...document.querySelectorAll('[data-slot="bucket-label-group"]')].map(e => e.getAttribute('data-label')),
+    chips: document.querySelectorAll('[data-slot="bucket-label-value"]').length,
+    leChip: document.querySelectorAll('[data-slot="bucket-label-group"][data-label="le"]').length,
+    byOptions: (() => { const e = q('[data-slot="metric-breakdown-by"]') as HTMLSelectElement | null;
+      return e ? [...e.options].map(o => o.value) : []; })(),
+    lineCanvases: [...document.querySelectorAll('canvas')].filter(e => !e.closest('[data-slot="bucket-heatmap"]')).length,
+    cards: document.querySelectorAll('[data-slot="metric-breakdown-card"]').length,
+    toggle: !!q('[data-slot="bucket-heatmap-line"]') || !!q('[data-slot="bucket-heatmap-view"]'),
+    total: root?.getAttribute('data-total') || null,
+    heat: heat ? {
+      buckets: heat.getAttribute('data-buckets'), cells: heat.getAttribute('data-cells'),
+      nonzero: heat.getAttribute('data-nonzero'), min: heat.getAttribute('data-min'), max: heat.getAttribute('data-max'),
+      canvas: heat.querySelectorAll('canvas').length,
+      imgLabel: q('[data-slot="bucket-heatmap-canvas"]')?.getAttribute('aria-label'),
+      scaleLabel: q('[data-slot="bucket-heatmap-scale"]')?.getAttribute('aria-label'),
+      summary: q('[data-slot="bucket-heatmap-summary"]')?.textContent?.trim(),
+      details: q('[data-slot="bucket-heatmap-details"]')?.tagName,
+      caption: table?.querySelector('caption')?.textContent?.trim(),
+      thCol: [...(table?.querySelectorAll('thead th') || [])].map(e => e.getAttribute('scope')),
+      thRow: [...(table?.querySelectorAll('tbody th') || [])].map(e => e.getAttribute('scope')),
+      rows: [...(table?.querySelectorAll('tbody tr') || [])].map(e => e.querySelector('th')?.textContent?.trim()),
+    } : null,
+    leCard: !!q('[data-slot="metric-breakdown-card"][data-label="le"]'),
+    leHint: q('[data-slot="bucket-heatmap-le-hint"]')?.textContent?.trim() || null,
+    cards: document.querySelectorAll('[data-slot="metric-breakdown-card"]').length,
+    dim: q('[data-slot="metric-breakdown-dim-count"]')?.textContent?.trim() || null,
+    topCanvas: q('[data-slot="metric-breakdown-top"]')?.querySelectorAll('canvas').length || 0,
+  };
+};
+
+/** 4 个 le 桶 × 2 个 service_name，累计计数含一次 reset，用来验证钳零口径。 */
+async function mockMetricsBucket(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-bucket","name":"bucket-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["http_server_request_body_size_bucket"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["alpha"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    const metric = u.searchParams.get('metric') || '';
+    const now = Date.now();
+    const times = [now - 60000, now - 45000, now - 30000, now - 15000, now];
+    const data = [];
+    for (const le of ['5', '10', '50', '+Inf']) for (const svc of ['alpha', 'beta']) {
+      const values = le === '+Inf'
+        ? [0, 10, 20, 30, 40]
+        : le === '50' ? [0, 0, 5, 5, 10] : [0, 0, 0, 0, 0];
+      // 模拟一次计数器 reset，热力图里不能出现负速率
+      if (le === '+Inf' && svc === 'beta') values[3] = 2;
+      data.push({ metric, labels: { __name__: metric, le, service_name: svc },
+        values: values.map((v, i) => ({ timeUnixMilli: String(times[i]), value: v })) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+}
+
+test('Metrics _bucket 指标热力图与数值表', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBucket(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=http_server_request_body_size_bucket&app_id=app-bucket');
+      await expect.poll(async () => (await page.evaluate(HEATMAP_STATE)).heat?.canvas, { timeout: 10_000 }).toBe(1);
+      const s = await page.evaluate(HEATMAP_STATE);
+      expect(s.view).toBe('heatmap');
+      expect(s.total).toBe('8');
+      expect(s.heat?.buckets).toBe('4');
+      expect(s.heat?.cells).toBe('16');
+      expect(Number(s.heat?.nonzero)).toBeGreaterThan(0);
+      expect(Number(s.heat?.min)).toBeGreaterThan(0);
+      expect(Number(s.heat?.max)).toBeGreaterThanOrEqual(Number(s.heat?.min));
+      expect(s.heat?.imgLabel).toContain('直方图桶热力图');
+      expect(s.heat?.scaleLabel).toContain('色阶');
+      expect(s.heat?.summary).toContain('个 le 桶');
+      expect(s.heat?.details).toBe('DETAILS');
+      expect(s.heat?.caption).toContain('各 le 桶每秒速率');
+      expect(s.heat?.thCol).toEqual(['col', 'col', 'col', 'col', 'col']);
+      expect(s.heat?.thRow).toEqual(['row', 'row', 'row', 'row']);
+      expect(s.heat?.rows).toEqual(['5', '10', '50', '+Inf']);
+      // 直方图指标不再有累计计数折线：整页只有热力图一个 canvas
+      expect(s.lineCanvases).toBe(0);
+      expect(s.cards).toBe(0);
+      expect(s.toggle).toBe(false);
+      expect(s.board).toBe(true);
+      expect(s.boardHint).toContain('热力图');
+      expect(s.groups).toEqual(['service_name']);
+      expect(s.chips).toBe(2);
+      expect(s.leChip).toBe(0);
+      expect(s.byOptions).toEqual(['all', 'service_name']);
+      expect(s.leCard).toBe(false);
+      expect(s.leHint).toContain('热力图 Y 轴');
+      expect(s.dim).toBe('1 个维度');
+      expect(s.topCanvas).toBe(1);
+      const bd = await page.evaluate(BREAKDOWN_STATE);
+      expect(bd.hard).toEqual([]);
+      expect(bd.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      // 取值芯片继续收窄热力图，而不是切回折线
+      await page.locator('[data-slot="bucket-label-value"][data-value="alpha"]').click();
+      await expect(page).toHaveURL(/filters=service_name/);
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '1', { timeout: 10_000 });
+      await expect.poll(async () => (await page.evaluate(HEATMAP_STATE)).heat?.canvas,
+        { timeout: 10_000 }).toBe(1);
+      const d = await page.evaluate(HEATMAP_STATE);
+      expect(d.heat?.canvas).toBe(1);
+      expect(d.lineCanvases).toBe(0);
+      expect(d.cards).toBe(0);
+      await page.locator('[data-slot="metric-breakdown-path-remove"][data-depth="0"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '0', { timeout: 10_000 });
+      // 刷新/分享链接不带任何折线开关，仍是热力图口径
+      await page.goto('/ui/metrics?tab=browser&breakdown=http_server_request_body_size_bucket&app_id=app-bucket');
+      await expect.poll(async () => (await page.evaluate(HEATMAP_STATE)).heat?.canvas,
+        { timeout: 10_000 }).toBe(1);
+      expect((await page.evaluate(HEATMAP_STATE)).lineCanvases).toBe(0);
     }
   }
 });

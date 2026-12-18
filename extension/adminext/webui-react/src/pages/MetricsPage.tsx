@@ -377,6 +377,7 @@ export default function MetricsPage() {
               groupBy={breakdownBy}
               layout={breakdownLayout}
               op={breakdownOp}
+              step={getParams().step}
               onGroupBy={changeBreakdownBy}
               onLayout={changeBreakdownLayout}
               onOp={changeBreakdownOp}

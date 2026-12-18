@@ -12235,3 +12235,189 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   页签、命令面板 `ctrl+k`、查询历史、Split、时间平移箭头与缩放、
   histogram 的 `histogram_quantile`/heatmap 专用呈现
   （本批仍把 `le` 当作普通维度值展示）。没有把它们伪装成已实现。
+
+## 第一百四十批：_bucket 指标整页热力图口径（le × 时间）
+
+### 起因
+
+用户追问「bucket 的相关指标为啥展示的不是热力图的样式，你可以对比看看 grafana 啊」，
+随后又指出「bucket 相关指标类型的图表不应该都是热力图吗，你有的搞热力图，
+有的搞折线图是什么意思，你是怎么和 Grafana 对照验证的，认真一点」、
+「你可是严苛的用户呢，好好理解严苛这个词」。
+本批一开始只把**顶图**换成热力图，却留了 `改用 avg 折线` 开关和 8 张累计计数折线卡，
+被用户当场指出语义混用，于是按真实 Grafana 证据重做到整页一致。
+
+真实 Grafana 12.2.0 + Metrics Drilldown 1.0.34 对照（只读浏览器探测）：
+
+- `http_server_request_body_size_bucket` 的顶图是 **percentiles heatmap**：
+  Y 轴 `le` 桶（`+Inf/7500/750/250/25/5/0.0`），X 轴时间，
+  蓝→青→绿→黄→红色阶 `0.0114 → 0.333`，右上角是
+  `percentiles` / `heatmap` **单选组**（`data-testid radio-button`），
+  `heatmap` 默认 checked；`percentiles` 是 `histogram_quantile` 分位数折线，
+  **不是** avg 折线。证据 `/tmp/grafana-shots/b145-bucket-breakdown.png`、
+  `b145-deep-heatmap.{png,json}`、`/tmp/b145-grafana-deep.mjs`。
+- `le` 从不在 By label 维度卡里；Grafana 自己的维度卡是 uPlot 折线
+  （canvas 399×138，图例是维度取值）。这一点**如实记录**：Grafana 确实
+  把热力图顶图与折线维度卡放在同一页，没有谎称「完全照抄 Grafana」。
+  但用户要求「严苛」：对我们自己的实现来说，顶图是每秒速率热力图、
+  下面是累计计数折线，且没有分位数能力却提供 avg 线开关，是站不住的混用。
+- 我们 139 批的真实页面（`/tmp/b144-probe.mjs`）：同一指标 32 条序列，
+  顶图一条 avg 折线、`le (16)` 是第 9 张普通维度卡，没有桶 × 时间矩阵与色标。
+- 首版热力图上线后截图自查发现两处不像 Grafana：零值格子画满成蓝色条码噪声、
+  `xAxis.type='time'` 把格子压成 1px 竖线（`b145-ours-heatmap-crop.png` 改前）。
+
+### 改动
+
+只新增前端派生逻辑与视图，不新增后端 API、不动 Tempo 兼容端点、
+不改 Dashboard / Query / MetricsBrowser：
+
+- 新增 `utils/heatmap.ts`：`buildBucketHeatmap` 按 `le` 分组对原始序列
+  逐时间戳**求和**（`sum by (le)` 口径），取相邻采样点正增量
+  （计数器 reset 钳到 0），除以采样步长得到**每秒速率**；
+  `le` 数值升序、`+Inf` 最后，时间轴去重升序，
+  给出 `buckets/times/cells/rows/min/max/valid` 与 `formatRate`、
+  `HEATMAP_COLORS`。色阶下限取最小正值，零值格子不占颜色。
+- 新增 `components/BucketHeatmap.tsx`：ECharts `HeatmapChart` +
+  `VisualMapComponent`（按需注册，不影响既有图表口径），
+  X 轴用 category（格子有真实宽度）、Y 轴 `inverse` 让大桶在上；
+  `role="region"`/`aria-labelledby`、canvas `role="img"` 中文说明、
+  `role="status"` 的「N 个 le 桶 · M/K 个有色格子 · 每秒速率」、
+  色阶 `role="img"` 与 min/max，以及 `<details>` 里
+  `<caption class="sr-only">`、`<th scope="col">`/`<th scope="row">`
+  的每桶 min/max/avg/last 数值表——颜色承载的信息有文本替代。
+  **没有** avg 折线开关（Grafana 的 `percentiles` 是分位数，不能用 avg 冒充）。
+- `useMetricBreakdown` 增返回 `series`（原始序列，热力图需逐 `le` 求和，
+  不能用聚合后的 avg），竞态/卸载保护与查询语义不变。
+- `MetricBreakdown`：`isBucket = metric.endsWith('_bucket') && 有 le 维度` 时
+  **整页只用热力图口径**——顶图热力图、无 `bdView` 开关、
+  `le` 不进入 `By label` 选项与维度卡，且**不渲染任何累计计数折线卡**；
+  改成 `BucketLabelBoard`：`role="region"` 的「按 label 收窄」板，
+  每个 label 一个 `role="group"`，取值用身份色芯片
+  （`aria-label`/`title`/`aria-pressed`/焦点环/`data-applied`），
+  点击仍走 `onPickValue` 写 `=` 或 `!=`、已应用点击 `onTruncate` 撤销，
+  Grid/Rows 与 `By label` 对收窄板同样生效。根节点 `data-view` 标明口径。
+- `MetricsPage` 只透传 `step`（query_range 采样步长）；
+  139 批的 `bdOp` 与 `byLabel`/`bdLayout` 状态机不变。
+- 1 个新 Playwright 用例（267 个 `test(` 声明）覆盖热力图、色阶、数值表、
+  「整页无折线」、收窄板、取值下钻与路径撤销、刷新仍为热力图；
+  既有「跨应用空结果与切换出路」按新口径改为切应用后得到热力图 +
+  收窄板。新增 `HEATMAP_STATE`、`mockMetricsBucket`（4 个 le × 2 个
+  service_name、累计计数含一次 reset）。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b145-real3.mjs`，深浅 × 1600，真实数据）：**8/8**。
+  32 条序列 → 16 个 `le` 桶、约 330/3700 个有色格子、
+  色阶 `0.067 → 1.333 /s`；**热力图之外 0 个 canvas、0 张维度卡、
+  无折线开关**；收窄板 8 个 label 组、10 个取值芯片、无 `le` 组，
+  `By label` 选项不含 `le`；点芯片写 `filters=service_name=alpha` 且
+  路径到「第 1 级」、热力图仍在，点 × 撤销回到 0 级。
+  首版真实探针 `/tmp/b145-real.mjs` 另记 10/10（含当时的切换口径），
+  最终口径以后者为准。截图 `b145-final-{light,dark}.png`、
+  `b145-ours-heatmap-crop.png` 已肉眼复核：彩色矩形格子、no-data 留白、
+  色标、收窄板与深浅主题一致。
+- 定向 9 例 **9 passed**（53.3s）；干净全量 `npm run test:e2e`
+  **290/290**（下节恢复后同口径复跑）。
+- 自建护栏 `/tmp/b145-verify.mjs` **1324/1324**：
+  24 个模式 × 深浅 × 390/1600 = 96 态，含 139 批的 19 个模式 +
+  `heat/heatrows/heatby/heatfilter`；除既有断言外新增
+  `热力图视图与色阶`、`热力图数值表与焦点语义`、
+  `直方图指标无折线混入`、`le 作为 Y 轴且不出 By label`、
+  `直方图 label 收窄板`、`顶图与 URL 状态`。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、`wide=0`、页面异常 0。
+- 67 个护栏（66 个既有 + 本批）在最终正向构建上串行跑完，
+  合计 **7493/7494**（唯一缺口 b82 `/logs` 节点抖动，既有），
+  核对每个完整 `SUMMARY` 后才开始扰动；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `f25af1ca…`、入口
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…`、懒块 `MetricsPage-DUeM0G-I.js` `12d66799…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 3 个产品文件后用 `git show HEAD:<path>` 精确退回 139 批实现
+（新增的 2 个文件移走；保留新用例与更新后的既有断言），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 139 批正向字节完全一致：
+
+- 扰动入口 HTML `261c2658…`、入口 `index-B07E0KcM.js`
+  `33822013…`、`index-B5J6IXkE.css` `244f3f61…`、
+  `MetricsPage-D_WJzsHY.js` `c7a97ff1…`；17 个 `dist/assets`
+  文件与 Ingress sha256 逐一相等，Ingress 200。
+- 最终版护栏在扰动版复跑 **1132/1324（192 FAIL，有完整 SUMMARY）**：
+  84 项 `热力图视图与色阶`、16 项 `聚合与维度语义`、
+  16 项 `维度值展示与既有能力`、16 项 `直方图指标无折线混入`、
+  16 项 `直方图 label 收窄板`、16 项 `热力图数值表与焦点语义`、
+  16 项 `le 作为 Y 轴且不出 By label`，以及顶图/路径等模式断言。
+  1132 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **2 failed / 7 passed**：红的正是新用例
+  （`expect.poll(heat?.canvas)` 等不到热力图）与按新口径改过的
+  「跨应用空结果与切换出路」（`expect(h.view).toBe('heatmap')` 得到 null），
+  两例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `f25af1ca…`、
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…` 与 17 个资源 sha256 全部与正向一致。
+- 恢复后护栏 **1324/1324**、真实 Ingress **8/8**、
+  干净全量 Playwright **290/290**，Ingress 200、pod 就绪。
+  恢复后定向 9 例首跑为 8 passed / 1 failed（既有用例
+  「取值下钻、返回与状态播报」在 fixture 切换时序上抖动），
+  单独复跑该例 **1 passed**、全量 290/290 也包含它通过；
+  没有把这次抖动写成全绿，也没有改用例口径。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版 **1120/1152**：新增 bucket 夹具对所有 app 返回数据，
+  把既有 `apphint` 模式从「空结果 + 换应用出路」变成有数据；
+  夹具改为只对 `app-collector` 给 bucket 数据后恢复既有口径。
+- 折线视图首版把 `avg` 状态标签换成切换按钮，导致
+  `top.avg.includes('avg')` 断言失败——当时补回 `avg` 标签，
+  但用户指出混用后**整个开关连同这段补丁一起删除**，
+  不是靠改断言回避问题。
+- 用户第二次批评后重做整页口径：护栏 `heatline` 模式改为
+  `heatfilter`，`CARD_MODES` 排除直方图模式并新增 `BOARD_MODES`，
+  `聚合与维度语义`/`维度值展示` 等口径按有无卡片分流；
+  首版把 `BOARD_MODES` 声明漏掉直接 `ReferenceError` 崩溃、
+  1324 项里 8 项因「应用芯片 aria 是撤销第 N 级」与
+  「heatfilter 的指标名不同」假失败，都改护栏口径后 **1324/1324**，
+  产品断言未放宽。
+- 新用例首版在切视图/下钻后立刻取 canvas 得 0（ECharts 懒挂载或
+  查询重取中），统一改 `expect.poll` 后 9 例全绿；
+  既有跨应用用例因 `le` 卡移出而红，按新口径更新为
+  「热力图 + 收窄板」，没有把失败当作通过。
+- 热力图样式三轮截图自查：零值格子改传 `null` 不绘制、
+  色阶下限改最小正值、`xAxis` 由 time 改 category 才让格子成为矩形；
+  设计收敛后再次截图确认整页无折线。每轮都是重新 Read 图片肉眼判断，
+  没有只看 canvas 数量。
+- 两次在错误 cwd 执行 `make MINIKUBE=1 docker-build`
+  （`No rule to make target`），每次都从仓库根目录重新执行并确认
+  `Built` 后才删 pod；文档没有把失败的那次写成构建成功。
+- 恢复后定向用例的一次抖动与错误 cwd 导致的
+  `npm error enoent` 都如实记录并复跑，没有把失败命令的结果算作证据。
+- 中间构建的全量 e2e/护栏在用户第二次批评后**停止并重跑**，
+  没有把中间构建结果冒充最终证据；`npm run lint` 仍是
+  ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host 0B、minikube builder 缓存回收 19.4GB）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次把 `_bucket` 指标的 Breakdown 整页收敛为热力图口径与取值收窄板；
+  速率是「相邻采样点正增量 / 步长」，**不是** `histogram_quantile`
+  分位数折线（Grafana 的 `percentiles` 切换），也没有接 Prometheus
+  原生 heatmap 查询；没有把它们伪装成已实现。
+- 与 Grafana 对照后仍**明确未做**：Related metrics / Related logs
+  页签、命令面板 `ctrl+k`、查询历史、Split、时间平移箭头与缩放、
+  原生分位数切换。MetricsBrowser 预览 sparkline、Dashboard 面板与
+  Query 视图对 bucket 指标仍是既有的折线口径（本批只改 Breakdown），
+  如实记录，没有声称「全站直方图都是热力图」。
