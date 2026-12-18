@@ -2,10 +2,12 @@
  * MetricsBrowser — Grafana Metrics Drilldown 风格的指标预览网格
  *
  * 顶部变量栏（指标搜索 / 排序 / Grid·Rows 布局），下面是每个指标一张精简预览图，
- * 与 Grafana 12 的 Metrics Drilldown 形态一致；Select 把指标送进 Dashboard 面板。
+ * 与 Grafana 12 的 Metrics Drilldown 形态一致（普通指标 avg 曲线、_bucket 指标
+ * le × 时间热力图 + 色阶）；Select 进入该指标的 Breakdown 下钻。
  */
 
 import MetricSparkline, { metricPreviewColor } from './MetricSparkline';
+import MetricBucketPreview from './MetricBucketPreview';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import { formatYAxisValue } from '@/utils/metric';
 import { useMetricBrowser } from '../hooks/useMetricBrowser';
@@ -88,6 +90,10 @@ export function MetricsBrowser({
           const stats = computeSeriesStats(item?.series ?? []);
           const avg = stats.length > 0 ? stats.reduce((s, x) => s + x.avg, 0) / stats.length : null;
           const seriesColor = metricPreviewColor(name);
+          // Grafana 对 _bucket 指标的预览就是热力图，不能拿累计计数画 avg 曲线。
+          // 只看指标名口径：即使当前 app/筛选下没有数据，也不能把直方图指标
+          // 的卡片退化成 avg 折线口径（Grafana 的 _bucket 预览固定是热力图）。
+          const isBucket = name.endsWith('_bucket');
           return (
             <section key={name} role="region" aria-labelledby={`metrics-browser-title-${name}`}
               className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>
@@ -105,7 +111,9 @@ export function MetricsBrowser({
               </div>
               <div className="px-2 pb-1" data-slot="metrics-browser-preview">
                 {item?.series.length ? (
-                  <MetricSparkline series={item.series} height={138} metricName={name} />
+                  isBucket
+                    ? <MetricBucketPreview series={item.series} step={getTimeParams().step} />
+                    : <MetricSparkline series={item.series} height={138} metricName={name} />
                 ) : item?.error ? (
                   <div className="flex h-[138px] flex-col items-center justify-center gap-1" role="alert" data-slot="metrics-browser-error">
                     <span className="text-[11px] text-danger-600 dark:text-danger-300">查询失败</span>
@@ -121,12 +129,22 @@ export function MetricsBrowser({
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
-                title="当前时间窗内可见序列 avg 的平均（原始值，未做单位换算）">
-                <span aria-hidden="true" data-slot="metrics-browser-avg-dot" data-series-color={seriesColor}
-                  className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: seriesColor }} />
-                avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}
-              </div>
+              {isBucket ? (
+                <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
+                  role="status" data-slot="metrics-browser-bucket-footer"
+                  title="直方图指标按 le 桶 × 时间呈现每秒速率热力图">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: seriesColor }} />
+                  直方图热力图 · {item?.series.length ?? 0} 条序列
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 px-3 pb-2 text-[10px] text-ink-muted"
+                  title="当前时间窗内可见序列 avg 的平均（原始值，未做单位换算）">
+                  <span aria-hidden="true" data-slot="metrics-browser-avg-dot" data-series-color={seriesColor}
+                    className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: seriesColor }} />
+                  avg{avg !== null ? `: ${formatYAxisValue(avg)}` : ''}
+                </div>
+              )}
             </section>
           );
         })}

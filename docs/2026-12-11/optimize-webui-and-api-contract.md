@@ -12421,3 +12421,146 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   原生分位数切换。MetricsBrowser 预览 sparkline、Dashboard 面板与
   Query 视图对 bucket 指标仍是既有的折线口径（本批只改 Breakdown），
   如实记录，没有声称「全站直方图都是热力图」。
+
+## 第一百四十一批：Metrics Browser 预览卡的 _bucket 热力图口径
+
+### 起因
+
+上一批在「本批边界」里如实写了：MetricsBrowser 预览 sparkline、Dashboard 面板与
+Query 视图对 bucket 指标仍是折线口径。按用户对「严苛」与「一致口径」的要求，
+本批先用真实 Grafana 页面核对这条边界到底是不是缺口，再决定改不改。
+
+- Grafana 12.2.0 + Metrics Drilldown 1.0.34 的**指标列表**（All metrics）：
+  普通指标卡是 avg 折线 + `avg` 图例；`duration_bucket`、
+  `http_server_request_duration_bucket` 这些 `_bucket` 指标卡是
+  **le × 时间热力图 + 色阶图例**（`0.00306 → 0.250`、`0.0167 → 0.500`），
+  Y 轴是 `le` 桶（`0.0/0.01/0.05/0.5/5/10` 或 `0.0/50/400/7000/40000`）。
+  证据 `/tmp/grafana-shots/b146-list.{png,json}`、
+  `b146-bucket-card.png`、`/tmp/b146-grafana-list.mjs`、
+  `/tmp/b146-grafana-bucket-card.mjs`。
+- 我们 140 批：`?tab=browser&browserQ=_bucket` 的 13 张卡全是
+  `MetricSparkline` 累计计数折线 + `avg: …` 页脚，把直方图指标和
+  `go_goroutines` 这类 gauge 画成同一种东西。上一批只改了 Breakdown，
+  所以「Select 前一条 avg 折线、Select 后一张热力图」仍是语义混用。
+- 顺手发现 `MetricsBrowser.tsx` 文件头注释还写着「Select 把指标送进
+  Dashboard 面板」（138 批之后已经改成 Breakdown），属于文档与代码不一致。
+
+### 改动
+
+只改前端预览呈现与共用口径，不新增后端 API、不动 Tempo 兼容端点、
+不改 Dashboard / Query 视图：
+
+- 新增 `utils/heatmapOption.ts`：`buildHeatmapOption` 成为 ECharts 热力图
+  option 的**唯一实现**（含组件按需注册、category X 轴让格子有宽度、
+  `inverse` 的 le Y 轴、零值传 `null` 不绘制、最小正值色阶下限、
+  `HEATMAP_COLORS` 连续色阶、tooltip 的 HTML 转义）。
+  `BucketHeatmap`（Breakdown 顶图）与新的预览卡共用，避免两张页面
+  各写一套色阶/速率口径；`compact` 参数只给小卡用更稀疏的刻度与网格线。
+- 新增 `components/MetricBucketPreview.tsx`：138px 高的
+  le × 时间热力图 + 蓝→青→绿→黄→红色阶（min/max 数值），
+  canvas `role="img"` 中文说明、色阶 `role="img"`、
+  `data-buckets/cells/nonzero/min/max`，与 Grafana 预览卡形态一致。
+- `MetricsBrowser.tsx`：`name.endsWith('_bucket')` 的卡片用
+  `MetricBucketPreview` + `直方图热力图 · N 条序列` 的 `role="status"` 页脚，
+  **不再显示 `avg` 身份点/avg 数值**；普通指标仍是
+  `MetricSparkline` + 稳定身份色点 + avg 页脚。
+  「只看指标名」判定：即使当前 app/筛选下 No data，`_bucket` 卡也不退化成
+  avg 折线口径（Grafana 的 _bucket 预览固定是热力图）。
+  文件头注释同步到 138 批后的 Select → Breakdown 口径。
+- 1 个新 Playwright 用例（268 个 `test(` 声明）覆盖 bucket 预览热力图/色阶、
+  No data 的 bucket 卡仍是热力图口径、普通指标仍是 avg 曲线，深浅 × 390/1600；
+  新增 `BROWSER_PREVIEW_STATE`、`mockMetricsBrowserBucket`
+  （4 个 le × 2 个 service_name + 一个无数据 `empty_bucket` + `go_goroutines`）。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b146-real.mjs`，深浅 × 1600，真实数据）：**8/8**。
+  搜 `_bucket` 得到 13 张卡，有数据的 `http_server_request_body_size_bucket`
+  是 16 个 le 桶、约 350/3790 个有色格子、色阶 `0.067 → 1.400 /s`，
+  `http_server_request_duration_bucket` 15 桶、
+  `otelcol_processor_batch_batch_send_size_bytes_bucket` 40 桶；
+  这些卡 0 条 sparkline、0 个 avg 身份点；搜 `go_goroutines` 仍是
+  `MetricSparkline` + `avg: 108.27`；点 Select 后 Breakdown 仍是
+  热力图且热力图之外 0 个 canvas。
+  截图 `b146-browser-{light,dark}.png` 肉眼看：小卡热力图与色阶排布、
+  No data 卡、深浅主题与普通指标卡协调。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **291/291**。
+- 自建护栏 `/tmp/b146-verify.mjs` **280/280**：
+  10 个模式 × 深浅 × 390/1600 = 40 态
+  （`bucket/rows/line/all/bucketfilter/loading/error/empty/select/breakdown`），
+  断言覆盖基线语义/AA/几何、预览网格与工具栏、
+  `_bucket` 预览热力图与色阶、无数据 bucket 不退化成 avg、
+  普通指标仍是 avg 曲线、筛选/错误/加载/空态口径、
+  Select 进入 Breakdown 仍是热力图。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、`wide=0`、页面异常 0。
+- 68 个护栏（67 个既有 + 本批）在最终正向构建上串行跑完，
+  合计 **7773/7774**（唯一缺口 b82 `/logs` 节点抖动，既有），
+  核对每个完整 `SUMMARY` 后才开始扰动；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `561300c4…`、入口
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…`、懒块 `MetricsPage-DPW_eVmL.js` `8e99ce47…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 140 批实现
+（新增的 2 个文件移走；保留新用例与更新后的辅助），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 140 批正向字节完全一致：
+
+- 扰动入口 HTML `f25af1ca…`、入口 `index-DXmcv8Fi.js`
+  `6f6bc356…`、`index-B5J6IXkE.css` `244f3f61…`、
+  `MetricsPage-DUeM0G-I.js` `12d66799…`；17 个 `dist/assets`
+  文件与 Ingress sha256 逐一相等，Ingress 200。
+- 最终版护栏在扰动版复跑 **236/280（44 FAIL，有完整 SUMMARY）**：
+  28 项 `无数据 _bucket 不退化成 avg`、16 项 `_bucket 预览热力图与色阶`。
+  236 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **1 failed / 9 passed**：红的正是新增的
+  「Metrics Browser _bucket 预览热力图与普通指标曲线分流」
+  （`expect.poll(heat?.canvas)` 等不到小卡热力图），其余 9 例
+  含 140 批的热力图/收窄板/跨应用用例全绿。
+- 恢复后严格重建/重新部署，入口 HTML `561300c4…`、
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…` 与 17 个资源 sha256 全部与正向一致。
+- 恢复后护栏 **280/280**、真实 Ingress **8/8**、定向 10 例
+  **10 passed**、干净全量 Playwright **291/291**，Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版有 JS 语法错：`bucket?.heat? (` 被解析成可选链而非三元，
+  改写成显式的 `heatOk` 变量后才有完整 SUMMARY；随后 **276/280**，
+  4 项假失败是 `loading` 模式下无数据 bucket 卡显示「加载中…」而非
+  「No data」，护栏口径补上 loading 后 **280/280**，产品断言未放宽。
+- 真实探针首版用 `browserQ=_bucket` 搜出来全是 bucket 指标，
+  却在那里断言「普通指标仍是折线」，`others=[]` 导致 2 项假失败；
+  另用 `browserQ=go_goroutines` 取真实有数据的普通指标后 **8/8**。
+  第一次换成无搜索的全量页时，前 12 个指标在 collector-self 下都 No data
+  （`/tmp/b146-debug.mjs` 证据），所以选了确实有数据的 `go_goroutines`。
+- 首版 `isBucket` 判定要求「序列里出现 le」，导致 No data 的
+  `duration_bucket` 卡仍显示 `avg` 页脚——这是真实的一致性问题，
+  产品改为按指标名判定，不是改断言回避。
+- `buildHeatmapOption` 抽取时 `BucketHeatmap.tsx` 留下两个未使用的
+  `axisColor`/`axisLine`，`tsc` 抓到后删除；统一实现没有改变
+  Breakdown 顶图已验证的色阶、le 轴方向与零值口径。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host 0B、minikube builder 缓存回收 10.21GB）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次把 Metrics Browser 的 `_bucket` 预览卡与 Breakdown 顶图收敛到
+  同一份热力图口径；Dashboard 面板、Query 视图对 bucket 指标仍是
+  既有折线口径，Related metrics / Related logs、`ctrl+k`、查询历史、
+  Split、时间平移与缩放、原生 `histogram_quantile` 分位数切换仍明确未做。
+  没有把它们伪装成已实现。

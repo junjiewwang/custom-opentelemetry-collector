@@ -12747,3 +12747,103 @@ test('Metrics _bucket 指标热力图与数值表', async ({ page }) => {
     }
   }
 });
+
+/** Metrics Browser 预览卡：_bucket 指标是热力图 + 色阶，普通指标仍是 avg 曲线。 */
+const BROWSER_PREVIEW_STATE = () => {
+  const cards = [...document.querySelectorAll('[data-slot="metrics-browser-card"]')];
+  return { sw: document.documentElement.scrollWidth,
+    cards: cards.map(c => {
+      const heat = c.querySelector('[data-slot="metric-bucket-preview"]');
+      return { metric: c.getAttribute('data-metric'),
+        sparkline: c.querySelectorAll('[data-slot="metric-sparkline"]').length,
+        heat: heat ? {
+          buckets: heat.getAttribute('data-buckets'), cells: heat.getAttribute('data-cells'),
+          nonzero: heat.getAttribute('data-nonzero'), min: heat.getAttribute('data-min'),
+          max: heat.getAttribute('data-max'), canvas: heat.querySelectorAll('canvas').length,
+          img: c.querySelector('[data-slot="metric-bucket-preview-canvas"]')?.getAttribute('aria-label'),
+          scale: c.querySelector('[data-slot="metric-bucket-preview-scale"]')?.getAttribute('aria-label'),
+        } : null,
+        footer: c.querySelector('[data-slot="metrics-browser-bucket-footer"]')?.textContent?.trim() || null,
+        avgDot: !!c.querySelector('[data-slot="metrics-browser-avg-dot"]'),
+        status: c.querySelector('[data-slot="metrics-browser-preview"] [role="status"]')?.textContent?.trim() || null,
+      };
+    }) };
+};
+
+async function mockMetricsBrowserBucket(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-bucket","name":"bucket-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["active_requests","empty_bucket","go_goroutines","http_server_request_body_size_bucket"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["alpha"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url()), metric = u.searchParams.get('metric') || '';
+    const now = Date.now(), times = [now - 60000, now - 45000, now - 30000, now - 15000, now];
+    const data: object[] = [];
+    if (metric === 'http_server_request_body_size_bucket') {
+      for (const le of ['5', '10', '50', '+Inf']) for (const svc of ['alpha', 'beta']) {
+        const vals = le === '+Inf' ? [0, 10, 20, 30, 40] : le === '50' ? [0, 0, 5, 5, 10] : [0, 0, 0, 0, 0];
+        data.push({ metric, labels: { __name__: metric, le, service_name: svc },
+          values: vals.map((v, i) => ({ timeUnixMilli: String(times[i]), value: v })) });
+      }
+    } else if (metric === 'go_goroutines') {
+      data.push({ metric, labels: { __name__: metric, service_name: 'alpha' },
+        values: [10, 11, 12, 13, 14].map((v, i) => ({ timeUnixMilli: String(times[i]), value: v })) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+}
+
+test('Metrics Browser _bucket 预览热力图与普通指标曲线分流', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBrowserBucket(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&app_id=app-bucket&browserQ=_bucket');
+      await expect.poll(async () => (await page.evaluate(BROWSER_PREVIEW_STATE)).cards.length,
+        { timeout: 10_000 }).toBe(2);
+      await expect.poll(async () => (await page.evaluate(BROWSER_PREVIEW_STATE))
+        .cards.find(c => c.metric === 'http_server_request_body_size_bucket')?.heat?.canvas,
+        { timeout: 10_000 }).toBe(1);
+      let s = await page.evaluate(BROWSER_PREVIEW_STATE);
+      const heat = s.cards.find(c => c.metric === 'http_server_request_body_size_bucket');
+      expect(heat?.sparkline).toBe(0);
+      expect(heat?.avgDot).toBe(false);
+      expect(heat?.heat?.buckets).toBe('4');
+      expect(heat?.heat?.cells).toBe('16');
+      expect(Number(heat?.heat?.nonzero)).toBeGreaterThan(0);
+      expect(Number(heat?.heat?.min)).toBeGreaterThan(0);
+      expect(heat?.heat?.img).toContain('直方图热力图');
+      expect(heat?.heat?.scale).toContain('色阶');
+      expect(heat?.footer).toContain('直方图热力图');
+      // 没有数据的 _bucket 指标也不能退化成 avg 折线口径
+      const empty = s.cards.find(c => c.metric === 'empty_bucket');
+      expect(empty?.sparkline).toBe(0);
+      expect(empty?.heat).toBe(null);
+      expect(empty?.status).toContain('No data');
+      expect(empty?.footer).toContain('直方图热力图');
+      expect(empty?.avgDot).toBe(false);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      // 普通指标仍是 avg 曲线 + 身份色点
+      await page.goto('/ui/metrics?tab=browser&app_id=app-bucket&browserQ=go_goroutines');
+      await expect.poll(async () => {
+        s = await page.evaluate(BROWSER_PREVIEW_STATE);
+        return s.cards.find(c => c.metric === 'go_goroutines')?.sparkline;
+      }, { timeout: 10_000 }).toBe(1);
+      const line = s.cards.find(c => c.metric === 'go_goroutines');
+      expect(line?.heat).toBe(null);
+      expect(line?.avgDot).toBe(true);
+      expect(line?.footer).toBe(null);
+      expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
