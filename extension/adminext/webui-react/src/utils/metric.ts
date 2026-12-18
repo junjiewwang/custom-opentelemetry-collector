@@ -134,6 +134,36 @@ export function parseCustomRange(value: string): { start: number; end: number } 
 }
 
 /**
+ * 把预设或绝对范围解析成 [start, end]（毫秒）。预设以 now 为右端点，
+ * 与 Grafana 的 from=now-1h&to=now 口径一致；不在这里做步长对齐，
+ * 对齐由 useTimeRange.getParams 负责，URL 里的时间保持用户可见的整点语义。
+ */
+export function resolveTimeWindow(value: string, now = Date.now()): { start: number; end: number } {
+  const custom = parseCustomRange(value);
+  if (custom) return custom;
+  const seconds = timeRangeMs(value) / 1000;
+  return { start: now - seconds * 1000, end: now };
+}
+
+/**
+ * 时间平移：后退/前进半个窗口，并把相对预设固化成绝对范围写回 URL。
+ * Grafana 12 的 Move time range backwards/forwards 就是半窗平移，
+ * 实测 now-30m..now 点一次后退得到 [now-45m, now-15m]。
+ */
+export function shiftTimeRange(value: string, direction: -1 | 1, now = Date.now()): string {
+  const { start, end } = resolveTimeWindow(value, now);
+  const half = Math.floor((end - start) / 2);
+  return encodeCustomRange(start + direction * half, end + direction * half);
+}
+
+/** 时间缩放：围绕当前窗口中点各扩半个窗口，即窗口宽度翻倍。 */
+export function zoomOutTimeRange(value: string, now = Date.now()): string {
+  const { start, end } = resolveTimeWindow(value, now);
+  const half = Math.floor((end - start) / 2);
+  return encodeCustomRange(start - half, end + half);
+}
+
+/**
  * 图表颜色调色板。
  */
 export const CHART_COLORS = [

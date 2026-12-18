@@ -14,6 +14,9 @@ import TimeRangeControl from '@/components/TimeRangeControl';
 import { REFRESH_OPTIONS } from '@/features/metrics/hooks/useAutoRefresh';
 import type { RefreshInterval } from '@/features/metrics/hooks/useAutoRefresh';
 import { cn } from '@/lib/utils';
+import { shiftTimeRange, zoomOutTimeRange } from '@/utils/metric';
+
+const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
 
 export interface PageTimeControlsProps {
   value: string;
@@ -38,6 +41,24 @@ export function PageTimeControls({
       {leading}
       <div className="w-full min-w-0 md:w-56 md:flex-shrink-0">
         <TimeRangeControl value={value} onChange={onChange} />
+      </div>
+      <div className="flex flex-shrink-0 items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
+        role="group" aria-label="时间范围平移与缩放" data-slot="page-time-nav">
+        <button type="button" data-slot="page-time-back" onClick={() => onChange(shiftTimeRange(value, -1))}
+          title="时间范围后退半窗" aria-label="时间范围后退半窗"
+          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          <i aria-hidden="true" className="fas fa-chevron-left text-[10px]" />
+        </button>
+        <button type="button" data-slot="page-time-forward" onClick={() => onChange(shiftTimeRange(value, 1))}
+          title="时间范围前进半窗" aria-label="时间范围前进半窗"
+          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          <i aria-hidden="true" className="fas fa-chevron-right text-[10px]" />
+        </button>
+        <button type="button" data-slot="page-time-zoom" onClick={() => onChange(zoomOutTimeRange(value))}
+          title="时间范围放大一倍" aria-label="时间范围放大一倍"
+          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          <i aria-hidden="true" className="fas fa-search-minus text-[10px]" />
+        </button>
       </div>
       {onRefreshIntervalChange && (
         <div className="flex items-center gap-1.5 flex-shrink-0">

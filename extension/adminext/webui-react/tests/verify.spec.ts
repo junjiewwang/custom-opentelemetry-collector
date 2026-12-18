@@ -919,13 +919,16 @@ test('统一右上角时间控件：三页同形态且 Metrics 切范围写回 r
     // 顺序固定：时间选择器 → 自动刷新 → 刷新按钮
     const order = await group.evaluate(el => [...el.children].map(c => {
       if (c.querySelector('[data-slot="time-range-control"]')) return 'time';
+      if (c.getAttribute('data-slot') === 'page-time-nav') return 'nav';
       if (c.querySelector('select[aria-label="自动刷新间隔"]')) return 'auto';
       if (c.getAttribute('title') === 'Refresh' || c.querySelector('[title="Refresh"]')) return 'refresh';
       return 'other';
     }));
-    // 允许 leading 辅助项（App 选择 + Logs 的结果计数）在前，末尾顺序必须固定
-    expect(order.length, `${path} 控件数量`).toBeLessThanOrEqual(5);
-    expect(order.slice(-3), `${path} 控件顺序`).toEqual(['time', 'auto', 'refresh']);
+    // 允许 leading 辅助项（App 选择 + Logs 的结果计数）在前，末尾顺序必须固定：
+    // 时间选择器 → 平移/缩放组 → 自动刷新 → 刷新按钮
+    expect(order.length, `${path} 控件数量`).toBeLessThanOrEqual(6);
+    expect(order.slice(-4), `${path} 控件顺序`).toEqual(['time', 'nav', 'auto', 'refresh']);
+    await expect(group.locator('[data-slot="page-time-nav"]'), `${path} 平移缩放组`).toBeVisible();
     await expect(group.locator('[data-slot="time-range-control"]')).toBeVisible();
     const box = await group.boundingBox();
     expect(box!.x).toBeGreaterThan(200); // 位于右上操作区，不在表单网格里
@@ -12844,6 +12847,66 @@ test('Metrics Browser _bucket 预览热力图与普通指标曲线分流', async
       expect(line?.avgDot).toBe(true);
       expect(line?.footer).toBe(null);
       expect(s.sw).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+/** Grafana 式时间平移/缩放：半窗移动、中点翻倍、URL 固化绝对范围。 */
+const TIME_NAV_STATE = () => {
+  const nav = document.querySelector('[data-slot="page-time-nav"]');
+  const range = new URL(location.href).searchParams.get('range') || '';
+  const m = range.match(/^custom_(\d+)_(\d+)$/);
+  return { url: location.href.slice(0, 260), range,
+    win: m ? { start: +m[1], end: +m[2], len: (+m[2] - +m[1]) / 60000 } : null,
+    label: document.querySelector('[data-slot="time-range-control"]')?.textContent?.trim() || '',
+    nav: nav ? { role: nav.getAttribute('role'), label: nav.getAttribute('aria-label'),
+      buttons: [...nav.querySelectorAll('button')].map(e => ({ slot: e.getAttribute('data-slot'),
+        aria: e.getAttribute('aria-label'), title: e.getAttribute('title'),
+        ring: e.className.includes('focus-visible:ring-primary-500'),
+        icon: e.querySelector('i')?.getAttribute('aria-hidden') })) } : null,
+  };
+};
+
+test('共享时间范围平移与缩放按半窗口径写回 URL', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?range=1h');
+      await page.waitForSelector('[data-slot="page-time-nav"]', { timeout: 15_000 });
+      let s = await page.evaluate(TIME_NAV_STATE);
+      expect(s.nav?.role).toBe('group');
+      expect(s.nav?.label).toBe('时间范围平移与缩放');
+      expect(s.nav?.buttons.map(b => b.slot)).toEqual(['page-time-back', 'page-time-forward', 'page-time-zoom']);
+      expect(s.nav?.buttons.every(b => b.ring && b.icon === 'true' && b.aria && b.title)).toBe(true);
+      const t0 = Date.now();
+      await page.locator('[data-slot="page-time-back"]').click();
+      await expect(page).toHaveURL(/range=custom_/);
+      let back = await page.evaluate(TIME_NAV_STATE);
+      expect(back.win?.len).toBeCloseTo(60, 1);
+      expect(back.win?.end).toBeLessThanOrEqual(t0 - 29 * 60000);
+      expect(back.win?.end).toBeGreaterThanOrEqual(t0 - 31 * 60000);
+      expect(back.label).toContain('→');
+      await page.locator('[data-slot="page-time-back"]').click();
+      await expect.poll(async () => (await page.evaluate(TIME_NAV_STATE)).win?.end,
+        { timeout: 5_000 }).toBeLessThan(back.win!.end - 29 * 60000);
+      await page.locator('[data-slot="page-time-forward"]').click();
+      const fwd = await page.evaluate(TIME_NAV_STATE);
+      expect(fwd.win?.end).toBeGreaterThan(back.win!.end - 6000);
+      expect(fwd.win?.end).toBeLessThan(back.win!.end + 6000);
+      await page.locator('[data-slot="page-time-zoom"]').click();
+      const zoom = await page.evaluate(TIME_NAV_STATE);
+      expect(zoom.win?.len).toBeCloseTo(120, 1);
+      expect(Math.abs((zoom.win!.start + zoom.win!.end) / 2 - (fwd.win!.start + fwd.win!.end) / 2))
+        .toBeLessThan(6000);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      for (const path of ['/ui/dashboard', '/ui/traces', '/ui/logs']) {
+        await page.goto(path);
+        await expect(page.locator('[data-slot="page-time-nav"]')).toBeVisible();
+        expect((await page.evaluate(TIME_NAV_STATE)).nav?.buttons).toHaveLength(3);
+      }
     }
   }
 });

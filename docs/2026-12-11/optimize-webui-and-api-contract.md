@@ -12564,3 +12564,146 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   既有折线口径，Related metrics / Related logs、`ctrl+k`、查询历史、
   Split、时间平移与缩放、原生 `histogram_quantile` 分位数切换仍明确未做。
   没有把它们伪装成已实现。
+
+## 第一百四十二批：共享时间范围平移箭头与缩放（Grafana 口径）
+
+### 起因
+
+前几批反复把「时间平移箭头与缩放」写进「本批边界」。本批用真实
+Grafana 12.2.0 页面把语义探清楚后补齐这个核心交互，而不是继续只做
+ARIA/配色细节：
+
+- Grafana 顶栏在时间选择器与刷新按钮之间有
+  `Move time range backwards` / `Move time range forwards` /
+  `Zoom out time range`（证据 `/tmp/b144-grafana-adhoc.mjs` 的按钮清单），
+  我们页头只有时间选择器 + 自动刷新 + 手动刷新。
+- **真实点击口径**（`/tmp/b147-grafana-time.mjs`、`/tmp/b147-grafana-one.mjs`）：
+  `now-30m..now` 点一次后退得到 `[now-45m, now-15m]`（半窗平移并把相对
+  范围固化成绝对 `from/to`）；再后退仍是半窗；前进半窗回原位；
+  `Zoom out` 围绕当前窗口中点各扩半个窗口（窗口宽度翻倍），
+  URL 从相对变成绝对时间。三个按钮都不 disabled。
+- 我们 `useTimeRange` 已经支持 `custom_<startMs>_<endMs>` 绝对范围写 URL，
+  `TimeRangeControl` 也能把绝对范围显示成 `日期 时间 → 时间`，
+  所以缺的只是把这套语义接到共享页头操作区；无需新增后端接口、
+  不动 Tempo 兼容端点。
+
+### 改动
+
+- `utils/metric.ts` 增 `resolveTimeWindow`（预设以 now 为右端点、
+  自定义解析绝对起止）、`shiftTimeRange(value, ±1)`（半窗平移并固化成
+  绝对范围）、`zoomOutTimeRange(value)`（围绕中点各扩半窗）。
+  纯函数、可注入 `now`；不在这里做步长对齐，对齐仍由
+  `useTimeRange.getParams` 负责，URL 时间保持用户可见语义。
+- `components/PageTimeControls.tsx`：时间选择器右侧新增
+  `role="group" aria-label="时间范围平移与缩放"` 的三按钮组
+  （`page-time-back` / `page-time-forward` / `page-time-zoom`），
+  各有中文 `aria-label` 与 `title`、`aria-hidden` 装饰图标、
+  `focus-visible:ring-primary-500` 焦点环；`onChange` 复用各页已有的
+  时间范围写入路径，四个页面（Metrics / Dashboard / Traces / Logs）
+  共用同一组控件与同一套语义。
+- 1 个新 Playwright 用例（269 个 `test(` 声明）覆盖半窗后退/再后退、
+  前进复原、中点翻倍、URL 固化绝对范围、标签变绝对时间、
+  键盘焦点环/分组语义与其它三页复用，深浅 × 390/1600；
+  新增 `TIME_NAV_STATE`。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b147-real.mjs`，深浅 × 1600）：**20/20**。
+  `range=1h` 点后退得到 60 分钟绝对窗且右端点约为 now-30m、
+  再后退右端点再退 30m、前进复原、缩放后 120 分钟且中点不变；
+  时间选择器标签从「近 1 小时」变成 `2026-12-18 11:19 → 12:19`；
+  `/ui/dashboard`、`/ui/traces`、`/ui/logs`、`/ui/metrics?tab=query`
+  都有同样的三按钮组。截图 `b147-timenav-{390,1600}-{light,dark}.png`
+  肉眼看：1600px 位于时间选择器与自动刷新之间、390px 自成一行不挤压。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **292/292**。
+- 自建护栏 `/tmp/b147-verify.mjs` **192/192**：
+  4 个页面 × 深浅 × 390/1600 × `initial/back/zoom` = 48 态，
+  断言覆盖基线语义/AA/几何、平移缩放分组语义、
+  时间范围口径与播报、既有刷新能力仍在。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 69 个护栏（68 个既有 + 本批）在最终正向构建上串行跑完，
+  合计 **7964/7966**（b82 既有 `/logs` 抖动 2/3，
+  b95 在并发 e2e 下 6/7，均如实保留），
+  核对每个完整 `SUMMARY` 后才开始扰动；
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `d70e585c…`、入口
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…`、懒块 `MetricsPage-DoVSZXWO.js` `03e892f4…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 141 批实现
+（保留新用例与更新后的既有顺序断言口径），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 141 批正向字节完全一致：
+
+- 扰动入口 HTML `561300c4…`、入口 `index-DXmcv8Fi.js`
+  `6f6bc356…`、`MetricsPage-DPW_eVmL.js` `8e99ce47…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200。
+- 最终版护栏在扰动版复跑 **88/192（104 FAIL，有完整 SUMMARY）**：
+  48 项 `基线语义/AA/几何`、48 项 `平移缩放分组语义`、
+  8 项 `时间范围口径与播报`。88 项 PASS 都是扰动版本来就满足的
+  既有能力，未当作修复证据。
+- 定向 e2e **1 failed**：新增的
+  「共享时间范围平移与缩放按半窗口径写回 URL」在
+  `waitForSelector('[data-slot="page-time-nav"]')` 处超时，
+  说明扰动版确实没有这组控件。
+- 恢复后严格重建/重新部署，入口 HTML `d70e585c…`、
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-B5J6IXkE.css`
+  `244f3f61…` 与 17 个资源 sha256 全部与正向一致。
+- 恢复后护栏 **192/192**、定向 3 例 **3 passed**、
+  干净全量 Playwright **292/292**，Ingress 200、pod 就绪。
+- 镜像构建遇到一次 Docker Hub `golang:1.25-bookworm` 的
+  `429 Too Many Requests`，当次没有 `Built`，如实重试后
+  第二次 `Built` 才继续删 pod；没有把失败构建写成成功。
+  本批正向/扰动/恢复最终均为标准 `make MINIKUBE=1 docker-build`。
+
+### 如实记录的工具自查
+
+- 护栏首版 **186/192**：把 `text-primary-500` 自动刷新旋转图标
+  （非文本 3:1 口径，实测 3.52）算进文本 4.5 的 `bad`，
+  6 个浅色 Dashboard 态假失败；图标单独按 3:1 `iconBad` 判定后
+  **192/192**，产品断言未放宽（`/tmp/b147-bad.mjs` 定位到具体元素）。
+- 真实探针首版取时间选择器标签用了
+  `[data-slot="time-range-control"] button`，该槽是容器而非按钮，
+  label 恒空导致 2 项假失败；改为取容器文本后 **20/20**。
+- Grafana 语义首版只看见「第一次后退 URL 变成绝对时间」，
+  一度以为只是固化而不平移；用 `now-30m` 重测并记录点击时刻的
+  wall clock，才确认是半窗平移（`/tmp/b147-grafana-one.mjs`）。
+  没有凭印象写实现。
+- `utils/metric.ts` 首版编辑误删了 `parseCustomRange` 的首行守卫，
+  另一次把 `timeRangeMs` 的毫秒返回值又除了一次并传错 fallback；
+  都由 `npx tsc --noEmit` 与真实 URL 时长断言抓出并修正。
+- 全量 e2e 首跑 **291 passed / 1 failed**：既有
+  「统一右上角时间控件：三页同形态」断言末尾三项是
+  `['time','auto','refresh']`，新增平移组后变成四项；
+  按新形态更新为 `['time','nav','auto','refresh']` 并把
+  控件数量上限从 5 调到 6，复跑全量 **292/292**。
+- 负向护栏首版在扰动版 `waitFor` 不存在的 `page-time-nav`
+  直接崩溃、没有 SUMMARY；补 3s 超时 + `catch` 后才有
+  完整的 **88/192**，并用同一版脚本在正向构建复跑 **192/192**。
+- 恢复阶段一次从错误 cwd 运行 `npm run test:e2e`
+  报 `No tests found`、另一次 `cd dist/assets` 失败，
+  都从正确目录重跑，没有把失败命令的结果算作证据。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host 0B、minikube builder 缓存回收 7.899GB）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次把共享时间平移/缩放打磨到位；Logs 页的 `range` 仍由既有
+  `doSearch` 写入 URL（该页时间控件只改状态并触发一次查询），
+  本批没有改 Logs 的查询/URL 时序，避免影响原有 Tempo 兼容查询。
+- 与 Grafana 对照后仍**明确未做**：Related metrics / Related logs
+  页签、命令面板 `ctrl+k`、查询历史、Split、
+  原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
+  视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。
