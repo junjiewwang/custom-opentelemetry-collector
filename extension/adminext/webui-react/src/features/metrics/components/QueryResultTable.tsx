@@ -16,27 +16,30 @@ export function QueryResultTable({ series, loading = false }: { series: ChartSer
     return (
       <div style={{ height: HEIGHT }} data-slot="metric-query-table" className="bg-canvas rounded-lg"
         role="status" aria-live="polite">
-        <EmptyState icon="fas fa-spinner fa-spin" iconColor="text-blue-300" iconBg="bg-blue-50"
+        <EmptyState icon="fas fa-spinner fa-spin" iconColor="text-primary-700 dark:text-primary-200" iconBg="bg-primary-50 dark:bg-primary-900/40"
           title="Loading..." size="sm" />
       </div>
     );
   }
   if (stats.length === 0) {
     return (
-      <div style={{ height: HEIGHT }} data-slot="metric-query-table" className="bg-canvas rounded-lg">
+      <div style={{ height: HEIGHT }} data-slot="metric-query-table" className="bg-canvas rounded-lg"
+        role="status">
         <EmptyState icon="fas fa-chart-line" title="No data" size="sm" />
       </div>
     );
   }
 
   return (
-    <div style={{ height: HEIGHT }} className="overflow-auto bg-canvas rounded-lg" data-slot="metric-query-table">
+    <div style={{ height: HEIGHT }} className="overflow-auto bg-canvas rounded-lg" data-slot="metric-query-table"
+      role="region" aria-label="指标序列统计表">
       <table className="w-full text-xs">
+        <caption className="sr-only">指标序列统计：min/max/avg/last</caption>
         <thead className="sticky top-0 bg-surface">
           <tr className="border-b border-line text-ink-muted">
-            <th className="px-3 py-2 text-left font-medium">Series</th>
+            <th scope="col" className="px-3 py-2 text-left font-medium">Series</th>
             {(['min', 'max', 'avg', 'last'] as const).map(k => (
-              <th key={k} className="px-3 py-2 text-right font-medium">{k}</th>
+              <th key={k} scope="col" className="px-3 py-2 text-right font-medium">{k}</th>
             ))}
           </tr>
         </thead>

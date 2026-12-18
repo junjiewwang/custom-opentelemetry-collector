@@ -11768,3 +11768,181 @@ test('Metrics Query 空筛选提示与失败态重试的语义色和键盘环', 
     }
   }
 });
+
+/** Format=Table 状态：滚动区语义、表头作用域、语义色与播报。 */
+const TABLE_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-query-table"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const cls = (e: Element | null) => (e?.className || '').toString();
+  const table = root.querySelector('table'), thead = table?.querySelector('thead');
+  const ths = [...(table?.querySelectorAll('th') || [])];
+  const rows = [...(table?.querySelectorAll('tbody tr') || [])];
+  const icon = root.querySelector('i');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  const box = (e: Element | null) => { const r = e?.getBoundingClientRect();
+    return r ? { l: Math.round(r.left), r: Math.round(r.right), h: Math.round(r.height) } : null; };
+  return { sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    root: { role: root.getAttribute('role'), label: root.getAttribute('aria-label'),
+      live: root.getAttribute('aria-live'), busy: root.getAttribute('aria-busy'),
+      overflow: getComputedStyle(root).overflow, scrollH: root.scrollHeight, clientH: root.clientHeight,
+      rect: box(root) },
+    table: table ? { caption: table.querySelector('caption')?.textContent?.trim() || null, rect: box(table) } : null,
+    thead: thead ? { position: getComputedStyle(thead).position, bg: getComputedStyle(thead).backgroundColor,
+      rect: box(thead) } : null,
+    ths: ths.map(e => ({ t: e.textContent?.trim(), scope: e.getAttribute('scope'), ratio: ratio(e) })),
+    rows: rows.map(r => ({ cells: [...r.querySelectorAll('td')].map(e => ({ t: e.textContent?.trim(),
+      title: e.getAttribute('title'), cls: cls(e), ratio: ratio(e) })) })),
+    icon: icon ? { cls: cls(icon), hidden: icon.getAttribute('aria-hidden'), ratio: ratio(icon),
+      boxCls: cls(icon.parentElement) } : null,
+    status: { role: root.closest('[role="status"]')?.getAttribute('role') || null,
+      t: root.closest('[role="status"]')?.textContent?.trim().slice(0, 40) || null },
+    statuses: document.querySelectorAll('[role="status"]').length };
+};
+
+/** Format=Table 受控接口；可指定序列数、空结果，或仅延迟第二次取数。 */
+async function mockMetricsTable(page: Page,
+  opts: { count?: number; empty?: boolean; delayRefresh?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["svc-a"]}' }));
+  let req = 0;
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    req += 1;
+    if (opts.delayRefresh && req === 2) await new Promise(r => setTimeout(r, 2600));
+    if (opts.empty) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    const u = new URL(route.request().url()), now = Date.now(), n = opts.count ?? 1;
+    const metric = u.searchParams.get('metric') || 'go_goroutines';
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data:
+      Array.from({ length: n }, (_, i) => ({ metric: metric + (i ? '-' + i : ''),
+        labels: { __name__: metric }, values: [{ timeUnixMilli: String(now - 60000), value: 5 + i },
+          { timeUnixMilli: String(now), value: 9 + i }] })) }) });
+  });
+}
+
+/** 滚动区可访问名、表头作用域与达 AA 的表头/单元格。 */
+test('Metrics Query Table 滚动区语义、表头作用域与 AA', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsTable(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&format=table');
+      await expect.poll(async () => (await page.evaluate(TABLE_STATE)).table?.caption,
+        { timeout: 15_000 }).toBe('指标序列统计：min/max/avg/last');
+      const s = await page.evaluate(TABLE_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.root?.role).toBe('region');
+      expect(s.root?.label).toBe('指标序列统计表');
+      expect(s.root?.overflow).toBe('auto');
+      expect(s.thead?.position).toBe('sticky');
+      expect(s.thead?.bg).not.toMatch(/transparent|rgba\([^)]*,\s*0\)/);
+      expect(s.ths.map(t => t.t)).toEqual(['Series', 'min', 'max', 'avg', 'last']);
+      expect(s.ths.every(t => t.scope === 'col' && (t.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.rows.length).toBe(1);
+      expect(s.rows[0]?.cells.length).toBe(5);
+      expect(s.rows[0]?.cells.every(c => (c.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.rows[0]?.cells[0]?.title).toBe('go_goroutines');
+      expect(s.root?.rect?.h).toBe(360);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 多序列滚动、固定表头与格式来回切换不退化。 */
+test('Metrics Query Table 多序列滚动与格式切换收敛', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsTable(page, { count: 14 });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&format=table');
+      await expect(page.locator('[data-slot="metric-query-table"] tbody tr')).toHaveCount(14, { timeout: 15_000 });
+      let s = await page.evaluate(TABLE_STATE);
+      expect(s.root?.scrollH).toBeGreaterThan(s.root?.clientH ?? 0);
+      expect(s.thead?.rect?.h).toBe(33);
+      expect(s.ths.every(t => t.scope === 'col')).toBe(true);
+      expect(s.rows.every(r => r.cells.length === 5 && r.cells.every(c => (c.ratio ?? 0) >= 4.5))).toBe(true);
+      expect(s.rows[0]?.cells.slice(1).every(c => c.cls.includes('tabular-nums'))).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.locator('[data-slot="metric-query-format"]').selectOption('timeseries');
+      await expect(page.locator('[data-slot="panel-card"] canvas')).toHaveCount(1, { timeout: 10_000 });
+      await page.locator('[data-slot="metric-query-format"]').selectOption('table');
+      s = await page.evaluate(TABLE_STATE);
+      expect(s.root?.role).toBe('region');
+      expect(s.table?.caption).toBe('指标序列统计：min/max/avg/last');
+      expect(s.rows.length).toBe(14);
+      expect(s.hard).toEqual([]);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 忙碌/空结果播报、装饰图标语义色与 AA。 */
+test('Metrics Query Table 忙碌与空结果播报、语义色收敛', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsTable(page, { delayRefresh: true });
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsTable(page, { delayRefresh: true });
+      await page.goto('/ui/metrics?tab=query&format=table');
+      await expect(page.locator('[data-slot="metric-query-table"] tbody tr')).toHaveCount(1, { timeout: 15_000 });
+      await page.getByRole('button', { name: 'Run Query' }).click();
+      await expect(page.locator('[data-slot="metric-query-table"]')).toHaveAttribute('role', 'status', { timeout: 10_000 });
+      let s = await page.evaluate(TABLE_STATE);
+      expect(s.root?.live).toBe('polite');
+      expect(s.status?.t).toContain('Loading...');
+      expect(s.icon?.hidden).toBe('true');
+      expect(s.icon?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.icon?.cls).toContain('text-primary-700');
+      expect(s.icon?.cls).toContain('dark:text-primary-200');
+      expect(s.icon?.boxCls).toContain('bg-primary-50');
+      expect(s.icon?.boxCls).toContain('dark:bg-primary-900/40');
+      expect(s.hard).toEqual([]);
+      expect(s.rows.length).toBe(0);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsTable(page, { empty: true });
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-query-table"]')).toContainText('No data', { timeout: 15_000 });
+      s = await page.evaluate(TABLE_STATE);
+      expect(s.root?.role).toBe('status');
+      expect(s.status?.t).toBe('No data');
+      expect(s.icon?.hidden).toBe('true');
+      expect(s.icon?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

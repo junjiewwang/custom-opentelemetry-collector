@@ -11487,3 +11487,162 @@ loading/refresh-busy/error/empty-filters`），受控 `query_range`
   时间平移 affordance 都**没有**在本批处理；本批 36 态改动前后
   `wide=0`、页面异常 0、`aria-busy` 8/8、canvas 16/16、Table 4/4、
   6 按钮 AA 下限 4.55 都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十六批：Metrics Query Table 的滚动区语义、表头作用域与语义色收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/features/metrics/components/QueryResultTable.tsx`
+（Format=Table 时的滚动区、表头、加载态与空结果），
+不新增功能、不动统计口径。
+用 `/tmp/b141-audit.mjs` 在真实 Ingress 页面上跑 20 态
+（深浅 × 390/1600 × `chart-idle/table-data/table-multi/
+table-loading/table-empty`），受控 `query_range`
+（1/14 条序列、空结果、二次取数延迟）夹具，
+采集 `role`/可访问名/caption/`scope`、装饰图标、
+最近不透明祖先口径的 AA、滚动与表头几何、语义令牌与页面异常。
+改动前发现：
+
+- 4 个 `table-loading` 态里加载图标是硬编码
+  `text-blue-300` × `bg-blue-50`，实测图标对比 **1.66**
+  （连非文本 3:1 都不达标，20 态常规叶子 AA `bad` 只有这 4 态），
+  且深色态仍用浅色硬编码背景；这是本批唯一真实对比缺陷。
+- 8 个有表格态的滚动容器没有 `role`/可访问名，
+  `<table>` 没有 `<caption>`，5 个 `<th>` 全无 `scope="col"`
+  （共 40 个表头测量点）；屏幕阅读器进滚动区/表头时缺少身份信息。
+- 4 个 `table-empty` 态「No data」容器没有 `role="status"`，
+  而加载态早已有 `role="status" aria-live="polite"`，播报口径不一致。
+- 改动前后 `wide=0`、页面异常 0、表格高度 360、表头 33px、
+  sticky 表头不透明背景、1/14 行统计值、`title` 与 `tabular-nums`、
+  表头 AA 下限 4.76/5.71 均达标；这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `QueryResultTable.tsx` 一个产品文件：
+
+- 加载态图标改 `text-primary-700 dark:text-primary-200`
+  × `bg-primary-50 dark:bg-primary-900/40`（语义色 + 深色变体），
+  不再出现 `text-blue-300` / `bg-blue-50`。
+- 空结果容器补 `role="status"`（status 隐含 polite 播报）。
+- 数据态滚动容器补 `role="region" aria-label="指标序列统计表"`；
+  `<table>` 补 `<caption className="sr-only">指标序列统计：min/max/avg/last</caption>`；
+  5 个 `<th>` 补 `scope="col"`。
+- 没有新增功能/API，也不动 `EmptyState`、`computeSeriesStats`、
+  `PanelCard`、`HEIGHT=360`、sticky 表头、统计列顺序、
+  `title`/`tabular-nums` 与全部 `data-slot`。
+
+测试侧新增 3 个 Playwright 用例（255 个 test 声明）：
+滚动区语义/表头作用域/AA、多序列滚动与格式切换、
+忙碌与空结果播报/语义色；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径；新增 `TABLE_STATE`
+状态提取与 `mockMetricsTable` 夹具（可指定序列数/空/仅延迟第二次取数）。
+
+### 验证证据
+
+- 审计改动前 → 后 20 态：硬编码令牌 4 → 0，
+  常规叶子 AA `bad` 4 → 0；加载图标实测 1.66 → 6.16（浅）/7.29（深）；
+  空结果 status 0 → 4，数据态 region/可访问名 0 → 8，
+  caption 0 → 8，`scope="col"` 表头 0 → 40；
+  20 态 `hard=[]`、`bad=[]`、`faint=0`、`wide=0`、页面异常 0，
+  表格/容器横向 `rect` 逐一比对 **0 处偏移**，
+  1/14 行、360px 高度、33px sticky 表头与滚动行为不变。
+- `/tmp/b141-verify.mjs` 自建护栏 **96/96**：20 组 × 4 项
+  （基线语义/AA/几何、表头与单元格语义、
+  加载/空态播报与语义色、既有能力不退化）
+  + 滚动区可访问名、忙碌不显旧表、空结果播报等模式断言。
+- Ingress 正向部署字节：入口 HTML `38d9626a…`、入口
+  `index-BD3l8EOV.js` `6aa6aa62…`、`index-D1w8ZosA.css`
+  `70699230…`、`vendor-react-DviGa1c3.js` `83d73694…`；
+  17 个 `dist/assets` 文件（含 `MetricsPage-DFIpQ5BQ.js`
+  `1182482a…`、`LogsPage-CusrEDMN.js` `c900a4e5…`、
+  `StorageAdminPage-O3s--NyP.js` `882e398b…`、
+  `TracesPage-BOwcY0Cz.js` `03413eb4…`）与 Ingress sha256 逐一相等，
+  Ingress 200、pod `custom-otlp-collector-86cc5755dd-9st6j` 就绪。
+- 定向 3 例 **3 passed**（17.5s）；干净全量 `npm run test:e2e`
+  **278/278**（15.1m，首跑无抖动）；Go 测试
+  （`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 回归护栏（最终构建上 63 个串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164、138 192/192、139 164/164、140 172/172、141 96/96（合计 4945/4946，唯一缺口是 b82 既有抖动）。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 135 批实现
+（保留新增 3 个用例与 `TABLE_STATE`/`mockMetricsTable`），
+严格重建 + 重新部署；Ingress 抓到扰动入口/CSS/懒块与 135 批字节完全一致：
+
+- 扰动入口 HTML `d58227cf…`、`index-C4Zs9ZF0.js`
+  `50e0aca3…`、`index-F6edXnEg.css` `5672d5b2…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`，
+  与 135 批正向字节相同；4 个页面懒块
+  （`LogsPage-BNkgecjd.js` `ed2b2f2a…`、
+  `MetricsPage-BCBiEgSi.js` `8030c285…`、
+  `StorageAdminPage-Bvc0Bnv2.js` `dba7a61d…`、
+  `TracesPage-DSppLBz-.js` `e5bf7e41…`）sha256 也逐一相等，Ingress 200。
+- 同一口径的 20 态审计在扰动版复跑
+  （`/tmp/b141-audit-negative.json`）与正向
+  `/tmp/b141-audit-after.json` 对照：硬编码令牌 4 → 0、
+  常规叶子 AA `bad` 4 → 0，加载图标 1.66 → 6.16/7.29；
+  region/caption/`scope="col"` 全表头 0 → 8 态（40 个表头），
+  空结果 status 0 → 4，加载图标 AA 16 → 20 态；
+  `wide=0`、页面异常 0、1/14 行统计值、360px 高度、
+  33px sticky 表头与几何 `rect` 0 处偏移不变。
+- 护栏 **60/96（36 FAIL，有完整 SUMMARY）**：
+  8 项 `表头与单元格语义`、8 项 `滚动区可访问名与固定表头`、
+  8 项 `加载/空态播报与语义色`、4 项 `空结果播报`、
+  4 项 `既有能力不退化`、4 项 `基线语义/AA/几何`。
+  60 项 PASS 都是扰动版本来就满足的既有能力
+  （基线几何/异常、图表态、加载 status、1/14 行统计值等），
+  未当作修复证据。
+- 定向 e2e **3 failed**：第 1 例在 caption 的
+  `expect.poll(...).toBe('指标序列统计：min/max/avg/last')`
+  收到 null，第 2 例在 `expect(s.ths.every(t => t.scope === 'col')).toBe(true)`
+  收到 false，第 3 例在
+  `expect(s.icon?.ratio).toBeGreaterThanOrEqual(4.5)` 收到 1.66；
+  三例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `38d9626a…`、入口
+  `index-BD3l8EOV.js` `6aa6aa62…`、CSS `index-D1w8ZosA.css`
+  `70699230…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **96/96**、干净全量 Playwright **278/278**，
+  Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版把「图标背景必须是 `bg-primary-50`」写进了
+  加载/空态共用断言，但空态 `EmptyState` 默认 `iconBg="bg-canvas"`
+  本就是语义色，导致 4 个空态假失败（**92/96**）；
+  把该断言收进 `isBusy` 分支后 **96/96**，产品断言未放宽。
+- 定向第 1 例首版夹具的 `labels` 用了空对象，
+  `computeSeriesStats` 推出的序列名是 `value`，
+  `title` 断言收到 `value`；按审计夹具补
+  `labels: { __name__: metric }` 后 3 例 **3 passed**。
+- 焦点环/对比度一律用实算 `getComputedStyle` 与最近不透明祖先口径，
+  没有把 `className` 字符串当作已达标证据；
+  `scope`/`caption`/`role` 全部读 DOM 属性。
+- 63 个护栏（62 个既有 + 本批自建）在最终正向构建上串行跑完，
+  核对每个完整 `SUMMARY` 后才开始扰动；`rc=` 取的是 `node` 退出码。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（minikube builder 缓存回收
+7.885GB）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只收敛 Format=Table 的滚动区/表头语义、空结果播报与
+  加载图标语义色；没有新增 API、数据源或功能，
+  Tempo 兼容端点与 Go 后端未动，`EmptyState`、
+  `computeSeriesStats`、`PanelCard`、360px 高度、sticky 表头、
+  统计列与全部 `data-slot` 保持原样。
+- Grafana 对比中另外指出的 Select 后 76 序列面板、首图垂直位置与
+  时间平移 affordance 都**没有**在本批处理；本批 20 态改动前后
+  `wide=0`、页面异常 0、表格高度/表头几何/1·14 行统计值与
+  表头 AA 下限 4.76/5.71 都达标，没有把「已经达标」写成修复证据。
