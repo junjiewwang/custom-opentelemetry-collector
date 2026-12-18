@@ -11646,3 +11646,180 @@ table-loading/table-empty`），受控 `query_range`
   时间平移 affordance 都**没有**在本批处理；本批 20 态改动前后
   `wide=0`、页面异常 0、表格高度/表头几何/1·14 行统计值与
   表头 AA 下限 4.76/5.71 都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十七批：Metrics 面板卡片的身份、Stat/Table 视图分组与可访问名收敛
+
+### 起因
+
+继续「一个页面精细打磨」，本批只盯
+`src/features/metrics/components/MetricPanelCard.tsx`
+（Dashboard 面板卡片的标题区、编辑区、Stat/Table 视图与忙碌/失败态），
+不新增功能、不动数据层。
+用 `/tmp/b142-audit.mjs` 在真实 Ingress 页面上跑 40 态
+（深浅 × 390/1600 × `idle/editing/pending/stat/table/error/loading/
+needs-metric/legend-right/legend-hidden`），受控单面板 localStorage
+配置与 `query_range`（正常/失败/延迟）夹具，
+采集 `role`/可访问名/`aria-labelledby`/`scope`/caption、
+装饰图标、焦点环、最近不透明祖先口径的 AA、几何与页面异常。
+改动前发现：
+
+- 40 态的 `<section data-slot="metric-panel">` 全无
+  `aria-labelledby`，`<h4>` 全无 `id`；卡片作为可辨识分区
+  缺少身份信息，标题也未被复用为可访问名。
+- 4 个 `stat` 态的单值视图容器没有 `role`/可访问名；
+  4 个 `table` 态的横向滚动容器没有 `role`/可访问名，
+  `<table>` 没有 `<caption>`（但 5 个 `<th>` 早已有 `scope="col"`）。
+  与上一批刚收敛的 Query 结果表口径不一致。
+- 改动前后 `hard=[]`、`faint=0`、`wide=0`、页面异常 0、
+  编辑/删除/应用/重试按钮焦点环 40/40·40/40·4/4·4/4、
+  编辑器 `role="region"` 12/12、status 8/8、alert 4/4、
+  canvas 20/20、表头 AA 下限 4.76/5.71 均达标；
+  4 个失败态的 aria-hidden 图标为 4.41（非文本 3:1 达标），
+  按既有口径不作为缺陷；这些「本已达标」不作为本批修复证据。
+
+### 改动
+
+只改 `MetricPanelCard.tsx` 一个产品文件：
+
+- 新增 `const titleId = useId()`；`<section>` 补
+  `aria-labelledby={titleId}`，`<h4>` 补 `id={titleId}`，
+  让每张面板以自身标题作为可访问名。
+- Stat 视图容器补 `role="group" aria-label="指标单值视图"`。
+- Table 视图滚动容器补 `role="region" aria-label="指标面板统计表"`，
+  `<table>` 补 `<caption className="sr-only">面板统计：min/max/avg/last</caption>`。
+- 没有新增功能/API，也不动 `useMetricPanels`、`EmptyState`、
+  `MetricNameCombobox`、`TimeSeriesChart`、编辑区关联、
+  草稿待应用条、按钮焦点环、220px 视图高度、
+  统计列与全部 `data-slot`。
+
+测试侧新增 3 个 Playwright 用例（258 个 test 声明）：
+面板身份/编辑区关联/键盘环、Stat/Table 视图分组与可访问名、
+忙碌/失败/待选指标态语义回归；均按深浅 × 390/1600 逐视口跑，
+复用 `STATE_CONTRAST` 全页 AA 口径；新增 `PANEL_CARD_STATE`
+状态提取、`mockMetricsPanelCard` 夹具与 `setMetricPanels` 配置辅助。
+
+### 验证证据
+
+- 审计改动前 → 后 40 态：面板 `aria-labelledby` 0 → 40、
+  标题 `id` 0 → 40 且 40/40 指向同一 `useId`；
+  Stat 分组与名字 0 → 4，Table 滚动区 `region`/可访问名 0 → 4，
+  caption 0 → 4；`scope="col"` 4/4 态不变；
+  卡片 `rect` 逐一比对 **0 处偏移**，`hard=[]`、`wide=0`、
+  页面异常 0、各按钮环与 status/alert/canvas 计数不变。
+- `/tmp/b142-verify.mjs` 自建护栏 **172/172**：40 组 × 4 项
+  （基线语义/AA/几何、面板身份与键盘、视图语义与可访问名、
+  既有能力不退化）+ 实算焦点环、草稿应用按钮等模式断言。
+- Ingress 正向部署字节：入口 HTML `8411edd2…`、入口
+  `index-TgRQiuDw.js` `724a4734…`、`index-D1w8ZosA.css`
+  `70699230…`、`vendor-react-DviGa1c3.js` `83d73694…`；
+  17 个 `dist/assets` 文件（含 `MetricsPage-BcSkkZHA.js`
+  `ff64a69d…`、`LogsPage-e5EwRFpZ.js` `235e9ed3…`、
+  `StorageAdminPage-D5lBv3SA.js` `d861261f…`、
+  `TracesPage-qFDj77kW.js` `f03c877b…`）与 Ingress sha256 逐一相等，
+  Ingress 200、pod `custom-otlp-collector-86cc5755dd-pq8ww` 就绪。
+- 回归护栏（最终构建上 64 个串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164、138 192/192、139 164/164、140 172/172、141 96/96、142 172/172（合计 5117/5118，唯一缺口是 b82 既有抖动）。
+- 定向 3 例 **3 passed**（24.2s）；干净全量 `npm run test:e2e`
+  **281/281**（15.6m，首跑无抖动）；Go 测试
+  （`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份 1 个产品文件后用 `git show HEAD:<path>` 精确退回 136 批实现
+（保留新增 3 个用例与 `PANEL_CARD_STATE`/`mockMetricsPanelCard`/
+`setMetricPanels`），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 136 批字节完全一致：
+
+- 扰动入口 HTML `38d9626a…`、`index-BD3l8EOV.js`
+  `6aa6aa62…`、`index-D1w8ZosA.css` `70699230…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`，
+  与 136 批正向字节相同；4 个页面懒块
+  （`LogsPage-CusrEDMN.js` `c900a4e5…`、
+  `MetricsPage-DFIpQ5BQ.js` `1182482a…`、
+  `StorageAdminPage-O3s--NyP.js` `882e398b…`、
+  `TracesPage-BOwcY0Cz.js` `03413eb4…`）sha256 也逐一相等，Ingress 200。
+- **最终版**审计脚本在扰动版复跑 40 态
+  （`/tmp/b142-audit-negative.json`）与同口径正向
+  `/tmp/b142-audit-after.json` 对照：面板 `aria-labelledby`、
+  标题 `id`、指向同一 id 分别为 0 → 40，
+  Stat 分组 0 → 4，Table 滚动区 `region`/可访问名 0 → 4，
+  caption 0 → 4；`scope="col"` 4/4 态、`hard=[]`、
+  `wide=0`、页面异常 0、各按钮环 40/40·40/40·4/4·4/4、
+  编辑器 region 12/12、status 8/8、alert 4/4、canvas 20/20，
+  以及 root/title/badge/editor/view/tableWrap/stat 的 `rect`
+  逐一比对 **0 处偏移**都不变；4 个失败态 aria-hidden 图标
+  4.41（非文本 3:1 达标）两版相同，不是本批修复证据。
+- 护栏 **124/172（48 FAIL，有完整 SUMMARY）**：
+  40 项 `面板身份与键盘`、8 项 `视图语义与可访问名`
+  （4 个 stat + 4 个 table）。124 项 PASS 都是扰动版本来就满足的
+  既有能力，未当作修复证据。
+- 定向 e2e **3 failed**：第 1 例在 `expect(s.labelled).toBeTruthy()`
+  收到 null，第 2 例在 `expect(s.stat?.role).toBe('group')`
+  收到 null，第 3 例在待选指标态 `expect(s.labelled).toBeTruthy()`
+  收到 null；三例都完整跑到断言处。第 3 例首版用
+  `expect(s.labelled).toBe(s.titleId)`，扰动版 `null === null`
+  会让断言假通过，**补了 `toBeTruthy()` 收紧口径后重跑**
+  才得到 3 failed；期间产品代码未再改动。
+- 恢复后严格重建/重新部署，入口 HTML `8411edd2…`、入口
+  `index-TgRQiuDw.js` `724a4734…`、CSS `index-D1w8ZosA.css`
+  `70699230…`、`vendor-react-DviGa1c3.js` `83d73694…`
+  与 4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **172/172**、定向 3 例 **3 passed**、
+  干净全量 Playwright **281/281**，Ingress 200、pod 就绪。
+- 本批正向（首次失败后重试 1 次成功）、扰动、恢复均为标准
+  `make MINIKUBE=1 docker-build`，只把有 `Built` 的记为成功，
+  没有走离线二进制换入路径。
+
+### 如实记录的工具自查
+
+- 首次镜像构建遇到 Docker Hub blob 拉取的瞬时网络错误
+  （`http: server gave HTTP response to HTTPS client`，无 `Built`），
+  部署脚本按 `NO_BUILT` 退出、没有把 pod 重启或 `Built` 之外的情况
+  写成成功；重试一次标准 `make MINIKUBE=1 docker-build` 成功。
+- 面板审计 `pending` 模式首版 `fill` 了编辑区第一个输入框
+  （标题），草稿条根本没出现，`apply` 环测量为空集；
+  改为 `input[aria-label="指标名称"]` 后 4 态草稿条与环都采到，
+  没有把空集当达标。
+- 审计/护栏首版 `既有能力不退化` 把 `role="status"` 总数按
+  2/1 估，但 Dashboard 还有「自动刷新已关闭」和面板计数两个
+  常驻 status（基线 3，忙碌/草稿/待选指标时 4），
+  且把编辑器 `aria-labelledby` 误比成编辑按钮的
+  `aria-controls`（应比 `id`）：护栏首跑 **120/172**（52 假失败）。
+  按真实 DOM 修正口径后 **172/172**，产品断言未放宽。
+- 定向用例首版在 `goto` 后、`setMetricPanels` 前就断言
+  「只有 1 张面板」，实际默认是 3 张 → 3 例失败；
+  删除前置断言、由配置辅助重载后再断言。
+  忙碌态首版在 2.6s 延迟取数时立即 evaluate，
+  `status.t` 为 undefined → 1 例失败；改为同一
+  `expect.poll` 回调内取状态，3 例 **3 passed**。
+- 汇总脚本首版在 Node 里误用了浏览器全局 `document` 抛
+  `ReferenceError`，修正后重跑得到完整的改动前/后对照；
+  最终改动前/后严格同口径对照以负向验证阶段的最终版审计为准。
+- 64 个护栏（63 个既有 + 本批自建）在最终正向构建上串行跑完，
+  核对每个完整 `SUMMARY` 后才开始扰动；`rc=` 取的是 `node` 退出码，
+  唯一缺口 `b82` 的 `/logs` 无计数节点 2/3 是既有抖动，如实保留。
+- 负向定向第 3 例首版 `s.labelled === s.titleId` 在扰动版是
+  `null === null` 的弱断言，补 `toBeTruthy()` 收紧后才变红；
+  没有把「2 failed / 1 passed」写成 3 failed。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（minikube builder 缓存回收
+7.887GB）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 只给面板卡片补身份关联与 Stat/Table 视图的分组/可访问名；
+  没有新增 API、数据源或功能，Tempo 兼容端点与 Go 后端未动，
+  `useMetricPanels`、编辑区关联、草稿待应用条、按钮焦点环、
+  220px 视图高度、统计列、全部 `data-slot` 保持原样。
+- 4 个失败态 aria-hidden 图标 4.41 按非文本 3:1 口径达标，
+  与 135 批记录一致，本批没有顺手改 `EmptyState iconColor`；
+  Grafana 对比中另外指出的 Select 后 76 序列面板、首图垂直位置与
+  时间平移 affordance 都**没有**在本批处理；本批 40 态改动前后
+  `hard=[]`、`wide=0`、页面异常 0、几何与各按钮环/status/alert
+  计数都达标，没有把「已经达标」写成修复证据。

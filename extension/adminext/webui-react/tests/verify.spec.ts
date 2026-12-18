@@ -11946,3 +11946,205 @@ test('Metrics Query Table 忙碌与空结果播报、语义色收敛', async ({ 
     }
   }
 });
+
+/** 面板卡片状态：身份、键盘、视图语义与播报。 */
+const PANEL_CARD_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-panel"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const q = (s: string) => document.querySelector(s);
+  const cls = (e: Element | null) => (e?.className || '').toString();
+  const btn = (s: string) => { const e = root.querySelector(s); return e ? { id: e.id, cls: cls(e),
+    label: e.getAttribute('aria-label'), ring: cls(e).includes('focus-visible:ring-primary-500'),
+    expanded: e.getAttribute('aria-expanded'), controls: e.getAttribute('aria-controls'),
+    fv: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow, ratio: ratio(e),
+    iconHidden: e.querySelector('i')?.getAttribute('aria-hidden') || null } : null; };
+  const title = root.querySelector('h4'), editor = q('[data-slot="metric-panel-editor"]');
+  const stat = q('[data-slot="metric-stat-view"]'), tableWrap = q('[data-slot="metric-table-view"]');
+  const table = tableWrap?.querySelector('table');
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return { sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    labelled: root.getAttribute('aria-labelledby'), titleId: title?.id || null,
+    title: title?.textContent?.trim(), titleRatio: ratio(title),
+    edit: btn('[data-slot="metric-panel-edit"]'), remove: btn('[data-slot="metric-panel-remove"]'),
+    retry: btn('[data-slot="metric-panel-retry"]'), apply: btn('[data-slot="metric-panel-metric-apply"]'),
+    editor: editor ? { id: editor.id, role: editor.getAttribute('role'),
+      labelled: editor.getAttribute('aria-labelledby'),
+      pending: q('[data-slot="metric-panel-metric-pending"]')?.textContent?.trim() || null } : null,
+    stat: stat ? { role: stat.getAttribute('role'), label: stat.getAttribute('aria-label') } : null,
+    table: tableWrap ? { role: tableWrap.getAttribute('role'), label: tableWrap.getAttribute('aria-label'),
+      overflow: getComputedStyle(tableWrap).overflowX,
+      caption: table?.querySelector('caption')?.textContent?.trim() || null,
+      ths: [...(table?.querySelectorAll('th') || [])].map(e => ({ scope: e.getAttribute('scope'), ratio: ratio(e) })),
+      cells: [...(table?.querySelectorAll('td') || [])].map(e => ratio(e)) } : null,
+    status: (() => { const e = root.querySelector('[role="status"]');
+      return e ? { t: e.textContent?.trim().slice(0, 30), ratio: ratio(e) } : null; })(),
+    alert: (() => { const e = root.querySelector('[role="alert"]');
+      return e ? { t: e.textContent?.trim().slice(0, 30),
+        iconHidden: e.querySelector('i')?.getAttribute('aria-hidden') || null,
+        iconRatio: ratio(e.querySelector('i')) } : null; })() };
+};
+
+/** 单面板受控接口；可失败或延迟。 */
+async function mockMetricsPanelCard(page: Page, opts: { failQuery?: boolean; delayQuery?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url()), now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: u.searchParams.get('metric'), labels: { __name__: u.searchParams.get('metric') },
+        values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 9 }] }] }) });
+  });
+}
+
+/** 把面板配置写进 localStorage 并重载。 */
+async function setMetricPanels(page: Page, view?: 'timeseries' | 'stat' | 'table', metric = 'go_goroutines') {
+  await page.evaluate(({ view, metric }) => {
+    const p = { id: 'panel-a', title: 'Goroutines', metric, labels: '', aggregation: 'avg',
+      chartType: 'line', unit: 'none', threshold: '', ...(view ? { view } : {}) };
+    localStorage.setItem('otel_admin_metric_panels', JSON.stringify([p]));
+    localStorage.setItem('otel_admin_metric_panel_columns', '1');
+  }, { view, metric });
+  await page.reload();
+}
+
+/** 面板身份、编辑区关联与实算键盘环。 */
+test('Metrics 面板身份、编辑区关联与键盘环', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsPanelCard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await setMetricPanels(page);
+      await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(1, { timeout: 15_000 });
+      let s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.labelled).toBeTruthy();
+      expect(s.labelled).toBe(s.titleId);
+      expect(s.title).toBe('Goroutines');
+      expect(s.titleRatio).toBeGreaterThanOrEqual(4.5);
+      expect(s.edit?.ring).toBe(true);
+      expect(s.remove?.ring).toBe(true);
+      expect(s.edit?.iconHidden).toBe('true');
+      expect(s.remove?.iconHidden).toBe('true');
+      expect(s.edit?.label).toBe('编辑面板');
+      expect(s.remove?.label).toBe('删除面板');
+      await page.locator('[data-slot="metric-panel-remove"]').focus();
+      s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.remove?.fv).toBe(true);
+      expect(s.remove?.shadow).toContain('rgb(59, 130, 246)');
+      await page.locator('[data-slot="metric-panel-edit"]').click();
+      s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.editor?.role).toBe('region');
+      expect(s.editor?.labelled).toBe(s.edit?.id);
+      expect(s.editor?.id).toBe(s.edit?.controls);
+      expect(s.edit?.expanded).toBe('true');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** Stat/Table 视图的分组、可访问名与表头语义。 */
+test('Metrics 面板 Stat/Table 视图分组与可访问名', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsPanelCard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await setMetricPanels(page, 'stat');
+      await expect(page.locator('[data-slot="metric-stat-view"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.stat?.role).toBe('group');
+      expect(s.stat?.label).toBe('指标单值视图');
+      expect(s.labelled).toBe(s.titleId);
+      expect(s.hard).toEqual([]);
+      await setMetricPanels(page, 'table');
+      await expect(page.locator('[data-slot="metric-table-view"]')).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.table?.role).toBe('region');
+      expect(s.table?.label).toBe('指标面板统计表');
+      expect(s.table?.overflow).toBe('auto');
+      expect(s.table?.caption).toBe('面板统计：min/max/avg/last');
+      expect(s.table?.ths.length).toBe(5);
+      expect(s.table?.ths.every(t => t.scope === 'col' && (t.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.table?.cells.every(r => (r ?? 0) >= 4.5)).toBe(true);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 忙碌/失败/待选指标态下身份语义与键盘/播报不退化。 */
+test('Metrics 面板忙碌、失败与待选指标态语义回归', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsPanelCard(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await setMetricPanels(page, undefined, '');
+      await expect(page.locator('[data-slot="metric-panel-needs-metric"]')).toBeVisible({ timeout: 15_000 });
+      let s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.status?.t).toContain('在上方编辑器');
+      expect(s.labelled).toBeTruthy();
+      expect(s.labelled).toBe(s.titleId);
+      expect(s.editor?.role).toBe('region');
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsPanelCard(page, { failQuery: true });
+      await setMetricPanels(page);
+      await expect(page.locator('[data-slot="metric-panel-error"]')).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.alert?.iconHidden).toBe('true');
+      expect(s.alert?.iconRatio).toBeGreaterThanOrEqual(3);
+      expect(s.retry?.ring).toBe(true);
+      await page.locator('[data-slot="metric-panel-retry"]').focus();
+      s = await page.evaluate(PANEL_CARD_STATE);
+      expect(s.retry?.fv).toBe(true);
+      expect(s.retry?.shadow).toContain('rgb(59, 130, 246)');
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsPanelCard(page, { delayQuery: true });
+      await setMetricPanels(page);
+      await expect.poll(async () => { s = await page.evaluate(PANEL_CARD_STATE);
+        return !!s.status?.t?.includes('加载中') && (s.status?.ratio ?? 0) >= 4.5; },
+        { timeout: 10_000 }).toBe(true);
+      expect(s.status?.t).toContain('加载中');
+      expect(s.status?.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(s.labelled).toBe(s.titleId);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsPanelCard(page);
+    }
+  }
+});

@@ -34,6 +34,7 @@ export function MetricPanelCard({
   const [editing, setEditing] = useState(!panel.metric);
   const editorId = useId();
   const editButtonId = useId();
+  const titleId = useId();
   // 指标名先留在本卡片草稿里，选中候选项 / Enter / 点「应用」才提交；
   // 逐字输入不再让整页面板跟着每个字符重查一次。
   const [metricDraft, setMetricDraft] = useState(panel.metric);
@@ -56,7 +57,8 @@ export function MetricPanelCard({
     }
     if (view === 'stat') {
       return (
-        <div className="flex min-h-[220px] flex-wrap items-center justify-around gap-3 p-3" data-slot="metric-stat-view">
+        <div className="flex min-h-[220px] flex-wrap items-center justify-around gap-3 p-3" data-slot="metric-stat-view"
+          role="group" aria-label="指标单值视图">
           {stats.map(s => (
             <div key={s.name} className="min-w-0 text-center">
               <div className="truncate text-[11px] text-ink-muted" title={s.name}>{s.name}</div>
@@ -69,8 +71,10 @@ export function MetricPanelCard({
     }
     if (view === 'table') {
       return (
-        <div className="min-h-[220px] overflow-x-auto p-2" data-slot="metric-table-view">
+        <div className="min-h-[220px] overflow-x-auto p-2" data-slot="metric-table-view"
+          role="region" aria-label="指标面板统计表">
           <table className="w-full text-xs">
+            <caption className="sr-only">面板统计：min/max/avg/last</caption>
             <thead>
               <tr className="border-b border-line text-ink-muted">
                 <th scope="col" className="px-2 py-1.5 text-left font-medium">Series</th>
@@ -111,10 +115,11 @@ export function MetricPanelCard({
   };
 
   return (
-    <section className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metric-panel" data-panel-id={panel.id} data-view={view}>
+    <section className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metric-panel" data-panel-id={panel.id} data-view={view}
+      aria-labelledby={titleId}>
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-line">
         <div className="min-w-0">
-          <h4 className="truncate text-sm font-semibold text-ink-soft">{panel.title}</h4>
+          <h4 id={titleId} className="truncate text-sm font-semibold text-ink-soft">{panel.title}</h4>
           <p className="truncate text-[11px] text-ink-muted" title={panel.metric}>
             {panel.metric || '未选择指标'}{panel.labels ? ` · ${panel.labels}` : ''}
           </p>
