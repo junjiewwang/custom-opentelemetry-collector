@@ -60,7 +60,7 @@ export function MetricVariableBar({ filters, onChange, labelNames }: MetricVaria
   };
 
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 [@media(max-height:940px)]:mb-3"
       data-slot="metric-variable-bar" role="group" aria-label="指标临时筛选"
       onKeyDown={onEditorKeyDown}>
       <span className="text-xs font-medium text-ink-muted">Filters</span>

@@ -40,6 +40,9 @@ import { PanelCard } from '@/components/ui/panel-card';
 
 type TabType = 'dashboard' | 'query' | 'browser';
 
+/** 结果图高度跟随视口：1000px 以上仍是 360 契约，矮视口/高缩放按比例收短。 */
+const QUERY_CHART_HEIGHT = 'clamp(240px, 38vh, 360px)';
+
 export default function MetricsPage() {
   // -- Routing -----------------------------------------------------------
   const navigate = useNavigate();
@@ -349,7 +352,7 @@ export default function MetricsPage() {
           {/* 视图切换 */}
           <Tabs
             variant="segmented"
-            className="mb-4"
+            className="mb-4 [@media(max-height:940px)]:mb-3"
             ariaLabel="Metrics views"
             items={[
               { id: 'dashboard', label: 'Dashboard', icon: 'fas fa-th-large' },
@@ -415,7 +418,7 @@ export default function MetricsPage() {
 
           {/* 顶部查询栏：query 视图的查询构造器整条常驻 */}
           {activeTab === 'query' && (
-            <div className="mb-6" data-slot="metric-query-bar">
+            <div className="mb-6 [@media(max-height:940px)]:mb-4" data-slot="metric-query-bar">
               <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore} />
             </div>
           )}
@@ -435,7 +438,7 @@ export default function MetricsPage() {
               {activeTab === 'query' && (
                 <>
                   {metricQuery.chartSeries.length > 0 && (
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-slot="metric-result-toolbar">
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 [@media(max-height:940px)]:mb-3" data-slot="metric-result-toolbar">
                       <span className="text-sm font-medium text-ink-soft" role="status" aria-live="polite" aria-atomic="true">
                         {metricQuery.loading ? '正在更新…' : `Found ${metricQuery.chartSeries.length} series`}
                       </span>
@@ -443,7 +446,7 @@ export default function MetricsPage() {
                   )}
                   {/* 高基数结果：图例折叠后给出可执行的「查看全部统计」出路，不把 100 条长名字铺在图上 */}
                   {metricQuery.chartSeries.length > LEGEND_MAX_SERIES && queryFormat !== 'table' && (
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted"
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted [@media(max-height:940px)]:mb-2"
                       role="status" data-slot="metric-query-high-cardinality">
                       <span>{metricQuery.chartSeries.length} 条序列，折线图例已折叠以免遮挡曲线；Table 可查看全部序列统计。</span>
                       <button type="button" data-slot="metric-query-to-table" onClick={() => setQueryFormat('table')}
@@ -498,7 +501,7 @@ export default function MetricsPage() {
                       </div>
                     )}
                     {metricQuery.error ? (
-                      <div style={{ height: 360 }} className="flex items-center justify-center" role="alert" data-slot="metric-query-error"
+                      <div style={{ height: QUERY_CHART_HEIGHT }} className="flex items-center justify-center" role="alert" data-slot="metric-query-error"
                         title={metricQuery.requestId ? `请求 ID: ${metricQuery.requestId}` : undefined}
                         data-request-id={metricQuery.requestId || undefined}>
 
@@ -521,7 +524,7 @@ export default function MetricsPage() {
                           series={metricQuery.chartSeries}
                           chartType={queryViz}
                           loading={metricQuery.loading}
-                          height={360}
+                          height={QUERY_CHART_HEIGHT}
                           showLegendStats={queryLegend === 'verbose'}
                           legendPlacement="right"
                         />}

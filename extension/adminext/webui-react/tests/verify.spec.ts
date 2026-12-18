@@ -442,7 +442,15 @@ test('Metrics 的 segmented Tabs 保持样式与受控行为', async ({ page }) 
   expect(await list.evaluate(el => {
     const s = getComputedStyle(el);
     return { bg: s.backgroundColor, radius: s.borderRadius, margin: s.marginBottom };
-  })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '16px' });
+  })).toEqual({ bg: 'rgb(248, 250, 252)', radius: '8px', margin: '12px' });
+  // 矮视口收紧纵向 chrome；常规高度仍是 16px 的默认口径。
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics');
+  await expect(list).toBeVisible();
+  expect(await list.evaluate(el => getComputedStyle(el).marginBottom)).toBe('16px');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/ui/metrics');
+  await expect(list).toBeVisible();
 
   const tabs = list.getByRole('tab');
   await expect(tabs).toHaveCount(3);
@@ -12979,4 +12987,84 @@ test('Metric Query 高基数结果图例折叠与表单栅格', async ({ page })
       await mockMetricsQueryMany(page, 12);
     }
   }
+});
+
+/** 矮视口 / 浏览器高缩放：结果区不再被 shell 裁掉，纵向 chrome 收敛且左栏有明确展开出口。 */
+async function mockShortViewportQuery(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-q","name":"query-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ data: Array.from({ length: 42 }, (_, i) => i === 0 ? 'duration_bucket' : `metric_candidate_${i}`) }) }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["demo"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now(), times = [now - 60000, now - 30000, now];
+    const data = Array.from({ length: 12 }, (_, i) => ({ metric: 'duration_bucket',
+      labels: { __name__: 'duration_bucket', le: String(i) },
+      values: times.map((t, j) => ({ timeUnixMilli: String(t), value: 1 + i + j })) }));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+}
+
+test('矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockShortViewportQuery(page);
+  const geo = () => page.evaluate(() => {
+    const r = (s: string) => { const e = document.querySelector(s); const b = e?.getBoundingClientRect();
+      return b ? { y: Math.round(b.y), b: Math.round(b.bottom), h: Math.round(b.height) } : null; };
+    const m = document.querySelector('main')!;
+    const list = [...document.querySelectorAll('[data-slot="trace-facet"] div')]
+      .find(e => getComputedStyle(e).overflowY === 'auto' && e.clientHeight > 0);
+    const more = document.querySelector('[data-slot="trace-facet-more"]');
+    return { vw: innerWidth, vh: innerHeight, sw: document.documentElement.scrollWidth,
+      oy: getComputedStyle(m).overflowY, ox: getComputedStyle(m).overflowX,
+      top: m.scrollTop, client: m.clientHeight, scroll: m.scrollHeight,
+      bar: r('[data-slot="metric-query-bar"]'), options: r('[data-slot="metric-query-options"]'),
+      chart: r('[data-slot="chart-canvas"]'), legend: r('[data-slot="chart-legend-stats"]'),
+      list: list ? { client: list.clientHeight, scroll: list.scrollHeight } : null,
+      more: more ? { text: (more.textContent || '').trim(), y: Math.round(more.getBoundingClientRect().y), b: Math.round(more.getBoundingClientRect().bottom) } : null,
+      examplesInOptions: !!document.querySelector('[data-slot="metric-query-options"] [aria-label="示例指标"]'),
+    };
+  });
+  for (const [width, height] of [[1458, 903], [1366, 768]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+    await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 12 series', { timeout: 15_000 });
+    await expect(page.locator('[data-slot="chart-canvas"] canvas')).toBeVisible({ timeout: 10_000 });
+    const s = await geo();
+    expect(s.oy, `${width}x${height} 主内容区可纵向滚动`).toBe('auto');
+    expect(s.ox).toBe('hidden');
+    expect(s.scroll, '结果确实高于首屏').toBeGreaterThan(height);
+    expect(s.sw).toBeLessThanOrEqual(width);
+    expect(s.bar!.h, '查询卡压缩到矮视口口径').toBeLessThanOrEqual(260);
+    expect(s.chart!.y, '曲线更早进入首屏').toBeLessThanOrEqual(640);
+    expect(s.chart!.h).toBeGreaterThanOrEqual(240);
+    expect(s.chart!.h).toBeLessThanOrEqual(360);
+    expect(s.examplesInOptions, 'Examples 并入 Options 同一行').toBe(true);
+    expect(s.options!.h, 'Options + Examples 不换行').toBeLessThanOrEqual(44);
+    expect(s.list!.client, '左栏展示更多候选值').toBeGreaterThanOrEqual(width === 1458 ? 190 : 120);
+    expect(s.more!.b, '还有多少与展开入口首屏可见').toBeLessThanOrEqual(height);
+    expect(s.more!.text).toContain('还有');
+    await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    // 用真实滚轮把结果区滚进来：底部统计不再是不可达的裁切内容。
+    await page.mouse.move(Math.round(width * 0.6), Math.round(height * 0.6));
+    await page.mouse.wheel(0, 600);
+    await expect.poll(async () => (await geo()).top, { timeout: 5_000 }).toBeGreaterThan(0);
+    const after = await geo();
+    expect(after.legend!.b, '一次滚轮后统计尾部可见').toBeLessThanOrEqual(height);
+    expect(after.sw).toBeLessThanOrEqual(width);
+  }
+  // 常规高度仍是 360 契约，不为矮视口擅自改掉桌面默认口径。
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+  await expect(page.locator('[data-slot="chart-canvas"] canvas')).toBeVisible({ timeout: 15_000 });
+  const tall = await geo();
+  expect(tall.chart!.h).toBe(360);
+  expect(tall.oy).toBe('auto');
+  expect(tall.sw).toBeLessThanOrEqual(1600);
 });

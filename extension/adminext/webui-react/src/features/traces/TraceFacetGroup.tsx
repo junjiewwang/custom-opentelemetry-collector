@@ -69,7 +69,7 @@ export function TraceFacetGroup({
           className="w-full rounded-md border border-line bg-canvas py-1 pl-6 pr-2 text-[11px] text-ink outline-none placeholder:text-ink-muted focus:border-primary-500"
         />
       </div>
-      <div ref={listRef} className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1">
+      <div ref={listRef} className="max-h-32 space-y-0.5 overflow-y-auto rounded-md border border-line bg-canvas p-1 [@media(min-height:880px)]:max-h-48">
         {(loading || options.length === 0) && (
           <div className="px-1.5 py-1 text-[11px] text-ink-muted">{loading ? '加载候选值…' : emptyText}</div>
         )}
@@ -95,6 +95,9 @@ export function TraceFacetGroup({
             </button>
           );
         })}
+      </div>
+      {/* 出口放在滚动区外：列表再长也能一眼看见「还有多少」与展开入口，不会像内容被截断。 */}
+      <div className="mt-1">
         {filtered.length > visible.length && (
           <button type="button" data-slot="trace-facet-more" onClick={() => setExpanded(true)}
             className="w-full rounded px-1.5 py-1 text-left text-[11px] text-primary-600 dark:text-primary-300 hover:bg-surface">

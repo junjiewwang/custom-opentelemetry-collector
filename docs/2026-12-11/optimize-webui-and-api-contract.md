@@ -12862,3 +12862,165 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   页签、命令面板 `ctrl+k`、查询历史、Split、
   原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
   视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。
+
+## 第一百四十四批：矮视口/高缩放 Metric Query 不再被裁切，纵向布局收敛
+
+### 起因
+
+用户提供 2916×1806 的真实截图
+（`/root/.tmuxhub/uploads/clipboard-20261218144257-83566429.png`），
+反馈「页面 UI 布局，看起来都没显示全」。
+先用 `deviceScaleFactor=1.458 / 2000×1238 CSS` 复现，发现 FORM 宽度对不上；
+按 FROM 上限 576 CSS 在截图里占 1152 物理像素、侧栏 256 CSS 占 512 物理像素，
+判定截图实际是 **1458×903 CSS 视口 + 200% 浏览器缩放（DPR 2）**，
+用该视口 + `app_id=xUXCbjcSnSy5LZUJ`（test003）+ `q=duration_bucket&range=1h`
+在真实 Ingress 复现出一模一样的一屏（`/tmp/b149-zoom.log`）：
+
+- **内容被 shell 直接裁掉，不是「需要滚动」**：`main` 是
+  `flex-1 min-h-0 overflow-hidden`，`scrollHeight=1273`、
+  `clientHeight=903`，`window.scrollTo(0,600)` 后 `scrollY` 仍为 0；
+  只有给 `main.scrollTop` 赋值才能移动 370px，普通滚轮/滚动条完全用不了。
+  曲线顶部在 y=714、底部 y=1074，footer 统计底部 y=1236，
+  即下半张图与统计尾部**不可达**。
+- **纵向 chrome 太厚**：页头、变量栏、页签、311px 查询卡、
+  结果标题/高基数提示共占 714px，903px 高的视口只剩 189px 给曲线。
+  查询卡里 `Examples` 与 `Options` 各占一整行，`p-6` 与
+  `mt-3/mb-6` 间距在矮视口没有收敛。
+- **左栏像被截断**：`max-h-32` 的候选列表 client=126 / scroll=563，
+  只露 5 个指标；`显示更多（还有 142 个）` 还被放在滚动区内部，
+  不先把小滚动条拖到底就看不到出口。
+- 对照真实 Grafana 12.2 Metrics Drilldown（1458×903）：
+  `header` 只有 40px，内容区是一个 `client=719 / scroll=13744` 的
+  正常滚动容器，第一批图卡在 y=220..358 就已经出现
+  （`/tmp/b149-grafana-vertical.mjs`）。它靠「可滚动 + 结果靠前」保证
+  高缩放下看得全；我们没有照抄其网格布局，只对齐这两个原则。
+
+### 改动
+
+只修这一页的可达性与纵向密度，不新增后端 API、不动 Tempo 兼容端点、
+不改 Dashboard / Query 的数据语义与 100 条序列本身：
+
+- `MainLayout.tsx`：`main` 从 `overflow-hidden` 改为
+  `overflow-y-auto overflow-x-hidden`。矮视口内容超高时由主区正常滚动，
+  横向仍不产生页面级滚动条；侧栏与固定头部不动。
+- `MetricQueryPanel.tsx`：`Examples` 快捷入口并入
+  `data-slot="metric-query-options"` 同一行（Builder 模式），少一整行；
+  矮视口（`@media(max-height:940px)`）把卡片 `p-6→p-4`、
+  行间 `mt-3/mb-3/pt-3→2` 收紧。**没有隐藏任何控件**。
+- `MetricsPage.tsx` / `MetricVariableBar.tsx`：矮视口把页签、变量栏、
+  查询卡、结果标题、高基数提示的外边距各收一档；结果图高度改为
+  `clamp(240px, 38vh, 360px)`（1000px 以上仍是 360 契约），
+  错误态占位同口径。`TimeSeriesChart` 的 `height` 放宽为
+  `number | string` 以接受 CSS 长度，其它调用点数值口径不变。
+- `TraceFacetGroup.tsx`：≥880px 高的视口候选列表 `max-h-32→max-h-48`
+  （可见项 5→8~9）；`显示更多/收起` 移到滚动区**外面**，
+  始终能看到「还有多少」与展开出口，避免像内容被截断。
+- 1 个新 Playwright 用例（271 个 `test(` 声明）覆盖
+  1458×903、1366×768 的滚动可达、查询卡/结果图/Options 几何、
+  左栏出口与 1600×1000 的 360 契约；自建护栏
+  `/tmp/b149-verify.mjs` 覆盖 3 视口 × 深浅 × 5 模式。
+
+### 验证证据
+
+- 真实 Ingress 同口径前后对照（`/tmp/b149-zoom-audit.mjs`、
+  `/tmp/b149-wheel.mjs`、`/tmp/grafana-shots/b149-fixed-1458-{top,scrolled}.png`）：
+  1458×903 下 `main` `oy=auto/ox=hidden`、`scrollHeight=1164`；
+  滚轮一次 `scrollTop=261`，footer 统计底部从 1127 移到 866（≤903），
+  真正可达；`显示更多（还有 142 个）` 在 y=786..810 首屏可见。
+- 纵向密度：查询卡 **311→243**、曲线顶部 **714→622**、
+  图高 **360→343**、底部 **1074→965**；Options+Examples 合成
+  **35px** 单行；左栏列表 **126→190** client。
+  1366×768 下查询卡 243、图高 292、顶部 622，主区同样可滚动；
+  1600×1000 / 2000×1238 下图高仍是 360、主区不产生多余滚动。
+  截图肉眼复核：表单、候选列表、高基数提示、曲线主体同屏协调，
+  深浅主题一致。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **294/294 (16.8m)**。
+- 自建护栏 `/tmp/b149-verify.mjs` **178/178**：
+  30 态（1458×903 / 1366×768 / 1600×1000 × 深浅 ×
+  `chart/table/code/error/empty`），断言覆盖基线语义/AA/几何、
+  主区滚动、矮视口收敛、左栏出口、结果口径与真实滚轮可达。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 71 个护栏（70 个既有 + 本批）在同一正向构建上串行跑完
+  （70 个全绿，`b82` 的既有口径如实记录于「工具自查」），Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `dcfa3557…`、入口
+  `index-Ut9SUPGA.js` `db7736ae…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-FOepuHPx.js` `141e5b12…`、
+  `TimeSeriesChart-BQY34JM1.js` `40377a47…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 6 个产品文件后用 `git show HEAD:<path>` 精确退回 143 批实现
+（保留新用例与更新后的 Tabs 间距断言），严格重建 + 重新部署：
+
+- 扰动入口 HTML `50f4c1c9…`（与 143 批正向入口一致）、
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200；
+  与 144 批正向入口 `dcfa3557…`、资源哈希均不同。
+- 143 批护栏 `/tmp/b148-verify.mjs` 在扰动版复跑 **160/160**，
+  说明扰动版确实是 143 批实现，没有混入本批改动。
+- 最终版护栏在扰动版复跑 **66/180（114 FAIL，有完整 SUMMARY）**：
+  30 项 `主区可滚动且内容不被裁切`（`main` 仍是 `overflow-hidden`）、
+  30 项 `左栏出口与候选可见`（列表 126px、`显示更多` 在滚动区内部）、
+  30 项 `滚轮可达底部`、24 项 `矮视口纵向收敛`
+  （查询卡 311px、曲线顶部 714px、Examples 独立成行）。
+  66 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **1 failed**：新增的
+  「矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛」在
+  `expect(s.oy).toBe('auto')` 处失败（实测 `hidden`），
+  说明扰动版确实会把下半张图裁掉。
+- 恢复后严格重建/重新部署，入口 HTML `dcfa3557…`、
+  17 个资源 sha256 全部与 144 批正向一致，且与扰动版不同。
+- 恢复后护栏 **178/178**、真实页面 **17/17**、
+  定向 2 例 **2 passed**（含更新后的 Tabs 口径），
+  Ingress 200、pod 就绪；恢复后干净全量 e2e **294/294**。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 截图视口口径先猜错一次（2000×1238 CSS + DPR 1.458），
+  用 FROM 上限与侧栏的物理像素比例反推成 1458×903 CSS + 200% 缩放后才
+  复现一致；没有拿不相等的复现图当证据。
+- 护栏首版 **162/178**：`code` 模式按 Builder 要求 `Examples`、
+  `error` 模式没算 54px 错误态高度、768px 下出口要求首屏内、
+  `empty` 模式无溢出仍要求 `scroll > client`；按模式/视口分流后
+  **178/178**，产品断言未放宽。
+- 护栏 STATE 模板首版漏了一个 `)`（`filter(...)` 未闭合）直接
+  `SyntaxError` 无 SUMMARY；当次修好后才作为证据。
+- 全量 e2e 首跑 **293 passed / 1 failed**：
+  「Metrics 的 segmented Tabs 保持样式与受控行为」断言默认
+  1280×720 下 `margin-bottom=16px`，而矮视口口径已收到 12px。
+  按真实变更更新用例并补一条 1600×1000 仍是 16px 的对照断言
+  （不是放宽断言），定向 1 passed 后重跑干净全量（结果见下）。
+- 生成 CSS 里确认 `@media(max-height:940px)` 与
+  `@media(min-height:880px)` 规则确实产出，不靠「写了 Tailwind 类名」就
+  认定生效。
+- 71 个护栏里 `b82` 仍 **2/3**（与 143 批查明的原因一致：
+  它依赖 `/logs` 的实时 severity 计数，当前计数为 0、
+  `log-severity-count` 节点按设计不渲染），未当作通过也未放宽其断言；
+  `b83` 本批 **4/4** 全绿。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host `0B / 0B`、
+minikube `0B / 3.342GB`，负向/恢复镜像后再一轮 `0B / 5.586GB`）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次修的是**可达性 + 首屏纵向密度**：矮视口仍需一次滚轮才能看到
+  统计尾部，但不再是无法抵达的裁切；100 条曲线叠在一起本身没动，
+  高基数出路仍是上批的 `切换到统计表`。
+- 左栏 `筛选条件` 与 Builder 的状态重复仍未动；
+  与 Grafana 对照后仍**明确未做**：Related metrics / Related logs
+  页签、命令面板 `ctrl+k`、查询历史、Split、
+  原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
+  视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。

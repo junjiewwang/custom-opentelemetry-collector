@@ -152,9 +152,9 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
   };
 
   return (
-    <div className="bg-surface rounded-xl shadow-sm border border-line p-6">
+    <div className="bg-surface rounded-xl shadow-sm border border-line p-6 [@media(max-height:940px)]:p-4">
       {/* Grafana Explore 式 Builder / Code 切换 */}
-      <div className="mb-3 flex items-center justify-between gap-2" data-slot="metric-query-mode">
+      <div className="mb-3 flex items-center justify-between gap-2 [@media(max-height:940px)]:mb-2" data-slot="metric-query-mode">
         <div className="flex items-center rounded-lg border border-line bg-canvas p-0.5"
           role="group" aria-label="查询模式">
           {(['builder', 'code'] as const).map(v => (
@@ -213,7 +213,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
       </div>
 
       {/* Advanced Row: Service / GroupBy / Fill */}
-      <div className="flex flex-wrap items-end gap-3 mt-3">
+      <div className="flex flex-wrap items-end gap-3 mt-3 [@media(max-height:940px)]:mt-2">
         <div className="w-full min-w-0 sm:w-44">
           <label className="block text-xs font-medium text-ink-muted mb-1">WHERE service</label>
           <input
@@ -333,19 +333,6 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         </div>
       </div>
 
-      {/* Example Metrics */}
-      <div className="mt-3 flex items-center gap-2 flex-wrap" role="group" aria-label="示例指标">
-        <span className="text-xs text-ink-muted">Examples:</span>
-        {EXAMPLE_METRICS.map(eq => (
-          <button
-            key={eq.label}
-            onClick={() => setMetricInput(eq.metric)}
-            className="px-2 py-1 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-          >
-            {eq.label}
-          </button>
-        ))}
-      </div>
 
         </>
       ) : (
@@ -374,8 +361,9 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         </div>
       )}
 
-      {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐） */}
-      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted" role="group" aria-label="查询选项" data-slot="metric-query-options">
+      {/* Options 行：Legend / Step / Format（与 Grafana Explore 的 Options 对齐）。
+          Example 快捷入口并入同一行，少一整行纵向 chrome，矮视口下结果区更早可见。 */}
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted [@media(max-height:940px)]:mt-2 [@media(max-height:940px)]:pt-2" role="group" aria-label="查询选项" data-slot="metric-query-options">
         <span className="font-medium text-ink-muted">Options</span>
         {/* Legend 只作用于图表统计，Table 模式下不展示这个无效选项 */}
         {explore.format !== 'table' && (
@@ -398,6 +386,20 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             <option value="timeseries">Time series</option><option value="table">Table</option>
           </select>
         </label>
+        {explore.mode === 'builder' && (
+          <span className="flex flex-wrap items-center gap-2" role="group" aria-label="示例指标">
+            <span className="text-xs text-ink-muted">Examples:</span>
+            {EXAMPLE_METRICS.map(eq => (
+              <button
+                key={eq.label}
+                onClick={() => setMetricInput(eq.metric)}
+                className="px-2 py-1 bg-canvas text-ink-soft text-xs rounded hover:bg-line-strong transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              >
+                {eq.label}
+              </button>
+            ))}
+          </span>
+        )}
       </div>
 
       {/* Error */}

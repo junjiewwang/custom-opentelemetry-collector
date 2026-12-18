@@ -49,7 +49,8 @@ interface TimeSeriesChartProps {
   series: ChartSeries[];
   chartType?: 'line' | 'area' | 'points' | 'stacked-area' | 'bar' | 'stacked-bar';
   unit?: string;
-  height?: number;
+  /** 数字按 px；字符串交给 CSS（矮视口用 clamp 收短，结果区不必整页滚动才看全）。 */
+  height?: number | string;
   loading?: boolean;
   showDataZoom?: boolean;
   legendPlacement?: 'bottom' | 'right';

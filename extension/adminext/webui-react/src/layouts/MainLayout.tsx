@@ -53,8 +53,8 @@ export default function MainLayout() {
         </button>
       )}
 
-      {/* 主内容区域 — flex-1 撑满视口剩余高度 */}
-      <main className={`flex-1 min-h-0 overflow-hidden transition-all duration-300 ${mainMargin} ${isMobile ? 'pt-14' : ''} p-4 lg:p-5`}>
+      {/* 主内容区域 — flex-1 撑满视口剩余高度；纵向内容超出时允许滚动，避免矮视口/高缩放下被裁掉 */}
+      <main className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden transition-all duration-300 ${mainMargin} ${isMobile ? 'pt-14' : ''} p-4 lg:p-5`}>
         <Outlet />
       </main>
     </div>
