@@ -13164,3 +13164,153 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   Related logs 页签、命令面板 `ctrl+k`、查询历史、Split。
   没有把它们伪装成已实现。左栏 `筛选条件` 与 Builder 的状态重复仍未动；
   矮视口仍需一次滚轮才能看到热力图色阶以下的数值表，但内容可达。
+
+## 第一百四十六批：直方图 Breakdown 补齐 Grafana 的 percentiles 显式口径
+
+### 起因
+
+前几批一直把「原生 `histogram_quantile` 分位数切换」写在「本批边界」里；
+按「已识别的 Grafana 交互缺口要先修」的自省，本批不再重复记录边界，
+而是把这个缺口按真实 Grafana 口径补齐并验证到极致。
+
+先用真实浏览器抓 Grafana 12.2 Metrics Drilldown 的同名交互
+（`/tmp/b151-grafana-percentiles.mjs`，`http_server_request_body_size_bucket`
+→ Breakdown）：
+
+- 顶图右上角是 **`percentiles` / `heatmap` 单选组，heatmap 默认 checked**；
+  切到 percentiles 后顶图变成折线，图例依次是
+  **`99th Percentile` / `90th Percentile` / `50th Percentile`**
+  （`data-testid VizLegend series …`），canvas 从 1250×184 变成 1250×198，
+  下方 By label 维度卡保持不变。截图
+  `grafana-shots/b151-grafana-{heatmap,percentiles}.png` 肉眼复核。
+- 也就是说 percentiles 是**用户显式选择的另一种派生量**
+  （`histogram_quantile`），不是把累计桶序列直接画成 avg 折线。
+  140 批被用户指出并移除的是自造的 `改用 avg 折线` 开关，
+  本批不是把它换名复活：`bdView` / `bucket-heatmap-view` 仍未使用，
+  140 批护栏 `b145` 的「直方图指标无折线混入」契约保持全绿，
+  默认视图仍是热力图，URL 只在显式选择时写 `bdStat=percentiles`。
+
+### 改动
+
+只补齐 Breakdown 的这一个交互，不新增后端 API、不动 Tempo 兼容端点、
+不改 `query_range` 参数、不改 Dashboard / Query 的结果语义：
+
+- 新增 `utils/percentiles.ts`：与热力图同口径地
+  `sum by (le)` → 相邻采样点正增量 / 步长 → 按 le 升序累积速率，
+  再用 Prometheus `histogram_quantile` 的线性插值求 p99/p90/p50；
+  `+Inf` 桶返回最高有限上界、空直方图不画点（保留折线间隙）、
+  reset 钳零。`PERCENTILES` 顺序与图例文案直接对齐 Grafana。
+  `percentileSummary` 给出序列数/采样点数/逐点 99th≥90th≥50th 的
+  `data-*` 摘要，便于断言而不是靠截图像素猜。
+- `MetricBreakdown.tsx`：工具栏新增
+  `role="radiogroup"` 的 `Heatmap` / `Percentiles` 单选按钮
+  （`aria-checked`、焦点环、`data-stat` 可断言），只在 `_bucket`
+  且含 `le` 维度时出现；显式选 percentiles 时顶图换成
+  `TimeSeriesChart` 三条分位数线，根 `data-view` 同步为 `percentiles`，
+  `le` 提示、维度板说明文字一并随口径改写；`BucketLabelBoard` 仍在
+  （Grafana 两种口径下都保留维度卡），没有把折线混进维度卡。
+- `MetricsPage.tsx`：`bdStat` 落在 URL，默认不写键；切换视图、
+  Select 新指标、返回时清掉该键，刷新/分享/后退可还原。
+- 1 个新 Playwright 用例（273 个 `test(` 声明）覆盖默认 heatmap、
+  单选组语义、显式切换、URL 刷新还原、切回热力图、深浅 × 390/1600；
+  自建护栏 `/tmp/b151-verify.mjs` 覆盖
+  7 模式 × 深浅 × 390/1600 = 28 态。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b151-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**20/20**。
+  `collector-self` 的 `http_server_request_body_size_bucket`
+  有 32 条原始序列：默认 `data-view=heatmap`、热力图 canvas 1；
+  点击 Percentiles 写 `bdStat=percentiles`，顶图变成 3 条分位数线
+  （`data-series=3`、`data-monotonic=true`）且热力图消失；
+  刷新仍是 percentiles，切回 Heatmap 清掉 URL 键并恢复热力图。
+  截图 `grafana-shots/b151-real-percentiles-1458.png` 肉眼复核：
+  三条线 + 99th/90th/50th 图例、工具栏单选组、维度板与说明文字协调一致。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **296/296 (17.1m)**。
+- 自建护栏 `/tmp/b151-verify.mjs` **140/140**：
+  断言覆盖基线语义/AA/几何、Grafana 单选组语义、
+  顶图口径不混用、文案与维度板随口径一致、URL 即状态；
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 73 个护栏（72 个既有 + 本批）在同一正向构建上串行跑完
+  （72 个全绿，`b82` 的既有口径如实记录于「工具自查」）；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `71629db3…`、入口
+  `index-BXP7cpPQ.js` `566ee38f…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-DSzYZxny.js` `653104f4…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件 + 新工具文件后用 `git show HEAD:<path>` 精确退回
+145 批实现、删掉本批新增的 `utils/percentiles.ts`
+（保留新用例与既有护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `4a90c56c…`（与 145 批正向入口一致）、
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200；
+  与 146 批正向入口 `71629db3…`、资源哈希均不同。
+- 145 批护栏 `b145` **1324/1324**、`b150` **140/140**
+  在扰动版复跑全绿，说明扰动版确实是 145 批实现，
+  没有混入本批的 percentiles 改动。
+- 最终版护栏在扰动版复跑 **100/140（40 FAIL，有完整 SUMMARY）**：
+  12 项 `Grafana 单选组语义`（无 radiogroup）、
+  16 项 `顶图口径不混用`（pct 模式仍是热力图）、
+  12 项 `文案与维度板随口径一致`（仍写热力图口径）。
+  100 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **1 failed**：新增的
+  「Metrics Breakdown 直方图 Heatmap/Percentiles 显式单选口径」在
+  `expect([data-slot="metric-breakdown-stat"]).toHaveAttribute('role','radiogroup')`
+  处超时，说明扰动版确实没有这组显式口径切换。
+- 恢复后严格重建/重新部署，入口 HTML `71629db3…`、
+  17 个资源 sha256 全部与 146 批正向一致，且与扰动版不同。
+- 恢复后护栏 **140/140**、真实页面 **20/20**、定向 1 例
+  **1 passed**、恢复后干净全量 e2e **296/296**，Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- Grafana 的 radio `label` 被透明 `input` 盖住，普通 click 被拦截；
+  改对 `input` 用 `check({force:true})` 才拿到真实的 percentiles
+  图例与 canvas 证据，没有靠文案猜默认视图。
+- 顶图/维度板文案初次实现只在 `le` 提示里适配了口径，截图复核发现
+  维度板仍写「以 le × 时间热力图呈现」；当次补成随 `stat` 改写后
+  才重新构建/部署，没有把旧图当最终证据。
+- 本批共 3 次严格 `npm run build` + `make MINIKUBE=1 docker-build`
+  + 重新部署（中间入口 `f8ca8238…`、`7a7b3d5e…`，最终
+  `71629db3…`），分别对应文案适配与 `data-*` 摘要落地；
+  只把最终构建当作正向证据。
+- 第一次资产字节比对用了未清空的 `/tmp/b151-fwdfetch`，混入上一批
+  留下的旧文件导致假 diff；清空目录重新抓取后 17 个文件逐一相等，
+  没有把假 diff 写成部署异常，也没有忽略它。
+- 护栏 STATE 模板首版漏了一个 `)`（`filter(...)` 未闭合）直接
+  SyntaxError 无 SUMMARY；定向 e2e 首版误以为 `HEATMAP_STATE` 有 `sw`
+  字段导致 `undefined`；两处当次修好，产品断言未放宽。
+- 73 个护栏里 `b82` 仍 **2/3**（与 143 批查明的原因一致：
+  它依赖 `/logs` 的实时 severity 计数，当前计数为 0），
+  未当作通过也未放宽其断言；本批 `b151` **140/140**。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host `0B / 0B`、
+minikube `0B / 7.982GB`，负向/恢复镜像后再一轮 `0B / 5.589GB`）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- percentiles 是**前端派生**的 `histogram_quantile` 线性插值，
+  复用热力图的每秒速率口径；不是原生 PromQL
+  `histogram_quantile(rate(...))` 查询，也不是新的后端接口。
+  空直方图不画点、`+Inf` 返回最高有限上界都按 Prometheus 语义处理。
+- 单选组只放在 Grafana 放它的 **Breakdown**；Query 结果仍按 145 批
+  保持 `_bucket` 热力图唯一口径，Dashboard 面板网格未改。
+- 仍**明确未做**：Related metrics / Related logs 页签、
+  命令面板 `ctrl+k`、查询历史、Split；左栏 `筛选条件` 与 Builder
+  的状态重复仍未动。没有把它们伪装成已实现。

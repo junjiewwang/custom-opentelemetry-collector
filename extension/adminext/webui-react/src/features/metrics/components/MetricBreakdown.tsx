@@ -16,6 +16,7 @@ import { PanelCard } from '@/components/ui/panel-card';
 import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '../hooks/useMetricBreakdown';
 import { decodeFilters, type AdHocFilter } from '../utils/filters';
 import { isBucketMetric } from '../utils/heatmap';
+import { buildPercentileSeries, percentileSummary } from '../utils/percentiles';
 import type { TimeParams } from '../hooks/useTimeRange';
 
 const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
@@ -33,6 +34,8 @@ export interface MetricBreakdownProps {
   layout: 'grid' | 'rows';
   /** 点维度取值写入的算子：'=' 包含、'!=' 排除 */
   op: '=' | '!=';
+  /** 直方图顶图显式口径：heatmap 默认，percentiles 是 Grafana 单选组里的分位数折线 */
+  stat: 'heatmap' | 'percentiles';
   /** query_range 的采样步长，用来把累计计数换成每秒速率 */
   step: string;
   onGroupBy: (value: string) => void;
@@ -42,6 +45,8 @@ export interface MetricBreakdownProps {
   onPickValue: (key: string, value: string, op: '=' | '!=') => void;
   /** 回退到第 depth 级下钻（0 = 指标本身，保留前 depth 条筛选） */
   onTruncate: (depth: number) => void;
+  /** 直方图口径切换写回 URL，刷新/分享可还原 */
+  onStat: (value: 'heatmap' | 'percentiles') => void;
   /** 空结果时切到拥有数据的应用 */
   apps: { id: string; name: string }[];
   onSwitchApp: (id: string) => void;
@@ -172,11 +177,12 @@ function DimensionCard({ dim, layout, groupBy, steps, op, onGroupBy, onPickValue
 }
 
 /** 直方图指标的 label 收窄板：只给取值芯片，不画累计计数折线。 */
-function BucketLabelBoard({ dimensions, steps, op, layout, onPickValue, onTruncate }: {
+function BucketLabelBoard({ dimensions, steps, op, layout, stat, onPickValue, onTruncate }: {
   dimensions: BreakdownDimension[];
   steps: AdHocFilter[];
   op: '=' | '!=';
   layout: 'grid' | 'rows';
+  stat: 'heatmap' | 'percentiles';
   onPickValue: (key: string, value: string, op: '=' | '!=') => void;
   onTruncate: (depth: number) => void;
 }) {
@@ -186,7 +192,9 @@ function BucketLabelBoard({ dimensions, steps, op, layout, onPickValue, onTrunca
       role="region" aria-labelledby={titleId} data-slot="bucket-label-board">
       <h3 id={titleId} className="mb-1 text-sm font-semibold text-ink-soft">按 label 收窄</h3>
       <p className="mb-3 text-xs text-ink-muted" role="status" data-slot="bucket-label-hint">
-        直方图指标以 le × 时间热力图呈现；点取值继续收窄，已应用的取值可撤销该级
+        {stat === 'percentiles'
+          ? '直方图指标以 le 派生分位数折线；点取值继续收窄，已应用的取值可撤销该级'
+          : '直方图指标以 le × 时间热力图呈现；点取值继续收窄，已应用的取值可撤销该级'}
       </p>
       <div className={layout === 'grid' ? 'grid grid-cols-1 gap-3 lg:grid-cols-3' : 'flex flex-col gap-3'}
         role="group" aria-label="直方图 label 分组" data-slot="bucket-label-groups" data-layout={layout}>
@@ -230,7 +238,7 @@ function BucketLabelBoard({ dimensions, steps, op, layout, onPickValue, onTrunca
 
 export function MetricBreakdown({
   metric, getTimeParams, appId, service, filterKey = '', enabled, refreshKey = 0,
-  groupBy, layout, op, step, onGroupBy, onLayout, onOp, onBack, onPickValue, onTruncate, apps, onSwitchApp,
+  groupBy, layout, op, stat, step, onGroupBy, onLayout, onOp, onStat, onBack, onPickValue, onTruncate, apps, onSwitchApp,
 }: MetricBreakdownProps) {
   const { data, series, loading, error, retry } = useMetricBreakdown(
     metric, getTimeParams, appId, service, enabled, filterKey, refreshKey);
@@ -243,6 +251,11 @@ export function MetricBreakdown({
   // 直方图指标整页只用热力图口径：le 是 Y 轴，不再作为普通维度出现在 By label 里，
   // 也不画累计计数折线；其它 label 通过取值芯片收窄（见 BucketLabelBoard）。
   const isBucket = isBucketMetric(metric) && data.dimensions.some(d => d.key === 'le');
+  /** 只在显式选 percentiles 时派生分位数；默认 heatmap 路径不做这份计算。 */
+  const percentileSeries = useMemo(
+    () => isBucket && stat === 'percentiles' ? buildPercentileSeries(series, step) : [],
+    [isBucket, stat, series, step]);
+  const pctSummary = useMemo(() => percentileSummary(percentileSeries), [percentileSeries]);
   const byOptions = isBucket ? data.dimensions.filter(d => d.key !== 'le') : data.dimensions;
   const hasGroup = groupBy === 'all' || byOptions.some(d => d.key === groupBy);
   const effectiveGroupBy = hasGroup ? groupBy : 'all';
@@ -265,7 +278,7 @@ export function MetricBreakdown({
 
   return (
     <div data-slot="metric-breakdown" data-metric={metric} data-groupby={effectiveGroupBy} data-op={op}
-      data-view={isBucket ? 'heatmap' : 'line'} data-total={data.total}>
+      data-view={isBucket ? stat : 'line'} data-total={data.total}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3"
         data-slot="metric-breakdown-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -284,6 +297,21 @@ export function MetricBreakdown({
             <option value="all">All</option>
             {byOptions.map(d => <option key={d.key} value={d.key}>{d.key} ({d.series.length})</option>)}
           </select>
+          {isBucket && (
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
+              role="radiogroup" aria-label="直方图顶图口径" data-slot="metric-breakdown-stat" data-stat={stat}>
+              {([['heatmap', 'Heatmap'], ['percentiles', 'Percentiles']] as const).map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-checked={stat === v} data-stat={v}
+                  data-slot="metric-breakdown-stat-button" onClick={() => onStat(v)}
+                  title={v === 'heatmap' ? '桶 × 时间热力图（默认）' : 'histogram_quantile p50 / p90 / p99 分位数'}
+                  className={`rounded-md px-2 py-1 text-xs ${RING} ${
+                    stat === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'
+                  }`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
             role="group" aria-label="维度值下钻方式" data-slot="metric-breakdown-op">
             {([['=', '包含 (=)'], ['!=', '排除 (!=)']] as const).map(([v, label]) => (
@@ -352,9 +380,19 @@ export function MetricBreakdown({
       ) : (
         <>
           <div data-slot="metric-breakdown-top">
-            {isBucket ? (
-              <BucketHeatmap metric={metric} series={series} step={step} dark={dark} />
+            {isBucket ? (stat === 'percentiles' ? (
+              <div data-slot="metric-breakdown-percentiles" data-series={pctSummary.count}
+                data-points={pctSummary.points} data-monotonic={pctSummary.monotonic ? 'true' : 'false'}>
+                <PanelCard title={metric}
+                  description="histogram_quantile · p50 / p90 / p99（由累计桶的每秒速率派生）"
+                  actions={<span className="text-xs text-ink-muted" role="status">percentiles</span>}
+                  className="mb-4">
+                  <TimeSeriesChart series={percentileSeries} height={220} showLegendStats={false} showDataZoom={false} />
+                </PanelCard>
+              </div>
             ) : (
+              <BucketHeatmap metric={metric} series={series} step={step} dark={dark} />
+            )) : (
               <PanelCard title={metric} description={`avg · 共 ${data.total} 条原始序列`}
                 actions={<span className="text-xs text-ink-muted" role="status">avg</span>} className="mb-4">
                 <TimeSeriesChart series={data.aggregate} height={220} showLegendStats={false} showDataZoom={false} />
@@ -364,7 +402,9 @@ export function MetricBreakdown({
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink-soft">By label</h3>
             {isBucket && <span className="text-xs text-ink-muted" role="status"
-              data-slot="bucket-heatmap-le-hint">le 已作为热力图 Y 轴</span>}
+              data-slot="bucket-heatmap-le-hint">{stat === 'percentiles'
+                ? 'le 已用于分位数计算'
+                : 'le 已作为热力图 Y 轴'}</span>}
             <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true"
               data-slot="metric-breakdown-dim-count">
               {dimensions.length} 个维度
@@ -377,7 +417,7 @@ export function MetricBreakdown({
             </p>
           )}
           {isBucket ? (
-            <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout}
+            <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout} stat={stat}
               onPickValue={onPickValue} onTruncate={onTruncate} />
           ) : (
             <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}

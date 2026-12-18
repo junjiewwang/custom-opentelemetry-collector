@@ -13141,3 +13141,62 @@ test('Metric Query 的 _bucket 指标结果统一热力图口径', async ({ page
     }
   }
 });
+
+/** Grafana 单选组口径：histogram Breakdown 默认 Heatmap，显式切 Percentiles 才出 p50/p90/p99。 */
+test('Metrics Breakdown 直方图 Heatmap/Percentiles 显式单选口径', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBucket(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=http_server_request_body_size_bucket&app_id=app-bucket');
+      await expect.poll(async () => (await page.evaluate(HEATMAP_STATE)).heat?.canvas, { timeout: 10_000 }).toBe(1);
+      const statGroup = page.locator('[data-slot="metric-breakdown-stat"]');
+      await expect(statGroup).toHaveAttribute('role', 'radiogroup');
+      await expect(statGroup).toHaveAttribute('data-stat', 'heatmap');
+      await expect(page.locator('[data-slot="metric-breakdown-stat-button"]')).toHaveCount(2);
+      await expect(page.locator('[data-slot="metric-breakdown-stat-button"][data-stat="heatmap"]'))
+        .toHaveAttribute('aria-checked', 'true');
+      await expect(page.locator('[data-slot="metric-breakdown-stat-button"][data-stat="percentiles"]'))
+        .toHaveAttribute('aria-checked', 'false');
+      const s = await page.evaluate(HEATMAP_STATE);
+      expect(s.view).toBe('heatmap');
+      expect(s.toggle).toBe(false);
+      expect(s.leHint).toContain('热力图 Y 轴');
+      expect(s.boardHint).toContain('热力图');
+      expect(s.board).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      await page.locator('[data-slot="metric-breakdown-stat-button"][data-stat="percentiles"]').click();
+      await expect(page).toHaveURL(/bdStat=percentiles/);
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-view', 'percentiles');
+      await expect(statGroup).toHaveAttribute('data-stat', 'percentiles');
+      await expect(page.locator('[data-slot="metric-breakdown-stat-button"][data-stat="percentiles"]'))
+        .toHaveAttribute('aria-checked', 'true');
+      const pct = page.locator('[data-slot="metric-breakdown-percentiles"]');
+      await expect(pct).toHaveAttribute('data-series', '3');
+      await expect(pct).toHaveAttribute('data-monotonic', 'true');
+      expect(Number(await pct.getAttribute('data-points'))).toBeGreaterThan(0);
+      await expect(pct.locator('[data-slot="chart-canvas"] canvas')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-slot="bucket-heatmap"]')).toHaveCount(0);
+      const after = await page.evaluate(HEATMAP_STATE);
+      expect(after.board).toBe(true);
+      expect(after.toggle).toBe(false);
+      expect(after.leHint).toContain('分位数计算');
+      expect(after.boardHint).toContain('分位数');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+
+      // URL 是事实源：刷新后仍是显式选中的 percentiles，而不是偷偷回到默认。
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-breakdown-percentiles"]')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-view', 'percentiles');
+      await page.locator('[data-slot="metric-breakdown-stat-button"][data-stat="heatmap"]').click();
+      await expect(page).not.toHaveURL(/bdStat=/);
+      await expect(page.locator('[data-slot="bucket-heatmap"]')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-view', 'heatmap');
+    }
+  }
+});
