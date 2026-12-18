@@ -15,6 +15,7 @@ import { GRAFANA_COLORS } from '@/components/charts/chartTheme';
 import { PanelCard } from '@/components/ui/panel-card';
 import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '../hooks/useMetricBreakdown';
 import { decodeFilters, type AdHocFilter } from '../utils/filters';
+import { isBucketMetric } from '../utils/heatmap';
 import type { TimeParams } from '../hooks/useTimeRange';
 
 const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
@@ -241,7 +242,7 @@ export function MetricBreakdown({
   const dark = theme === 'dark';
   // 直方图指标整页只用热力图口径：le 是 Y 轴，不再作为普通维度出现在 By label 里，
   // 也不画累计计数折线；其它 label 通过取值芯片收窄（见 BucketLabelBoard）。
-  const isBucket = metric.endsWith('_bucket') && data.dimensions.some(d => d.key === 'le');
+  const isBucket = isBucketMetric(metric) && data.dimensions.some(d => d.key === 'le');
   const byOptions = isBucket ? data.dimensions.filter(d => d.key !== 'le') : data.dimensions;
   const hasGroup = groupBy === 'all' || byOptions.some(d => d.key === groupBy);
   const effectiveGroupBy = hasGroup ? groupBy : 'all';

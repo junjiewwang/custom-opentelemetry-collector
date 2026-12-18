@@ -13024,3 +13024,143 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   页签、命令面板 `ctrl+k`、查询历史、Split、
   原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
   视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。
+
+## 第一百四十五批：Metric Query 的 _bucket 结果与全站热力图口径统一
+
+### 起因
+
+前几批已把 `_bucket` 指标的 Metrics Browser 预览卡与 Select 后的
+Breakdown 整页统一成热力图，但用户反复截图的 **Metric Query** 页
+（`q=duration_bucket`）仍然把 100 条 `le` 序列画成叠在一起的折线，
+还带着 6 个折线图形切换按钮、Legend 选项、「折线图例已折叠」提示与
+8 条统计 footer——同类指标在同一产品里被混用了两种图表语义，
+正是此前「bucket 相关指标类型的图表不应该都是热力图吗」指出的缺口。
+
+本批先用真实浏览器重新对标 Grafana 12.2 Metrics Drilldown
+（`/tmp/b150-grafana.mjs`、`/tmp/b150-grafana-select.mjs`）：
+
+- 搜索 `duration_bucket` 得到 2 个候选，预览卡是 canvas；
+  `Select` 后 URL 写 `metric=duration_bucket&actionView=breakdown`，
+  顶部出现 **`percentiles` / `heatmap` 单选组，且 `heatmap` 的
+  `input[checked=""]` 为真**（默认热力图），顶图 canvas 1250×184；
+  截图 `grafana-shots/b150-grafana-bucket-selected.png` 肉眼复核：
+  色块按 le 桶分行、X 轴为时间、下方是同一条色阶。
+- 也就是说 Grafana 对 histogram 的默认语义就是热力图；
+  `percentiles`（`histogram_quantile` 折线）是用户显式切换后的另一种口径，
+  本批**没有**伪造这个切换。
+
+### 改动
+
+只统一这一页的结果视图语义，不新增后端 API、不动 Tempo 兼容端点、
+不改 `query_range` 参数与 Dashboard 数据口径：
+
+- `utils/heatmap.ts` 新增共享判定 `isBucketMetric(name)`；
+  MetricsBrowser / MetricBreakdown 原本各自 `endsWith('_bucket')`
+  的散装判断改为复用同一个函数，Query 页也用它，避免三处口径漂移。
+- `MetricsPage.tsx`：`isBucketQuery` 为真且 `format != table` 时
+  Query Result 复用既有 `BucketHeatmap`（`sum by (le)` → 正增量 / 步长
+  的每秒速率、色阶、数值摘要与可展开表格）；
+  结果卡描述改为「直方图桶 × 时间热力图，颜色表示每秒速率」；
+  `metric-viz-switch` 与高基数提示带 `data-view=heatmap|lines|table`，
+  折线图形按钮换成 `直方图热力图` 状态标签。
+  高基数提示同步改成「按 le 桶聚合成热力图，颜色表示每秒速率」，
+  `切换到统计表` / `Format: Table` 仍是查看全部序列统计的出路。
+- `MetricQueryPanel.tsx`：`_bucket` 指标隐藏只作用于折线统计的
+  `Legend` 选项（与 Table 模式隐藏它的既有理由一致），Step 保留
+  ——它决定热力图的速率步长。
+- 1 个新 Playwright 用例（272 个 `test(` 声明）覆盖桶指标热力图、
+  无折线控件、Table 来回切换、普通指标折线口径不变、深浅 × 390/1600；
+  143/144 两批用例与 `b148`/`b149` 护栏的**夹具**从
+  `duration_bucket` 改为 `go_goroutines`，让它们继续真正测折线口径，
+  而不是把断言悄悄放宽。自建护栏 `/tmp/b150-verify.mjs` 覆盖
+  7 模式 × 深浅 × 390/1600 = 28 态。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b150-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**14/14**。
+  `q=duration_bucket` 下 `Found 100 series` 的结果是
+  9 个 le 桶 / 2160 格 / 443 个有色格子、`data-min=0.067`、
+  `data-max=0.200`，色阶与数值表都在；没有 `chart-canvas`、
+  6 个折线按钮、Legend 选项或统计 footer。
+  `切换到统计表` 写 `format=table` 并出现统计表，切回又恢复热力图；
+  `q=go_goroutines` 仍是折线图 + 6 个图形按钮 + Legend。
+  截图 `grafana-shots/b150-real-query-heatmap-1458.png` 肉眼复核：
+  热力图形态与 Grafana 对照图一致，表单/侧栏/提示同屏协调。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **295/295 (16.9m)**。
+- 自建护栏 `/tmp/b150-verify.mjs` **140/140**：
+  断言覆盖基线语义/AA/几何、「同类指标不混用图表语义」、
+  视图状态与无效控件收敛、高基数提示与 Table 出路、
+  Table/Code/空/错误状态口径；
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 72 个护栏（71 个既有 + 本批）在同一正向构建上串行跑完
+  （71 个全绿，`b82` 的既有口径如实记录于「工具自查」）；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `4a90c56c…`、入口
+  `index-DHB7ebyY.js` `6ebccb54…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-Bwi01ODx.js` `2a759117…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 5 个产品文件后用 `git show HEAD:<path>` 精确退回 144 批实现
+（保留新用例与改过夹具的既有护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `dcfa3557…`（与 144 批正向入口一致）、
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200；
+  与 145 批正向入口 `4a90c56c…`、资源哈希均不同。
+- 144 批护栏 `b148` **160/160**、`b149` **178/178** 在扰动版复跑全绿，
+  说明扰动版确实是 144 批实现，没有混入本批改动。
+- 最终版护栏在扰动版复跑 **88/140（52 FAIL，有完整 SUMMARY）**：
+  失败集中在「同类指标不混用图表语义」（12 项，`duration_bucket`
+  仍是叠折线）、「视图状态与无效控件收敛」（28 项，
+  无 `data-view`、仍有 6 个折线按钮与 Legend）、
+  「高基数提示与 Table 出路」（12 项，仍写「图例已折叠」）。
+  88 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **1 failed**：新增的
+  「Metric Query 的 _bucket 指标结果统一热力图口径」在
+  `expect([data-slot="bucket-heatmap"]).toBeVisible()` 处超时，
+  说明扰动版的 Query 结果确实没有热力图。
+- 恢复后严格重建/重新部署，入口 HTML `4a90c56c…`、
+  17 个资源 sha256 全部与 145 批正向一致，且与扰动版不同。
+- 恢复后护栏 **140/140**、真实页面 **14/14**、定向 1 例
+  **1 passed**、恢复后干净全量 e2e **295/295**，Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 护栏首版 **128/140**：`empty` 模式下 `BucketHeatmap` 仍会渲染
+  「0 个 le 桶」的空区域，而 `empty`/`error` 因无序列不渲染
+  `metric-viz-switch`；按真实状态分流后 **140/140**，产品断言未放宽。
+- 为了让既有用例继续测**折线**语义，改的是夹具指标与 URL
+  （`duration_bucket`→`go_goroutines`、`le`→`component`），
+  不是把 `data-legend` / 图形按钮 / hint 断言删掉。
+- Grafana 的 `data-testid` 值字面带 `"data-testid "` 前缀，
+  radio 的 checked 只能从内部 `input[checked]` 取；没有靠文案猜默认视图。
+- 72 个护栏里 `b82` 仍 **2/3**（与 143/144 批查明的原因一致：
+  它依赖 `/logs` 的实时 severity 计数，当前计数为 0），
+  未当作通过也未放宽其断言；本批 `b150` **140/140**。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host `0B / 0B`、
+minikube `0B / 3.343GB`，负向/恢复镜像后再一轮 `0B / 5.587GB`）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批补齐的是 **Query 结果区**的 `_bucket` 热力图口径；
+  Dashboard 面板网格仍按既有曲线口径展示，没有偷偷改它的语义。
+- 与 Grafana 对照后仍**明确未做**：`percentiles`
+  （原生 `histogram_quantile` 分位数切换）、Related metrics /
+  Related logs 页签、命令面板 `ctrl+k`、查询历史、Split。
+  没有把它们伪装成已实现。左栏 `筛选条件` 与 Builder 的状态重复仍未动；
+  矮视口仍需一次滚轮才能看到热力图色阶以下的数值表，但内容可达。

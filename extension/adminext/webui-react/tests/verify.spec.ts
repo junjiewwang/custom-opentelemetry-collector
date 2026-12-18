@@ -12929,16 +12929,16 @@ async function mockMetricsQueryMany(page: Page, count: number) {
   await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
     contentType: 'application/json', body: '{"points":[]}' }));
   await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
-    contentType: 'application/json', body: '{"data":["duration_bucket","go_goroutines"]}' }));
+    contentType: 'application/json', body: '{"data":["go_goroutines","duration_bucket"]}' }));
   await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
-    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+    contentType: 'application/json', body: '{"data":["component","service_name"]}' }));
   await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
     contentType: 'application/json', body: '{"data":["demo"]}' }));
   await page.route('**/api/v2/observability/metrics/query_range**', route => {
     const now = Date.now(), times = [now - 60000, now - 30000, now];
     const data = Array.from({ length: count }, (_, i) => ({
-      metric: 'duration_bucket',
-      labels: { __name__: 'duration_bucket', le: String(i), operation: 'GET',
+      metric: 'go_goroutines',
+      labels: { __name__: 'go_goroutines', component: String(i), operation: 'GET',
         service_name: 'springboot-jdk8u202-otel-demo', time_bucket: `${i * 10}-${i * 10 + 10}` },
       values: times.map((t, j) => ({ timeUnixMilli: String(t), value: 1 + i + j })),
     }));
@@ -12954,7 +12954,7 @@ test('Metric Query 高基数结果图例折叠与表单栅格', async ({ page })
     await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
     for (const width of [390, 1600]) {
       await page.setViewportSize({ width, height: 950 });
-      await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines&app_id=app-q');
       await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 12 series', { timeout: 15_000 });
       await expect(page.locator('[data-slot="chart-canvas"]')).toHaveAttribute('data-legend', 'hidden', { timeout: 10_000 });
       const hint = page.locator('[data-slot="metric-query-high-cardinality"]');
@@ -12980,7 +12980,7 @@ test('Metric Query 高基数结果图例折叠与表单栅格', async ({ page })
       await expect(hint).toHaveCount(0);
       await page.unroute('**/api/v2/observability/metrics/query_range**');
       await mockMetricsQueryMany(page, 3);
-      await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines&app_id=app-q');
       await expect(page.locator('[data-slot="chart-canvas"]')).toHaveAttribute('data-legend', 'scroll', { timeout: 15_000 });
       await expect(page.locator('[data-slot="metric-query-high-cardinality"]')).toHaveCount(0);
       await page.unroute('**/api/v2/observability/metrics/query_range**');
@@ -12996,15 +12996,15 @@ async function mockShortViewportQuery(page: Page) {
   await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
     contentType: 'application/json', body: '{"points":[]}' }));
   await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
-    contentType: 'application/json', body: JSON.stringify({ data: Array.from({ length: 42 }, (_, i) => i === 0 ? 'duration_bucket' : `metric_candidate_${i}`) }) }));
+    contentType: 'application/json', body: JSON.stringify({ data: Array.from({ length: 42 }, (_, i) => i === 0 ? 'go_goroutines' : `metric_candidate_${i}`) }) }));
   await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
     contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
   await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
     contentType: 'application/json', body: '{"data":["demo"]}' }));
   await page.route('**/api/v2/observability/metrics/query_range**', route => {
     const now = Date.now(), times = [now - 60000, now - 30000, now];
-    const data = Array.from({ length: 12 }, (_, i) => ({ metric: 'duration_bucket',
-      labels: { __name__: 'duration_bucket', le: String(i) },
+    const data = Array.from({ length: 12 }, (_, i) => ({ metric: 'go_goroutines',
+      labels: { __name__: 'go_goroutines', component: String(i) },
       values: times.map((t, j) => ({ timeUnixMilli: String(t), value: 1 + i + j })) }));
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
   });
@@ -13033,7 +13033,7 @@ test('矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛', asy
   });
   for (const [width, height] of [[1458, 903], [1366, 768]] as const) {
     await page.setViewportSize({ width, height });
-    await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+    await page.goto('/ui/metrics?tab=query&q=go_goroutines&app_id=app-q');
     await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 12 series', { timeout: 15_000 });
     await expect(page.locator('[data-slot="chart-canvas"] canvas')).toBeVisible({ timeout: 10_000 });
     const s = await geo();
@@ -13061,10 +13061,83 @@ test('矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛', asy
   }
   // 常规高度仍是 360 契约，不为矮视口擅自改掉桌面默认口径。
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+  await page.goto('/ui/metrics?tab=query&q=go_goroutines&app_id=app-q');
   await expect(page.locator('[data-slot="chart-canvas"] canvas')).toBeVisible({ timeout: 15_000 });
   const tall = await geo();
   expect(tall.chart!.h).toBe(360);
   expect(tall.oy).toBe('auto');
   expect(tall.sw).toBeLessThanOrEqual(1600);
+});
+
+/** _bucket 指标在 Query 结果区与 Browser 预览 / Breakdown 共用热力图口径，不混用折线语义。 */
+async function mockBucketQuery(page: Page, metric: string, labelKey: string, count = 12) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-q","name":"query-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["duration_bucket","go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","component","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["demo"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now(), times = [now - 60000, now - 30000, now];
+    const data = Array.from({ length: count }, (_, i) => ({ metric,
+      labels: { __name__: metric, [labelKey]: labelKey === 'le' ? String(i * 0.1) : `component-${i}`,
+        operation: 'GET', service_name: 'springboot-jdk8u202-otel-demo' },
+      values: times.map((t, j) => ({ timeUnixMilli: String(t), value: 10 + i + j * (2 + i) })) }));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+}
+
+test('Metric Query 的 _bucket 指标结果统一热力图口径', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await mockBucketQuery(page, 'duration_bucket', 'le');
+      await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+      await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 12 series', { timeout: 15_000 });
+      const heat = page.locator('[data-slot="bucket-heatmap"]');
+      await expect(heat).toBeVisible({ timeout: 10_000 });
+      await expect(heat).toHaveAttribute('data-buckets', '12');
+      expect(Number(await heat.getAttribute('data-cells'))).toBeGreaterThan(0);
+      expect(Number(await heat.getAttribute('data-nonzero'))).toBeGreaterThan(0);
+      await expect(page.locator('[data-slot="bucket-heatmap-canvas"] canvas')).toBeVisible();
+      await expect(page.locator('[data-slot="bucket-heatmap-scale"]')).toBeVisible();
+      await expect(page.locator('[data-slot="chart-canvas"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="chart-legend-stats-summary"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-viz-switch"]')).toHaveAttribute('data-view', 'heatmap');
+      await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-query-view-kind"]')).toContainText('直方图热力图');
+      await expect(page.locator('[data-slot="metric-query-legend"]')).toHaveCount(0);
+      const hint = page.locator('[data-slot="metric-query-high-cardinality"]');
+      await expect(hint).toHaveAttribute('data-view', 'heatmap');
+      await expect(hint).toContainText('按 le 桶聚合成热力图');
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(sw).toBeLessThanOrEqual(width);
+      // Table 仍是查看全部序列统计的出路，不是另一种图表语义。
+      await page.locator('[data-slot="metric-query-to-table"]').click();
+      await expect(page).toHaveURL(/format=table/);
+      await expect(page.locator('[data-slot="metric-query-table"]')).toBeVisible({ timeout: 10_000 });
+      await expect(heat).toHaveCount(0);
+      await page.locator('[data-slot="metric-query-format"]').selectOption('timeseries');
+      await expect(heat).toBeVisible({ timeout: 10_000 });
+      // 普通指标仍走折线：Legend / 图形切换 / 高基数图例折叠都保持原口径。
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockBucketQuery(page, 'go_goroutines', 'component');
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines&app_id=app-q');
+      await expect(page.locator('[data-slot="chart-canvas"]')).toHaveAttribute('data-legend', 'hidden', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="bucket-heatmap"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-viz-switch"]')).toHaveAttribute('data-view', 'lines');
+      await expect(page.locator('[data-slot="metric-viz-switch"] [data-viz]')).toHaveCount(6);
+      await expect(page.locator('[data-slot="metric-query-legend"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-query-high-cardinality"]')).toHaveAttribute('data-view', 'lines');
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+    }
+  }
 });

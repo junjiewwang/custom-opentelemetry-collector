@@ -11,6 +11,7 @@ import MetricBucketPreview from './MetricBucketPreview';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import { formatYAxisValue } from '@/utils/metric';
 import { useMetricBrowser } from '../hooks/useMetricBrowser';
+import { isBucketMetric } from '../utils/heatmap';
 import type { TimeParams } from '../hooks/useTimeRange';
 
 export interface MetricsBrowserProps {
@@ -93,7 +94,7 @@ export function MetricsBrowser({
           // Grafana 对 _bucket 指标的预览就是热力图，不能拿累计计数画 avg 曲线。
           // 只看指标名口径：即使当前 app/筛选下没有数据，也不能把直方图指标
           // 的卡片退化成 avg 折线口径（Grafana 的 _bucket 预览固定是热力图）。
-          const isBucket = name.endsWith('_bucket');
+          const isBucket = isBucketMetric(name);
           return (
             <section key={name} role="region" aria-labelledby={`metrics-browser-title-${name}`}
               className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metrics-browser-card" data-metric={name}>

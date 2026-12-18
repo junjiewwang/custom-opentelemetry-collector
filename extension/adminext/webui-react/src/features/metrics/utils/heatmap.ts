@@ -38,6 +38,11 @@ export interface BucketHeatmapData {
   valid: boolean;
 }
 
+/** 直方图桶指标统一判定：Browser 预览 / Breakdown / Query 结果共用同一口径。 */
+export function isBucketMetric(name: string): boolean {
+  return name.trim().endsWith('_bucket');
+}
+
 /** 把 '15s' / '300s' 这类 step 解析成毫秒；异常时退化为 15s。 */
 export function stepToMs(step: string): number {
   const n = Number.parseInt(step, 10);

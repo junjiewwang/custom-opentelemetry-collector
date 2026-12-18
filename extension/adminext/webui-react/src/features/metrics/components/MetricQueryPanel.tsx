@@ -13,6 +13,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react'
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
 import { AGGREGATION_OPTIONS, FILL_OPTIONS } from '@/types/metric';
 import { buildExpr, parseExpr } from '../utils/expr';
+import { isBucketMetric } from '../utils/heatmap';
 import type { UseMetricQueryReturn } from '@/features/metrics/hooks/useMetricQuery';
 
 export type ChartViz = 'line' | 'area' | 'points' | 'stacked-area' | 'bar' | 'stacked-bar';
@@ -55,6 +56,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
     fill, setFill,
     loading, error, requestId, executeQuery,
   } = query;
+  /** 直方图桶指标在 Query 结果区走热力图，Legend 是折线图专属的无效选项。 */
+  const isBucketQuery = isBucketMetric(metricInput);
 
   // -- GROUP BY tag multi-select state ---------------------------------
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -365,8 +368,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           Example 快捷入口并入同一行，少一整行纵向 chrome，矮视口下结果区更早可见。 */}
       <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs text-ink-muted [@media(max-height:940px)]:mt-2 [@media(max-height:940px)]:pt-2" role="group" aria-label="查询选项" data-slot="metric-query-options">
         <span className="font-medium text-ink-muted">Options</span>
-        {/* Legend 只作用于图表统计，Table 模式下不展示这个无效选项 */}
-        {explore.format !== 'table' && (
+        {/* Legend 只作用于折线图统计：Table 与 _bucket 热力图模式下不展示这个无效选项 */}
+        {explore.format !== 'table' && !isBucketQuery && (
           <label className="flex items-center gap-1.5">Legend:
             <select value={explore.legend} onChange={e => explore.setLegend(e.target.value as 'verbose' | 'hidden')}
               data-slot="metric-query-legend" className="rounded border border-line bg-canvas px-1.5 py-1 text-ink focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500">

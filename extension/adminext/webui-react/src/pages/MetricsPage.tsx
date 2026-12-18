@@ -31,6 +31,9 @@ import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import MetricBreakdown from '@/features/metrics/components/MetricBreakdown';
 import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
+import BucketHeatmap from '@/features/metrics/components/BucketHeatmap';
+import { isBucketMetric } from '@/features/metrics/utils/heatmap';
+import { useThemeContext } from '@/hooks/useTheme';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
 import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
@@ -44,6 +47,8 @@ type TabType = 'dashboard' | 'query' | 'browser';
 const QUERY_CHART_HEIGHT = 'clamp(240px, 38vh, 360px)';
 
 export default function MetricsPage() {
+  const { theme } = useThemeContext();
+  const dark = theme === 'dark';
   // -- Routing -----------------------------------------------------------
   const navigate = useNavigate();
   const { searchParams, patch } = useUrlState();
@@ -152,6 +157,8 @@ export default function MetricsPage() {
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
     activeTab === 'query' && available === true, initialMetric, commitQuery,
     initialLabels, initialAggregation, initialStep, initialScope);
+  /** 直方图桶指标在 Query 结果区也走热力图，与 Browser 预览 / Breakdown 同一口径。 */
+  const isBucketQuery = isBucketMetric(metricQuery.metricInput);
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
@@ -444,11 +451,13 @@ export default function MetricsPage() {
                       </span>
                     </div>
                   )}
-                  {/* 高基数结果：图例折叠后给出可执行的「查看全部统计」出路，不把 100 条长名字铺在图上 */}
+                  {/* 高基数结果：给出可执行的「查看全部统计」出路；桶指标说明热力图口径，不把 100 条长名字铺在图上 */}
                   {metricQuery.chartSeries.length > LEGEND_MAX_SERIES && queryFormat !== 'table' && (
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted [@media(max-height:940px)]:mb-2"
-                      role="status" data-slot="metric-query-high-cardinality">
-                      <span>{metricQuery.chartSeries.length} 条序列，折线图例已折叠以免遮挡曲线；Table 可查看全部序列统计。</span>
+                      role="status" data-slot="metric-query-high-cardinality" data-view={isBucketQuery ? 'heatmap' : 'lines'}>
+                      <span>{metricQuery.chartSeries.length} 条序列，{isBucketQuery
+                        ? '按 le 桶聚合成热力图，颜色表示每秒速率'
+                        : '折线图例已折叠以免遮挡曲线'}；Table 可查看全部序列统计。</span>
                       <button type="button" data-slot="metric-query-to-table" onClick={() => setQueryFormat('table')}
                         className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-primary-700 hover:bg-line-strong dark:text-primary-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                         切换到统计表
@@ -463,17 +472,23 @@ export default function MetricsPage() {
                       ? '正在按当前条件取数…'
                       : metricQuery.chartSeries.length === 0 && adhocFilters.length > 0
                         ? '当前 Filters 下没有匹配的序列'
-                        : '所选时间范围内的指标序列'}
+                        : isBucketQuery && queryFormat !== 'table'
+                          ? '直方图桶 × 时间热力图，颜色表示每秒速率'
+                          : '所选时间范围内的指标序列'}
                     actions={metricQuery.chartSeries.length > 0 && (
-                      <div className="flex max-w-full flex-wrap items-center justify-end gap-2" role="group" aria-label="结果展示" data-slot="metric-viz-switch">
+                      <div className="flex max-w-full flex-wrap items-center justify-end gap-2" role="group" aria-label="结果展示"
+                        data-slot="metric-viz-switch"
+                        data-view={isBucketQuery && queryFormat !== 'table' ? 'heatmap' : queryFormat === 'table' ? 'table' : 'lines'}>
                         {metricQuery.loading
                           ? <span role="status" className="inline-flex items-center text-xs text-ink-muted">
                               <i aria-hidden="true" className="fas fa-sync-alt fa-spin" /><span className="sr-only">更新中</span>
                             </span>
                           : <span className="text-xs text-ink-muted">{metricQuery.chartSeries.length} series</span>}
-                        {/* Viz 快捷切换只作用于图表；Table 模式下不展示这组无效按钮 */}
-                        {queryFormat !== 'table' && (
-                          <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5"
+                        {/* Viz 快捷切换只作用于折线类图表；Table 与 _bucket 热力图不展示这组无效按钮 */}
+                        {queryFormat !== 'table' && (isBucketQuery
+                          ? <span className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] text-primary-700 dark:text-primary-200"
+                              role="status" data-slot="metric-query-view-kind">直方图热力图</span>
+                          : <div className="flex max-w-full flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5"
                             role="group" aria-label="图表类型">
                             {VIZ_OPTIONS.map(opt => (
                               <button key={opt.value} type="button" data-viz={opt.value}
@@ -520,7 +535,11 @@ export default function MetricsPage() {
                       </div>
                     ) : queryFormat === 'table'
                       ? <QueryResultTable series={metricQuery.chartSeries} loading={metricQuery.loading} />
-                      : <TimeSeriesChart
+                      : isBucketQuery
+                        /* 直方图桶指标与 Browser 预览 / Breakdown 共用热力图口径，不混用折线语义 */
+                        ? <BucketHeatmap metric={metricQuery.metricInput} series={metricQuery.chartSeries}
+                            step={getParams().step} dark={dark} />
+                        : <TimeSeriesChart
                           series={metricQuery.chartSeries}
                           chartType={queryViz}
                           loading={metricQuery.loading}
