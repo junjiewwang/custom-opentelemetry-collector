@@ -28,6 +28,7 @@ import QueryResultTable from '@/features/metrics/components/QueryResultTable';
 import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
+import MetricBreakdown from '@/features/metrics/components/MetricBreakdown';
 import MetricVariableBar from '@/features/metrics/components/MetricVariableBar';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
 import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
@@ -65,6 +66,10 @@ export default function MetricsPage() {
   const [browserQuery, setBrowserQuery] = useState(searchParams.get('browserQ') ?? '');
   const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
   const [browserLayout, setBrowserLayout] = useState<'grid' | 'rows'>(searchParams.get('browserLayout') === 'rows' ? 'rows' : 'grid');
+  // Select 后的维度下钻也落在 URL：指标 / 按哪个 label 分组 / 布局可分享、可回退
+  const breakdownMetric = searchParams.get('breakdown') ?? '';
+  const breakdownBy = searchParams.get('byLabel') ?? 'all';
+  const breakdownLayout: 'grid' | 'rows' = searchParams.get('bdLayout') === 'rows' ? 'rows' : 'grid';
   // Grafana 式 ad hoc filter 变量：作用到整页所有查询
   const [adhocFilters, setAdhocFilters] = useState<AdHocFilter[]>(() => decodeFilters(searchParams.get('filters')));
   const filterKey = encodeFilters(adhocFilters);
@@ -146,13 +151,20 @@ export default function MetricsPage() {
   const metricPanels = useMetricPanels(getParams, appId, service,
     activeTab === 'dashboard' && available === true, timeRange, filterKey);
 
-  /** 从指标预览网格 Select：直接把该指标加成 Dashboard 面板并切过去。 */
+  /** 从指标预览网格 Select：进入该指标的 Breakdown 下钻，而不是塞一张全序列面板。 */
   const selectBrowserMetric = useCallback((name: string) => {
-    metricPanels.addPanel(name);
-    setActiveTab('dashboard');
-    // 搜索词与布局留在 URL（也留在 state），用户回到预览网格还能继续挑下一个指标。
-    patch({ tab: null });
-  }, [metricPanels.addPanel, patch]);
+    setActiveTab('browser');
+    // 导航级动作入历史栈；搜索词与布局留在 URL，回来还能继续挑下一个指标。
+    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null }, { replace: false });
+  }, [patch]);
+  const changeBreakdownBy = useCallback((value: string) => patch({ byLabel: value === 'all' ? null : value }), [patch]);
+  const changeBreakdownLayout = useCallback((value: 'grid' | 'rows') =>
+    patch({ bdLayout: value === 'grid' ? null : value }), [patch]);
+  /** 点维度取值 = 追加一条 ad hoc filter，所有指标查询随之下钻。 */
+  const pickBreakdownValue = useCallback((key: string, value: string) => {
+    if (adhocFilters.some(f => f.key === key && f.op === '=' && f.value === value)) return;
+    changeFilters([...adhocFilters, { key, op: '=', value }]);
+  }, [adhocFilters, changeFilters]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
   const changeApp = useCallback((id: string) => {
@@ -336,12 +348,32 @@ export default function MetricsPage() {
             onChange={(id) => {
               setActiveTab(id as TabType);
               // 切视图是导航级动作，入历史栈以便浏览器后退；筛选类调整仍用 replace。
-              patch({ tab: id === 'dashboard' ? null : id }, { replace: false });
+              patch({ tab: id === 'dashboard' ? null : id, breakdown: null, byLabel: null, bdLayout: null },
+                { replace: false });
             }}
           />
 
-          {/* Grafana Metrics Drilldown 风格：指标预览网格 */}
-          {activeTab === 'browser' && (
+          {/* Grafana Metrics Drilldown 风格：指标预览网格 / Select 后的维度下钻 */}
+          {activeTab === 'browser' && (breakdownMetric ? (
+            <MetricBreakdown
+              metric={breakdownMetric}
+              getTimeParams={getParams}
+              appId={appId}
+              service={service}
+              filterKey={filterKey}
+              enabled={!appsLoading && available === true}
+              refreshKey={browserRefreshKey}
+              groupBy={breakdownBy}
+              layout={breakdownLayout}
+              onGroupBy={changeBreakdownBy}
+              onLayout={changeBreakdownLayout}
+              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null }, { replace: false })}
+              onPickValue={pickBreakdownValue}
+              onTruncate={(depth) => changeFilters(adhocFilters.slice(0, depth))}
+              apps={apps}
+              onSwitchApp={changeApp}
+            />
+          ) : (
             <MetricsBrowser
               metricNames={metricNames}
               query={browserQuery}
@@ -356,8 +388,7 @@ export default function MetricsPage() {
               refreshKey={browserRefreshKey}
               onSelect={selectBrowserMetric}
             />
-          )}
-
+          ))}
           {/* Grafana 风格默认视图：变量栏 + 可配置面板网格 */}
           {activeTab === 'dashboard' && (
             <MetricDashboard

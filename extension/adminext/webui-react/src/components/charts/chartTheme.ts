@@ -103,6 +103,8 @@ export function buildTimeSeriesOption(params: {
   threshold?: { value: number; label: string; color?: string };
   /** 深色主题：坐标轴 / 图例 / tooltip 用深色配色 */
   dark?: boolean;
+  /** 紧凑小卡：稀疏 X 轴刻度并抑制重叠标签（默认口径不变） */
+  compactAxis?: boolean;
 }): echarts.EChartsCoreOption {
   const {
     series, chartType, yAxisFormatter,
@@ -111,6 +113,7 @@ export function buildTimeSeriesOption(params: {
     showLegendStats = false,
     threshold,
     dark = false,
+    compactAxis = false,
   } = params;
   const { gridLineStyle, axisLabelStyle, axisLineStyle } = chartAxisStyles(dark);
   const colors = chartTextColors(dark);
@@ -188,10 +191,12 @@ export function buildTimeSeriesOption(params: {
   // -- X Axis -----------------------------------------------------------
   const xAxis: echarts.EChartsCoreOption['xAxis'] = {
     type: 'time',
+    splitNumber: compactAxis ? 4 : undefined,
     axisLine: axisLineStyle,
     axisTick: { show: false },
     axisLabel: {
       ...axisLabelStyle,
+      hideOverlap: compactAxis,
       formatter: (value: unknown) => {
         const d = new Date(value as number);
         return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;

@@ -11823,3 +11823,224 @@ Ingress 抓到扰动入口/CSS/懒块与 136 批字节完全一致：
   时间平移 affordance 都**没有**在本批处理；本批 40 态改动前后
   `hard=[]`、`wide=0`、页面异常 0、几何与各按钮环/status/alert
   计数都达标，没有把「已经达标」写成修复证据。
+
+## 第一百三十八批：Metrics Browser Select 后按维度下钻（Grafana Breakdown 口径）
+
+### 起因
+
+用户连续质问「select 之后有没有下钻、好好对比 Grafana 了吗、图表的维度值展示你好好分析了吗」、
+「为什么只支持一级下钻，不支持 2 级以及多级下钻」、
+「为啥不支持 http_server_request_body_size_bucket 指标的显示」。
+前一批已承认：Grafana 对比识别出的 gap #2 被反复写进「本批边界」而不修，
+多轮只做 `role`/环/语义色收敛。本批不再堆细节，直接用真实页面证据
+把这个核心交互连同多级路径、跨应用数据出路一起补齐。
+
+改动前的真实证据（同一数据源、同一 `active_requests`）：
+
+- Grafana 12.2.0 + Metrics Drilldown 1.0.34：点 Select 后 URL 为
+  `metric=active_requests&actionView=breakdown&var-groupby=$__all&breakdownLayout=grid`；
+  顶部一条 `avg` 聚合曲线，Breakdown / Related metrics / Related logs 页签，
+  `By label: All` 组合框与 Grid/Rows 视图，下面是**按维度拆开的面板**
+  `app_id (1)`、`component (3)`、`http_response_status_code (4)`、
+  `http_route (9)`、`operation (12)`、`time_bucket (11)`……
+  每个面板的图例直接是维度取值（`200`/`201`/`404`、`GET /es/health`、
+  `CLIENT`/`SERVER`），并有自己的 Select 继续下钻。
+  证据 `/tmp/grafana-shots/grafana-breakdown-fresh.png` 与
+  `grafana-breakdown-fresh.json`。
+- 我们：Select 只调 `addPanel(name)` + 切 Dashboard，URL 不留指标/分组信息；
+  新增的 "Panel 4" 直接画全量 **80 条序列**，序列名是
+  `active_requests{component="…", http_response_status_code="200", …}`
+  这种整串标签组合，ECharts 图例翻页 `1/80`，统计 footer 截断到
+  220px 且只显示前 8 条（页面明写「仅显示前 8 条，还有 72 条序列…」）。
+  证据 `ours-after-select-fresh-1600.png`（改动前）与 `/tmp/ours-select-note.mjs`。
+- 多级与 histogram 的真实排查结论：
+  数据层其实能累积 filters（8 → 4 → 2 条序列），但没有「级」的呈现；
+  `http_server_request_body_size_bucket` **在 162 个指标名里**，
+  但默认 `app_id=test003` 下 `query_range` 返回 `{"data":[]}`；
+  同一指标在 `app_id=z1l8pFk0vpogGHVL`（collector-self）下返回 32 条序列，
+  标签含 `le`、`service_name=customcol`。所以不是「不支持显示」，
+  而是全局单选应用筛选把它过滤掉，且空态没有给出换应用的出路。
+  证据 `/tmp/b143-histo.mjs`、`/tmp/b143-histo2.mjs`、
+  `/tmp/b143-newfeatures.mjs` 与 `grafana-shots/ours-histogram-*.png`。
+
+### 改动
+
+按「一个功能精细设计到极致」实现 Select → Breakdown → 多级下钻，不新增后端 API、
+不动 Tempo 兼容端点与 Go 后端：
+
+- 新增 `useMetricBreakdown.ts`：对选中指标只取一次
+  `query_range`（与预览网格同一端点、同一 app/service/filters/时间窗口径），
+  竞态序号 + 卸载保护；`aggregateAvg` 按时间戳取算术平均，
+  `buildBreakdown` 派生一条 `avg` 聚合序列与按 label 分组的「维度取值」序列
+  （序列名就是取值本身，缺失值记 `<unspecified key>`）；
+  `probeMetricApps` 只在空结果时探测其它应用是否拥有该指标数据。
+- 新增 `MetricBreakdown.tsx`：`Select new metric` 返回 +
+  `Metrics Browser › <metric> › Breakdown` 面包屑、
+  `By label` 组合框（All + 每个维度带取值数）、Grid/Rows 布局组、
+  顶部一条 avg 曲线与「avg · 共 N 条原始序列」；
+  每个维度一张 `role="region"` 卡片，标题 `<label> (N)`、
+  维度 Select（`aria-pressed`）、维度值曲线与可键盘聚焦的取值芯片
+  （身份色同序 `GRAFANA_COLORS`、`aria-label`、`title`、深色变体与焦点环）。
+- **多级下钻路径**：`metric-breakdown-path` 展示
+  `指标 › k1=v1 › k2=v2 …` 与「第 N 级」播报，每级台阶可点并
+  `onTruncate(depth)` 保留前 depth 条 filter；已应用的取值芯片
+  `data-applied`/`aria-pressed`，再点即撤销该级及之后的筛选。
+  取值芯片首次点击追加 `filters=k=v`，数据层按新筛选重取并重算维度，
+  因此 2 级、N 级收窄 + 逐级回退都是显式的、可键盘操作的。
+- **跨应用空结果出路**：空态说明「该指标可能属于其它应用」，
+  探测到有数据的应用后给出一键切换按钮（切换到
+  `collector-self（N 条序列）`），切完保留下钻上下文。
+- `MetricsPage.tsx`：`selectBrowserMetric` 改为
+  `patch({ tab:'browser', breakdown: name, ... })`（导航级入历史栈），
+  browser 视图按 `breakdown` 渲染 `MetricsBrowser` 或 `MetricBreakdown`；
+  页签仍是 3 个；维度值下钻复用 `changeFilters`（ad hoc filter），
+  逐级回退用 `adhocFilters.slice(0, depth)`。
+- `TimeSeriesChart`/`chartTheme` 加可选 `compactAxis`（稀疏 X 轴刻度 +
+  `hideOverlap`），仅维度小卡启用，默认口径不变。
+- 2 个既有用例从「Select 加 Dashboard 面板」更新为新行为口径；
+  新增 5 个 Playwright 用例（263 个 test 声明）覆盖主流程、
+  By label/布局、取值下钻/返回/状态播报、多级路径与逐级回退、
+  histogram 跨应用切换。新增 `BREAKDOWN_STATE`、
+  `mockMetricsBreakdown`、`mockMetricsBreakdownApps` 辅助。
+
+### 验证证据
+
+- 真实 Ingress 复跑 Select：URL 变为
+  `?tab=browser&…&breakdown=active_requests`，不再出现 "Panel 4"；
+  页面为 1 条 avg 顶图 + 12 个维度卡 + 13 个 canvas，
+  `By label` 有 12 个维度选项，取值芯片为 `200`/`201`/`404`、
+  `GET /es/health` 等短名（`ours-after-select-fresh-1600.png` 更新后）。
+- 多级与 histogram 真实页面：8 → 4 → 2 条序列对应
+  `第 0/1/2 级`，点第 1 级台阶回到 4 条，点已应用芯片回到 8 条；
+  `http_server_request_body_size_bucket` 在 collector-self 下
+  得到 32 条序列、9 张维度卡（含 `le (16)`）与 10 个 canvas；
+  在 test003 下空态出现一键切应用按钮，点击后加载出 `le` 维度。
+- `/tmp/b143-audit.mjs` 56 态（深浅 × 390/1600 ×
+  `browser/select/all/by/rows/filtered/value/back/level2/stepback/
+  apphint/loading/error/empty`），受控 9 序列 × 5 维度 + 3 应用夹具：
+  Select 流程 5 张维度卡、`byLabel` 收敛为 1 张、
+  `bdLayout=rows` 改布局、filter 让 `total` 9 → 3、
+  多级路径 0/1/2 级与逐级回退、跨应用空结果出路；
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、`wide=0`、页面异常 0。
+- `/tmp/b143-verify.mjs` 自建护栏 **336/336**：56 组 × 5 项
+  （基线语义/AA/几何、下钻导航与分组控件、多级下钻路径、
+  聚合与维度语义、维度值展示与既有能力）+ 聚合口径/维度数量、
+  下钻写回 URL、跨应用空结果出路等模式断言。
+- Ingress 正向部署字节：入口 HTML `f8fc27ee…`、入口
+  `index-DHzGUoXj.js` `2e71fcd3…`、`index-D1w8ZosA.css`
+  `70699230…`、`vendor-react-DviGa1c3.js` `83d73694…`；
+  17 个 `dist/assets` 文件（含 `MetricsPage-C40UlCkz.js`
+  `5d29e313…`、`TimeSeriesChart-DkOiplTZ.js` `2b13bbb8…`、
+  `LogsPage-D8fUefsR.js` `297da79a…`、
+  `TracesPage-DggyxBRI.js` `139f356c…`）与 Ingress sha256 逐一相等，
+  Ingress 200、pod `custom-otlp-collector-86cc5755dd-w8cg7` 就绪。
+- 回归护栏（最终构建上 65 个串行跑完）：76 3/3、77 4/4、78 3/3、79 3/3、80 3/3、81 3/3、82 2/3（`/logs` 节点抖动）、83 4/4、86 3/3、87 3/3、89 3/3、90 6/6、91 6/6、92 6/6、93 7/7、94 7/7、95 7/7、96 21/21、97 37/37、98 27/27、99 36/36、100 30/30、101 27/27、102 28/28、103 33/33、104 41/41、105 53/53、106 47/47、107 37/37、108 38/38、109 54/54、110 38/38、111 52/52、112 59/59、113 49/49、114 53/53、115 40/40、116 64/64、117 84/84、118 156/156、119 176/176、120 156/156、121 180/180、122 236/236、123 180/180、124 192/192、125 144/144、126 132/132、127 108/108、128 136/136、129 112/112、130 208/208、131 204/204、132 124/124、133 208/208、134 116/116、135 156/156、136 212/212、137 164/164、138 192/192、139 164/164、140 172/172、141 96/96、142 172/172、143 336/336（合计 5453/5454，唯一缺口是 b82 既有抖动）。
+- 定向 5 例 **5 passed**（34.6s）；干净全量 `npm run test:e2e`
+  **286/286**（16.1m，首跑无抖动）；Go 测试
+  （`adminext` / `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+
+### 负向验证
+
+备份产品文件后用 `git show HEAD:<path>` 精确退回 137 批实现
+（新增文件移走；保留新增 5 个用例与辅助，并把 2 个旧用例保留在
+更新后的新行为口径），严格重建 + 重新部署；
+Ingress 抓到扰动入口/CSS/懒块与 137 批字节完全一致：
+
+- 扰动入口 HTML `8411edd2…`、`index-TgRQiuDw.js`
+  `724a4734…`、`index-D1w8ZosA.css` `70699230…`、
+  `vendor-react-DviGa1c3.js` `83d73694…`，
+  与 137 批正向字节相同；4 个页面懒块
+  （`LogsPage-e5EwRFpZ.js` `235e9ed3…`、
+  `MetricsPage-BcSkkZHA.js` `ff64a69d…`、
+  `StorageAdminPage-D5lBv3SA.js` `d861261f…`、
+  `TracesPage-qFDj77kW.js` `f03c877b…`）sha256 也逐一相等，Ingress 200。
+- 最终版审计脚本在扰动版复跑 16 态同口径子集
+  （`browser/select/all/apphint`，`/tmp/b143-audit-negative.json`）
+  与正向对照：Select 后 URL 退回 `?app_id=app-2` 并出现 Dashboard，
+  breakdown 根节点/路径/维度卡/跨应用出路/顶图 canvas 全为 0
+  （正向对应 12/12/8/4/8 态）；`hard=[]`、常规 AA `bad=[]`、
+  `wide=0`、页面异常 0 两版相同，不是修复证据。
+- 护栏 **104/336（232 FAIL，有完整 SUMMARY）**：
+  48 项 `维度值展示与既有能力`、48 项 `多级下钻路径`、
+  48 项 `下钻导航与分组控件`、32 项 `聚合口径与维度数量`、
+  32 项 `聚合与维度语义`、20 项 `下钻交互写回 URL`、
+  4 项 `跨应用空结果出路`。104 项 PASS 都是扰动版本来就满足的
+  既有能力，未当作修复证据。
+- 定向 e2e **7 failed**（5 个新增例 + 2 个更新口径的旧例）：
+  旧例在 `expect([data-slot="metric-breakdown"]).toBeVisible()`、
+  新例分别在 `toHaveURL(/breakdown=active_requests/)`、
+  `total` 轮询、空结果文案处失败，7 例都完整跑到断言处。
+- 恢复后严格重建/重新部署，入口 HTML `f8fc27ee…`、入口
+  `index-DHzGUoXj.js` `2e71fcd3…`、CSS `index-D1w8ZosA.css`
+  `70699230…`、4 个页面懒块 sha256 全部与正向一致。
+- 恢复后护栏 **336/336**、定向 7 例 **7 passed**、
+  干净全量 Playwright **286/286**，Ingress 200、pod 就绪。
+- 本批正向/扰动/恢复均为标准 `make MINIKUBE=1 docker-build`
+  （每次 1 次成功，有 `Built`），没有走离线二进制换入路径，
+  也没有把 `Built` 之外的情况写成成功。
+
+### 如实记录的工具自查
+
+- 护栏首版发现深色失败态装饰图标 `text-danger-700` 在深色 surface
+  上只有 **2.26**（非文本 3:1 不达标）→ 2 项假失败 **210/212**；
+  给图标补 `dark:text-danger-300` 后 **212/212**，产品断言未放宽。
+- 多级路径上线后 `text-ink-muted` 的 key/op 前缀落在选中态
+  `bg-primary-50` 上只有 4.37，56 态审计抓到 4 个态的 `bad`；
+  改为 `text-primary-800 dark:text-primary-200` 后归零。
+- 全页 AA 口径抓到深色 hover 中维度 Select 按钮
+  `dark:text-primary-300` × `hover:bg-line-strong` 为 4.20；
+  补 `dark:hover:text-primary-100` 后
+  `/tmp/b143-contrast2.mjs` 深浅 × 390/1600 复跑均为 `[]`。
+- 首版路径台阶语义写错：点第 1 级台阶调用 `onTruncate(0)`
+  直接清空所有筛选（跳回根级），实测 `depth 2 → 0`；
+  改为 `onTruncate(i+1)`（停在该级）后 `depth 2 → 1`，
+  另有取值芯片撤销该级及之后，两种回退语义都实测过。
+- 审计/夹具口径修正：`pending`/`level2` 夹具里
+  `operation` 在 code=200 下只有 POST（没有 GET）→ 点击超时；
+  应用夹具默认第一个 app 变成 collector-self 后
+  `app_id` 不匹配导致整页空态、探针误报；
+  统一显式 `&app_id=app-2` 并把 histogram 数据只给
+  `app-collector` 后 56 态全绿，没有把空集当达标。
+- 定向用例多次在 URL 写入后立刻 evaluate 或 ECharts 懒块挂载前
+  取状态（`top.canvas=0`、`grid.layout=grid`、`total=3` 未刷新）
+  → 统一改为同一 `expect.poll` 回调内取状态；
+  顶图 canvas 另加轮询，5 例 **5 passed**。
+- 小卡 X 轴标签首版截图挤叠成 `02:00:02:00:02:10…`，
+  用可选 `compactAxis` 只作用于维度小卡，默认图表口径不变；
+  截图复看已稀疏可读。
+- 诊断脚本首版把低对比误判为普通态，实为 Playwright 点击后
+  鼠标停留的 hover 背景；用 `/tmp/b143-color.mjs`、
+  `/tmp/b143-contrast2.mjs` 打印 `getComputedStyle` 后才定位，
+  没有靠猜改色。
+- 负向护栏首版在扰动版点不存在的
+  `[data-slot="metric-breakdown-back"]` 等元素时抛
+  `TimeoutError` 崩溃、没有完整 SUMMARY；给 `mk` 里所有
+  fixture 交互补 3s 超时 + `catch` 后才有 **104/336** 的
+  完整口径，并用同一版脚本在正向构建复跑 **336/336**，
+  没有修改产品断言。
+- 65 个护栏（64 个既有 + 本批自建）在最终正向构建上串行跑完，
+  核对每个完整 `SUMMARY` 后才开始扰动；唯一缺口 `b82`
+  的 `/logs` 无计数节点 2/3 是既有抖动，如实保留。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（minikube builder 缓存回收
+21.77GB）；Ingress 200、pod 就绪；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次把 Select 后按 label 维度下钻、维度值展示、多级路径与
+  跨应用空结果出路打磨到位：只新增前端派生逻辑与一个视图，
+  没有新增后端 API、数据源；`MetricsBrowser` 卡片样式、
+  3 个顶层页签、Dashboard 面板配置、Query 视图与
+  TimeSeriesChart 默认口径保持原样。
+- 与 Grafana 对齐但**明确未做**的功能：Related metrics /
+  Related logs 页签、命令面板 `ctrl+k`、查询历史、Split、
+  时间平移箭头与缩放、adhoc filter 的 `!=` 编辑 UI（下钻只用 `=`）、
+  histogram 的 `histogram_quantile`/heatmap 专用呈现
+  （本批把 `le` 当作普通维度值展示）。没有把它们伪装成已实现。

@@ -2052,12 +2052,13 @@ test('Metrics Browser 指标预览网格：搜索、预览曲线与 Select', asy
   await expect(page).toHaveURL(/browserLayout=rows/);
   await expect(page.locator('[data-slot="metrics-browser-grid"]')).toHaveAttribute('data-layout', 'rows');
 
-  // Select 把该指标加成 Dashboard 面板并切回去
+  // Select 进入该指标的维度下钻，而不是往 Dashboard 塞一张全序列面板
   await page.locator('[data-slot="metrics-browser-select"]').first().click();
-  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
-  await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(4);
-  await expect(page.locator('[data-slot="metric-panel"]').last()).toContainText('go_goroutines');
-  await expect(page).not.toHaveURL(/tab=browser/);
+  await expect(page.locator('[data-slot="metric-breakdown"]')).toBeVisible();
+  await expect(page).toHaveURL(/breakdown=go_goroutines/);
+  await expect(page.locator('[data-slot="metric-dashboard"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-breakdown-top"] canvas')).toHaveCount(1);
+  await expect(page.locator('[data-slot="metric-breakdown-grid"]')).toHaveCount(1);
 });
 
 /** Grafana Explore 式编辑器：Builder/Code、Options 行与可视化类型切换。 */
@@ -2399,7 +2400,8 @@ test('Metrics Browser 预览加载语义：排序稳定、增量补取与 Select
   await search.fill('go_');
   await page.locator('[data-slot="metrics-browser-layout"] [data-layout="rows"]').click();
   await page.locator('[data-slot="metrics-browser-select"]').first().click();
-  await expect(page.locator('[data-slot="metric-dashboard"]')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-breakdown"]')).toBeVisible();
+  await expect(page).toHaveURL(/breakdown=go_goroutines/);
   await expect(page).toHaveURL(/browserQ=go_/);
   await expect(page).toHaveURL(/browserLayout=rows/);
   await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').last().click();
@@ -12145,6 +12147,321 @@ test('Metrics 面板忙碌、失败与待选指标态语义回归', async ({ pag
       expect(s.sw).toBeLessThanOrEqual(width);
       await page.unroute('**/api/v2/observability/metrics/query_range**');
       await mockMetricsPanelCard(page);
+    }
+  }
+});
+
+/** Breakdown 状态：导航、分组控件、聚合与维度值芯片。 */
+const BREAKDOWN_STATE = () => {
+  const root = document.querySelector('[data-slot="metric-breakdown"]');
+  if (!root) return { none: true };
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  const ratio = (e: Element | null | undefined) => { if (!e) return null;
+    const fg = parse(getComputedStyle(e).color); if (!fg) return null;
+    const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a);
+    return +((x + 0.05) / (y + 0.05)).toFixed(2); };
+  const q = (s: string) => document.querySelector(s);
+  const cls = (e: Element | null) => (e?.className || '').toString();
+  const rect = (e: Element | null) => { const r = e?.getBoundingClientRect();
+    return r ? { l: Math.round(r.left), r: Math.round(r.right) } : null; };
+  const cards = [...document.querySelectorAll('[data-slot="metric-breakdown-card"]')];
+  const by = q('[data-slot="metric-breakdown-by"]') as HTMLSelectElement | null;
+  const hardRe = /(?:bg|text|border|ring|from|to)-(?:blue|gray|red|green|orange|indigo|purple|amber|yellow|emerald|sky|slate)-[\d/]+|\btext-ink-faint\b/g;
+  return { sw: document.documentElement.scrollWidth,
+    hard: [...new Set(root.outerHTML.match(hardRe) || [])],
+    faint: root.querySelectorAll('[class*="text-ink-faint"]').length,
+    metric: root.getAttribute('data-metric'), groupby: root.getAttribute('data-groupby'),
+    total: root.getAttribute('data-total'),
+    back: (() => { const e = q('[data-slot="metric-breakdown-back"]'); return e ? {
+      ring: cls(e).includes('focus-visible:ring-primary-500'), iconHidden: e.querySelector('i')?.getAttribute('aria-hidden'),
+      ratio: ratio(e) } : null; })(),
+    crumb: q('[data-slot="metric-breakdown-crumb"]')?.textContent?.trim() || null,
+    by: by ? { value: by.value, options: [...by.options].map(o => o.value), ring: cls(by).includes('focus-visible:ring-primary-500') } : null,
+    layout: (() => { const e = q('[data-slot="metric-breakdown-layout"]'); return e ? {
+      role: e.getAttribute('role'), label: e.getAttribute('aria-label'),
+      buttons: [...e.querySelectorAll('button')].map(b => ({ v: b.getAttribute('data-layout'),
+        pressed: b.getAttribute('aria-pressed'), ring: cls(b).includes('focus-visible:ring-primary-500'),
+        ratio: ratio(b) })) } : null; })(),
+    top: (() => { const e = q('[data-slot="metric-breakdown-top"]'); return e ? {
+      title: e.querySelector('h3')?.textContent?.trim(), desc: e.querySelector('p')?.textContent?.trim(),
+      canvas: e.querySelectorAll('canvas').length, avg: [...e.querySelectorAll('[role="status"]')].map(x => x.textContent?.trim()) } : null; })(),
+    grid: (() => { const e = q('[data-slot="metric-breakdown-grid"]'); return e ? {
+      role: e.getAttribute('role'), label: e.getAttribute('aria-label'), layout: e.getAttribute('data-layout'),
+      rect: rect(e) } : null; })(),
+    cards: cards.map(c => ({ label: c.getAttribute('data-label'), role: c.getAttribute('role'),
+      labelled: c.getAttribute('aria-labelledby'), titleId: c.querySelector('h4')?.id || null,
+      title: c.querySelector('h4')?.textContent?.trim(), canvas: c.querySelectorAll('canvas').length,
+      rect: rect(c),
+      select: (() => { const e = c.querySelector('[data-slot="metric-breakdown-select"]'); return e ? {
+        pressed: e.getAttribute('aria-pressed'), label: e.getAttribute('aria-label'),
+        ring: cls(e).includes('focus-visible:ring-primary-500'), ratio: ratio(e) } : null; })(),
+      values: [...c.querySelectorAll('[data-slot="metric-breakdown-value"]')].map(e => ({ tag: e.tagName,
+        t: e.textContent?.trim().slice(0, 40), value: e.getAttribute('data-value'),
+        label: e.getAttribute('aria-label'), title: e.getAttribute('title'),
+        ring: cls(e).includes('focus-visible:ring-primary-500'), ratio: ratio(e),
+        dot: e.querySelector('[data-slot="metric-breakdown-dot"]')?.getAttribute('data-series-color') || null })) })),
+    status: (() => { const e = q('[data-slot="metric-breakdown-loading"], [data-slot="metric-breakdown-empty"]');
+      return e ? { slot: e.getAttribute('data-slot'), role: e.getAttribute('role'),
+        t: e.textContent?.trim(), ratio: ratio(e) } : null; })(),
+    alert: (() => { const e = q('[data-slot="metric-breakdown-error"]');
+      return e ? { role: e.getAttribute('role'), t: e.textContent?.trim().slice(0, 50) } : null; })(),
+    browser: !!q('[data-slot="metrics-browser"]'), dashboard: !!q('[data-slot="metric-dashboard"]') };
+};
+
+/** Breakdown 受控接口：9 条序列、3 个组件 × 3 个状态码，可失败/延迟/空。 */
+async function mockMetricsBreakdown(page: Page,
+  opts: { failQuery?: boolean; delayQuery?: boolean; emptyQuery?: boolean } = {}) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["active_requests","go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["component","http_response_status_code"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["demo"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', async route => {
+    if (opts.failQuery) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
+    if (opts.delayQuery) await new Promise(r => setTimeout(r, 2600));
+    const u = new URL(route.request().url());
+    let labels = [];
+    for (const component of ['httpasyncclient', 'elasticsearch-rest', 'tomcat'])
+      for (const code of ['200', '201', '404']) labels.push({ component, http_response_status_code: code,
+        operation: code === '404' ? 'GET' : 'POST', service_name: 'demo', time_bucket: code === '200' ? '0-1' : '1-5' });
+    const scoped = u.searchParams.get('labels');
+    if (scoped) for (const part of scoped.split(',')) {
+      const i = part.indexOf(':'); if (i < 0) continue;
+      labels = labels.filter((l: Record<string, string>) => l[part.slice(0, i)] === part.slice(i + 1));
+    }
+    if (opts.emptyQuery || u.searchParams.get('metric') !== 'active_requests') labels = [];
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data:
+      labels.map((l: object, i: number) => ({ metric: 'active_requests', labels: { __name__: 'active_requests', ...l },
+        values: [{ timeUnixMilli: String(now - 60000), value: 1 + i }, { timeUnixMilli: String(now), value: 2 + i }] })) }) });
+  });
+}
+
+/** Select 进入 Breakdown：1 条 avg + 每维度卡 + 取值作为一等展示。 */
+test('Metrics Breakdown Select 下钻主流程与维度值展示', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser');
+      await page.locator('[data-slot="metrics-browser-card"][data-metric="active_requests"] [data-slot="metrics-browser-select"]').click();
+      await expect(page).toHaveURL(/breakdown=active_requests/);
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.top?.canvas; },
+        { timeout: 10_000 }).toBe(1);
+      expect(s.hard).toEqual([]);
+      expect(s.faint).toBe(0);
+      expect(s.metric).toBe('active_requests');
+      expect(s.browser).toBe(false);
+      expect(s.dashboard).toBe(false);
+      expect(s.crumb).toContain('active_requests › Breakdown');
+      expect(s.back?.ring).toBe(true);
+      expect(s.back?.iconHidden).toBe('true');
+      expect(s.top?.canvas).toBe(1);
+      expect(s.top?.desc).toContain('avg · 共 9 条原始序列');
+      expect(s.top?.avg).toContain('avg');
+      expect(s.grid?.role).toBe('group');
+      expect(s.layout?.role).toBe('group');
+      expect(s.layout?.buttons.every(b => b.ring && (b.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(s.by?.options).toEqual(['all', 'component', 'http_response_status_code', 'operation', 'service_name', 'time_bucket']);
+      expect(s.cards.length).toBe(5);
+      expect(s.cards.every(c => c.role === 'region' && c.labelled === c.titleId && c.canvas === 1)).toBe(true);
+      expect(s.cards.every(c => c.values.length === Number((c.title?.match(/\((\d+)\)/) || [])[1]))).toBe(true);
+      const codeCard = s.cards.find(c => c.label === 'http_response_status_code');
+      expect(codeCard?.values.map(v => v.value)).toEqual(['200', '201', '404']);
+      expect(codeCard?.values.every(v => v.ring && (v.ratio ?? 0) >= 4.5)).toBe(true);
+      expect(codeCard?.values.map(v => v.dot)).toEqual(['#5470c6', '#91cc75', '#fac858']);
+      expect(codeCard?.values[0]?.label).toBe('筛选 http_response_status_code=200');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** By label / Grid-Rows / 维度 Select 的下钻收敛与 URL 状态。 */
+test('Metrics Breakdown By label 与布局收敛', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.cards.length).toBe(5);
+      await page.locator('[data-slot="metric-breakdown-by"]').selectOption('http_response_status_code');
+      await expect(page).toHaveURL(/byLabel=http_response_status_code/);
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.groupby).toBe('http_response_status_code');
+      expect(s.cards.length).toBe(1);
+      expect(s.cards[0]?.select?.pressed).toBe('true');
+      await page.locator('[data-slot="metric-breakdown-layout"] [data-layout="rows"]').click();
+      await expect(page).toHaveURL(/bdLayout=rows/);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.grid?.layout; },
+        { timeout: 5_000 }).toBe('rows');
+      expect(s.layout?.buttons.find(b => b.v === 'rows')?.pressed).toBe('true');
+      await page.locator('[data-slot="metric-breakdown-card"] [data-slot="metric-breakdown-select"]').click();
+      await expect(page).not.toHaveURL(/byLabel=/);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.cards.length; },
+        { timeout: 5_000 }).toBe(5);
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** 取值下钻、返回与忙碌/失败/空态语义回归。 */
+test('Metrics Breakdown 取值下钻、返回与状态播报', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBreakdown(page);
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      await page.locator('[data-slot="metric-breakdown-card"][data-label="http_response_status_code"] [data-slot="metric-breakdown-value"][data-value="200"]').click();
+      await expect(page).toHaveURL(/filters=http_response_status_code/);
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('3');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.cards.find(c => c.label === 'http_response_status_code')?.values.map(v => v.value)).toEqual(['200']);
+      await page.locator('[data-slot="metric-breakdown-back"]').click();
+      await expect(page).not.toHaveURL(/breakdown=/);
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.none).toBe(true);
+      await expect(page.locator('[data-slot="metrics-browser"]')).toBeVisible();
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBreakdown(page, { failQuery: true });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect(page.locator('[data-slot="metric-breakdown-error"]')).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.alert?.role).toBe('alert');
+      expect(s.hard).toEqual([]);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBreakdown(page, { delayQuery: true });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect(page.locator('[data-slot="metric-breakdown-loading"]')).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.status?.role).toBe('status');
+      expect(s.status?.ratio).toBeGreaterThanOrEqual(4.5);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBreakdown(page, { emptyQuery: true });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect(page.locator('[data-slot="metric-breakdown-empty"]')).toBeVisible({ timeout: 15_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.status?.slot).toBe('metric-breakdown-empty');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsBreakdown(page);
+    }
+  }
+});
+/** 多级下钻路径：每一级可点、可逐级回退、已应用取值可撤销。 */
+test('Metrics Breakdown 多级下钻路径与逐级回退', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests');
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('9');
+      let s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.hard).toEqual([]);
+      await page.locator('[data-slot="metric-breakdown-card"][data-label="http_response_status_code"] [data-value="200"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '1', { timeout: 10_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      await expect(page.locator('[data-slot="metric-breakdown-value"][data-applied="true"][data-value="200"]')).toHaveCount(1, { timeout: 10_000 });
+      const applied = page.locator('[data-slot="metric-breakdown-value"][data-applied="true"]').first();
+      await expect(applied).toHaveAttribute('aria-pressed', 'true');
+      expect(await applied.getAttribute('aria-label')).toContain('撤销第 1 级筛选');
+      await page.locator('[data-slot="metric-breakdown-card"][data-label="operation"] [data-value="POST"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '2', { timeout: 10_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(page.url()).toContain('filters=http_response_status_code');
+      expect(page.url()).toContain('operation');
+      expect(s.hard).toEqual([]);
+      // 逐级回退：点第 1 级台阶只保留第一条筛选
+      await page.locator('[data-slot="metric-breakdown-path-step"][data-depth="1"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '1', { timeout: 10_000 });
+      s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.total).toBe('3');
+      // 已应用取值芯片可撤销该级
+      await page.locator('[data-slot="metric-breakdown-value"][data-applied="true"]').first().click();
+      await expect(page.locator('[data-slot="metric-breakdown-path"]')).toHaveAttribute('data-depth', '0', { timeout: 10_000 });
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.total; },
+        { timeout: 10_000 }).toBe('9');
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/** histogram bucket 指标在别的 app 下：空结果给出可执行的换应用出路。 */
+async function mockMetricsBreakdownApps(page: Page) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"collector-self","name":"collector-self"},{"id":"test102","name":"test102"},{"id":"test003","name":"test003"}],"total":3}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["http_server_request_body_size_bucket"]}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url()), now = Date.now();
+    const metric = u.searchParams.get('metric') || '';
+    const owner = metric === 'http_server_request_body_size_bucket' && u.searchParams.get('app_id') === 'collector-self';
+    const labels = owner ? ['+Inf', '1', '2', '4'].map(le => ({ le, service_name: 'customcol' })) : [];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data:
+      labels.map((l, i) => ({ metric, labels: { __name__: metric, ...l },
+        values: [{ timeUnixMilli: String(now - 60000), value: 1 + i }, { timeUnixMilli: String(now), value: 2 + i }] })) }) });
+  });
+}
+
+test('Metrics Breakdown 跨应用空结果与切换出路', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdownApps(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=http_server_request_body_size_bucket&app_id=test003');
+      await expect(page.locator('[data-slot="metric-breakdown-empty"]')).toContainText('该指标可能属于其它应用', { timeout: 15_000 });
+      const sw = page.locator('[data-slot="metric-breakdown-app-switch"]').first();
+      await expect(sw).toBeVisible({ timeout: 10_000 });
+      expect(await sw.getAttribute('aria-label')).toContain('collector-self');
+      expect(await sw.getAttribute('aria-label')).toContain('4 条序列');
+      await sw.click();
+      await expect(page).toHaveURL(/app_id=collector-self/);
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).total, { timeout: 10_000 }).toBe('4');
+      const s = await page.evaluate(BREAKDOWN_STATE);
+      expect(s.cards.map(c => c.title)).toContain('le (4)');
+      expect(s.hard).toEqual([]);
+      expect(s.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
   }
 });

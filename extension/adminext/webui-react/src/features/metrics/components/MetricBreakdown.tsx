@@ -1,0 +1,263 @@
+/**
+ * MetricBreakdown — 指标 Select 后的 Grafana 式维度下钻
+ *
+ * 顶部一条 avg 聚合曲线；下面按每个 label 维度给出该维度「取值」的曲线与
+ * 可点击取值芯片。点维度 Select 收敛到单一维度，点取值写入 ad hoc filter
+ * 继续下钻。所有序列都由 useMetricBreakdown 从同一次 query_range 派生，
+ * 不新增后端接口，也不改变既有 Dashboard / Query / Tempo 查询。
+ */
+
+import { useId, useEffect, useMemo, useState } from 'react';
+import TimeSeriesChart from '@/components/TimeSeriesChart';
+import { GRAFANA_COLORS } from '@/components/charts/chartTheme';
+import { PanelCard } from '@/components/ui/panel-card';
+import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '../hooks/useMetricBreakdown';
+import { decodeFilters, type AdHocFilter } from '../utils/filters';
+import type { TimeParams } from '../hooks/useTimeRange';
+
+const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
+
+export interface MetricBreakdownProps {
+  metric: string;
+  getTimeParams: () => TimeParams;
+  appId: string;
+  service: string;
+  filterKey?: string;
+  enabled: boolean;
+  refreshKey?: number;
+  /** 'all' 或某个 label 名 */
+  groupBy: string;
+  layout: 'grid' | 'rows';
+  onGroupBy: (value: string) => void;
+  onLayout: (value: 'grid' | 'rows') => void;
+  onBack: () => void;
+  onPickValue: (key: string, value: string) => void;
+  /** 回退到第 depth 级下钻（0 = 指标本身，保留前 depth 条筛选） */
+  onTruncate: (depth: number) => void;
+  /** 空结果时切到拥有数据的应用 */
+  apps: { id: string; name: string }[];
+  onSwitchApp: (id: string) => void;
+}
+
+function DrillPath({ metric, steps, onTruncate }: {
+  metric: string;
+  steps: AdHocFilter[];
+  onTruncate: (depth: number) => void;
+}) {
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2"
+      role="group" aria-label="下钻路径" data-slot="metric-breakdown-path" data-depth={steps.length}>
+      <span className="mr-1 text-xs text-ink-muted">下钻路径</span>
+      <button type="button" data-slot="metric-breakdown-path-step" data-depth="0"
+        aria-current={steps.length === 0 ? 'step' : undefined}
+        title={`回到 ${metric} 根级`}
+        onClick={() => onTruncate(0)}
+        className={`rounded px-1.5 py-0.5 text-xs ${RING} ${
+          steps.length === 0 ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200' : 'text-ink-soft hover:bg-line-strong'
+        }`}>
+        {metric}
+      </button>
+      {steps.map((f, i) => (
+        <span key={`${f.key}${f.op}${f.value}${i}`} className="flex items-center gap-1.5">
+          <span aria-hidden="true" className="text-xs text-ink-muted">›</span>
+          <button type="button" data-slot="metric-breakdown-path-step" data-depth={i + 1}
+            aria-current={i === steps.length - 1 ? 'step' : undefined}
+            title={`停在第 ${i + 1} 级：${f.key}${f.op}${f.value}`}
+            onClick={() => onTruncate(i + 1)}
+            className={`rounded px-1.5 py-0.5 text-xs ${RING} ${
+              i === steps.length - 1
+                ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                : 'text-ink-soft hover:bg-line-strong'
+            }`}>
+            <span className="text-primary-800 dark:text-primary-200">{f.key}{f.op}</span>{f.value}
+          </button>
+        </span>
+      ))}
+      <span className="ml-1 text-[11px] text-ink-muted" role="status" aria-live="polite" aria-atomic="true">
+        第 {steps.length} 级
+      </span>
+    </div>
+  );
+}
+
+function DimensionCard({ dim, layout, groupBy, steps, onGroupBy, onPickValue, onTruncate }: {
+  dim: BreakdownDimension;
+  layout: 'grid' | 'rows';
+  groupBy: string;
+  steps: AdHocFilter[];
+  onGroupBy: (value: string) => void;
+  onPickValue: (key: string, value: string) => void;
+  onTruncate: (depth: number) => void;
+}) {
+  const titleId = useId();
+  return (
+    <section className="min-w-0 rounded-xl border border-line bg-surface p-3 shadow-sm"
+      role="region" aria-labelledby={titleId} data-slot="metric-breakdown-card" data-label={dim.key}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h4 id={titleId} className="min-w-0 truncate text-xs font-semibold text-ink-soft" title={dim.key}>
+          {dim.key} ({dim.series.length})
+        </h4>
+        <button type="button" data-slot="metric-breakdown-select"
+          aria-label={`按 ${dim.key} 分组下钻`}
+          aria-pressed={groupBy === dim.key}
+          onClick={() => onGroupBy(groupBy === dim.key ? 'all' : dim.key)}
+          className={`flex-shrink-0 rounded border px-2 py-1 text-[11px] ${RING} ${
+            groupBy === dim.key
+              ? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+              : 'border-line bg-canvas text-primary-700 hover:bg-line-strong dark:text-primary-300 dark:hover:text-primary-100'
+          }`}>
+          Select
+        </button>
+      </div>
+      <TimeSeriesChart series={dim.series} height={layout === 'grid' ? 138 : 180}
+        showLegendStats={false} showDataZoom={false} legendPlacement="bottom" compactAxis />
+      <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label={`${dim.key} 取值`}
+        data-slot="metric-breakdown-values">
+        {dim.series.map((s, i) => {
+          const unspecified = s.name.startsWith('<unspecified ');
+          const applied = steps.findIndex(f => f.key === dim.key && f.op === '=' && f.value === s.name);
+          const dot = <span aria-hidden="true" className="inline-block h-2.5 w-2.5 flex-shrink-0 rounded-full"
+            data-slot="metric-breakdown-dot" data-series-color={GRAFANA_COLORS[i % GRAFANA_COLORS.length]}
+            style={{ backgroundColor: GRAFANA_COLORS[i % GRAFANA_COLORS.length] }} />;
+          const body = <><span className="min-w-0 max-w-[180px] truncate">{s.name}</span>{dot}</>;
+          return unspecified
+            ? <span key={s.name} title={s.name} data-slot="metric-breakdown-value" data-unspecified="true"
+                className="flex max-w-full items-center gap-1.5 rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] text-ink-muted">
+                {body}
+              </span>
+            : <button key={s.name} type="button" title={`${dim.key}=${s.name}`}
+                aria-label={applied >= 0 ? `撤销第 ${applied + 1} 级筛选 ${dim.key}=${s.name}` : `筛选 ${dim.key}=${s.name}`}
+                aria-pressed={applied >= 0}
+                data-slot="metric-breakdown-value" data-value={s.name} data-applied={applied >= 0 ? 'true' : undefined}
+                onClick={() => applied >= 0 ? onTruncate(applied) : onPickValue(dim.key, s.name)}
+                className={`flex max-w-full items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] ${RING} ${
+                  applied >= 0
+                    ? 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-line-strong dark:border-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                    : 'border-line bg-canvas text-ink-soft hover:bg-line-strong'
+                }`}>
+                {body}
+              </button>;
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function MetricBreakdown({
+  metric, getTimeParams, appId, service, filterKey = '', enabled, refreshKey = 0,
+  groupBy, layout, onGroupBy, onLayout, onBack, onPickValue, onTruncate, apps, onSwitchApp,
+}: MetricBreakdownProps) {
+  const { data, loading, error, retry } = useMetricBreakdown(
+    metric, getTimeParams, appId, service, enabled, filterKey, refreshKey);
+  const steps = useMemo(() => decodeFilters(filterKey), [filterKey]);
+  const dimensions = data.dimensions.filter(d => groupBy === 'all' || d.key === groupBy);
+  const byId = useId();
+  const [otherApps, setOtherApps] = useState<{ id: string; name: string; count: number }[]>([]);
+  const isEmpty = !loading && !error && data.total === 0 && enabled && steps.length === 0;
+  useEffect(() => {
+    if (!isEmpty) { setOtherApps([]); return; }
+    let cancelled = false;
+    void probeMetricApps(metric, apps, appId, getTimeParams, filterKey)
+      .then(found => { if (!cancelled) setOtherApps(found); });
+    return () => { cancelled = true; };
+  }, [isEmpty, metric, apps, appId, getTimeParams, filterKey]);
+
+  return (
+    <div data-slot="metric-breakdown" data-metric={metric} data-groupby={groupBy} data-total={data.total}>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3"
+        data-slot="metric-breakdown-toolbar">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <button type="button" data-slot="metric-breakdown-back" onClick={onBack}
+            className={`rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+            <i aria-hidden="true" className="fas fa-arrow-left mr-1.5" />Select new metric
+          </button>
+          <span className="min-w-0 truncate text-xs text-ink-muted" aria-current="page"
+            data-slot="metric-breakdown-crumb">Metrics Browser › {metric} › Breakdown</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={byId} className="text-xs text-ink-muted">By label</label>
+          <select id={byId} data-slot="metric-breakdown-by" aria-label="按标签分组"
+            value={groupBy} onChange={e => onGroupBy(e.target.value)}
+            className={`rounded border border-line bg-canvas px-2 py-1 text-xs text-ink ${RING}`}>
+            <option value="all">All</option>
+            {data.dimensions.map(d => <option key={d.key} value={d.key}>{d.key} ({d.series.length})</option>)}
+          </select>
+          <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
+            role="group" aria-label="Breakdown 布局" data-slot="metric-breakdown-layout">
+            {(['grid', 'rows'] as const).map(v => (
+              <button key={v} type="button" data-layout={v} aria-pressed={layout === v}
+                onClick={() => onLayout(v)}
+                className={`rounded-md px-2 py-1 text-xs ${RING} ${
+                  layout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'
+                }`}>
+                {v === 'grid' ? 'Grid' : 'Rows'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <DrillPath metric={metric} steps={steps} onTruncate={onTruncate} />
+
+      {loading ? (
+        <div className="rounded-xl border border-line bg-surface p-10 text-center text-sm text-ink-muted"
+          role="status" aria-live="polite" data-slot="metric-breakdown-loading">正在按维度取数…</div>
+      ) : error ? (
+        <div className="rounded-xl border border-line bg-surface p-10 text-center" role="alert"
+          data-slot="metric-breakdown-error">
+          <i aria-hidden="true" className="fas fa-exclamation-circle mr-1.5 text-danger-700 dark:text-danger-300" />
+          <span className="text-sm text-ink-soft">查询失败：{error}</span>
+          <button type="button" onClick={retry} data-slot="metric-breakdown-retry"
+            className={`ml-3 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700 ${RING} focus-visible:ring-offset-2`}>
+            重试
+          </button>
+        </div>
+      ) : data.total === 0 ? (
+        <div className="rounded-xl border border-line bg-surface p-10 text-center"
+          role="status" data-slot="metric-breakdown-empty">
+          <p className="text-sm text-ink-soft">当前筛选下没有匹配的序列</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            {steps.length > 0 ? '可在「下钻路径」里回退一级' : '该指标可能属于其它应用，试试切换应用筛选'}
+          </p>
+          {otherApps.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2"
+              role="group" aria-label="切换到有数据的应用" data-slot="metric-breakdown-app-hint">
+              {otherApps.map(a => (
+                <button key={a.id} type="button" onClick={() => onSwitchApp(a.id)}
+                  aria-label={`切换到应用 ${a.name}，有 ${a.count} 条序列`}
+                  data-slot="metric-breakdown-app-switch" data-app-id={a.id}
+                  className={`rounded-lg border border-primary-200 bg-primary-50 px-3 py-1.5 text-xs text-primary-700 hover:bg-line-strong dark:border-primary-700 dark:bg-primary-900/40 dark:text-primary-200 ${RING}`}>
+                  切换到 {a.name}（{a.count} 条序列）
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div data-slot="metric-breakdown-top">
+            <PanelCard title={metric} description={`avg · 共 ${data.total} 条原始序列`}
+              actions={<span className="text-xs text-ink-muted" role="status">avg</span>} className="mb-4">
+              <TimeSeriesChart series={data.aggregate} height={220} showLegendStats={false} showDataZoom={false} />
+            </PanelCard>
+          </div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-ink-soft">By label</h3>
+            <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true">
+              {dimensions.length} 个维度
+            </span>
+          </div>
+          <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
+            role="group" aria-label="指标维度分组" data-slot="metric-breakdown-grid" data-layout={layout}>
+            {dimensions.map(dim => (
+              <DimensionCard key={dim.key} dim={dim} layout={layout} groupBy={groupBy} steps={steps}
+                onGroupBy={onGroupBy} onPickValue={onPickValue} onTruncate={onTruncate} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default MetricBreakdown;

@@ -60,6 +60,8 @@ interface TimeSeriesChartProps {
   threshold?: { value: number; label: string; color?: string };
   /** Callback when user clicks a data point on the chart */
   onChartClick?: (params: { seriesName: string; time: number; value: number }) => void;
+  /** 紧凑小卡：稀疏 X 轴刻度并抑制重叠标签 */
+  compactAxis?: boolean;
 }
 
 export default function TimeSeriesChart({
@@ -73,6 +75,7 @@ export default function TimeSeriesChart({
   showLegendStats = false,
   threshold,
   onChartClick,
+  compactAxis = false,
 }: TimeSeriesChartProps) {
   const { theme } = useThemeContext();
   const dark = theme === 'dark';
@@ -92,8 +95,9 @@ export default function TimeSeriesChart({
       showLegendStats,
       threshold,
       dark,
+      compactAxis,
     });
-  }, [series, chartType, yAxisFormatter, showDataZoom, legendPlacement, showLegendStats, threshold, dark]);
+  }, [series, chartType, yAxisFormatter, showDataZoom, legendPlacement, showLegendStats, threshold, dark, compactAxis]);
 
   // Stats for potential external use (e.g. PanelCard footer)
   const stats = useMemo(
