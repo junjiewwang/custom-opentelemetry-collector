@@ -171,8 +171,8 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
 {explore.mode === 'builder' ? (
         <>
       {/* Main Row: Metric + Aggregation + Query Button */}
-      <div className="flex items-end gap-3">
-        <div className="flex-1">
+      <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 sm:max-w-xl sm:flex-1" data-slot="metric-query-from">
           <label className="block text-sm font-medium text-ink-soft mb-1">FROM</label>
           <MetricNameCombobox
             value={metricInput}
@@ -185,7 +185,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           />
         </div>
 
-        <div className="w-36">
+        <div className="w-full sm:w-36" data-slot="metric-query-select">
           <label className="block text-sm font-medium text-ink-muted mb-1">SELECT</label>
           <select
             aria-label="聚合函数"
@@ -203,7 +203,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           onClick={() => { if (!loading) void executeQuery(); }}
           disabled={!metricInput.trim()}
           aria-disabled={loading || undefined}
-          className={`px-6 py-2 bg-primary-600 text-white rounded-lg transition flex items-center gap-2 h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
+          className={`px-6 py-2 bg-primary-600 text-white rounded-lg transition flex flex-shrink-0 items-center justify-center gap-2 h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
             loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
           }`}
         >
@@ -234,7 +234,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             className="w-full px-3 py-2 border border-line rounded-lg text-sm bg-canvas text-ink placeholder:text-ink-muted focus-visible:outline-none focus-visible:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/40" />
         </div>
 
-        <div className="w-full min-w-0 sm:flex-1" ref={dropdownRef}>
+        <div className="w-full min-w-0 sm:max-w-xl sm:flex-1" ref={dropdownRef} data-slot="metric-query-groupby">
           <label className="block text-xs font-medium text-ink-muted mb-1">GROUP BY labels</label>
           <div
             className={`flex items-center flex-wrap gap-1 px-2 py-1.5 border rounded-lg text-sm cursor-text transition-colors ${
@@ -318,7 +318,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           )}
         </div>
 
-        <div className="w-full min-w-0 sm:w-32">
+        <div className="w-full min-w-0 sm:w-32" data-slot="metric-query-fill">
           <label className="block text-xs font-medium text-ink-muted mb-1">FILL</label>
           <select
             aria-label="填充策略"

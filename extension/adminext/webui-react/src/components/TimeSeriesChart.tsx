@@ -29,8 +29,7 @@ import { useThemeContext } from '@/hooks/useTheme';
 import type { ChartSeries } from '@/types/metric';
 import { formatYAxisValue } from '@/utils/metric';
 import {
-  buildTimeSeriesOption,
-  computeSeriesStats,
+  buildTimeSeriesOption, computeSeriesStats, LEGEND_MAX_SERIES,
   GRAFANA_COLORS as GRAFANA_STATS_COLORS,
 } from '@/components/charts/chartTheme';
 
@@ -147,7 +146,9 @@ export default function TimeSeriesChart({
   // -- Chart Render -----------------------------------------------------
   return (
     <div>
-      <div role="img" aria-label="时间序列图" data-slot="chart-canvas">
+      <div role="img" aria-label="时间序列图" data-slot="chart-canvas"
+        data-legend={showLegendStats && legendPlacement === 'right'
+          ? (series.length > LEGEND_MAX_SERIES ? 'hidden' : 'scroll') : undefined}>
         <ReactEChartsCore
           echarts={echarts}
           option={option}
@@ -180,7 +181,9 @@ export default function TimeSeriesChart({
             </div>
           ))}
           {stats.length > 8 && (
-            <span className="text-[11px] text-ink-muted">仅显示前 8 条，还有 {stats.length - 8} 条序列…</span>
+            <span className="text-[11px] text-ink-muted" data-slot="chart-legend-stats-summary">
+              仅显示前 8 条，还有 {stats.length - 8} 条序列…（可在查询选项切到 Table 查看全部统计）
+            </span>
           )}
         </div>
       )}

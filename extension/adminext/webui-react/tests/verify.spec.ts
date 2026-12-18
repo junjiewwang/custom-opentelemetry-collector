@@ -3577,7 +3577,10 @@ test('390px 视口 Query 编辑器不越界且控件仍可用', async ({ page })
   }
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
+  // 窄屏表单各控件独占一行，FILL/GROUP BY 在首屏之下：先滚到可见区再断言可用
+  await page.locator('[aria-label="填充策略"]').scrollIntoViewIfNeeded();
   await expect(page.locator('[aria-label="填充策略"]')).toBeInViewport();
+  await page.locator('[aria-label="按标签分组"]').scrollIntoViewIfNeeded();
   await expect(page.locator('[aria-label="按标签分组"]')).toBeInViewport();
   await page.locator('[aria-label="服务过滤"]').fill('customcol');
   await page.locator('input[aria-label="指标名称"]').press('Enter');
@@ -12907,6 +12910,73 @@ test('共享时间范围平移与缩放按半窗口径写回 URL', async ({ page
         await expect(page.locator('[data-slot="page-time-nav"]')).toBeVisible();
         expect((await page.evaluate(TIME_NAV_STATE)).nav?.buttons).toHaveLength(3);
       }
+    }
+  }
+});
+
+/** Metric Query 高基数结果：图例不压曲线、表单不失衡、Table 有可执行出路。 */
+async function mockMetricsQueryMany(page: Page, count: number) {
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-q","name":"query-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["duration_bucket","go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["demo"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now(), times = [now - 60000, now - 30000, now];
+    const data = Array.from({ length: count }, (_, i) => ({
+      metric: 'duration_bucket',
+      labels: { __name__: 'duration_bucket', le: String(i), operation: 'GET',
+        service_name: 'springboot-jdk8u202-otel-demo', time_bucket: `${i * 10}-${i * 10 + 10}` },
+      values: times.map((t, j) => ({ timeUnixMilli: String(t), value: 1 + i + j })),
+    }));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+}
+
+test('Metric Query 高基数结果图例折叠与表单栅格', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsQueryMany(page, 12);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+      await expect(page.locator('[data-slot="metric-result-toolbar"]')).toContainText('Found 12 series', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="chart-canvas"]')).toHaveAttribute('data-legend', 'hidden', { timeout: 10_000 });
+      const hint = page.locator('[data-slot="metric-query-high-cardinality"]');
+      await expect(hint).toContainText('图例已折叠');
+      await expect(hint).toContainText('Table');
+      await expect(page.locator('[data-slot="chart-legend-stats-summary"]')).toContainText('Table');
+      const geo = await page.evaluate(() => {
+        const r = (s: string) => { const e = document.querySelector(s)?.getBoundingClientRect();
+          return e ? { w: Math.round(e.width), x: Math.round(e.x) } : null; };
+        return { sw: document.documentElement.scrollWidth,
+          from: r('[data-slot="metric-query-from"] input'), groupby: r('[data-slot="metric-query-groupby"]'),
+          select: r('[data-slot="metric-query-select"]'), canvas: r('[data-slot="chart-canvas"] canvas') };
+      });
+      expect(geo.from!.w).toBeGreaterThanOrEqual(width < 500 ? 280 : 500);
+      expect(geo.from!.w).toBeLessThanOrEqual(600);
+      expect(geo.groupby!.w).toBeLessThanOrEqual(600);
+      expect(geo.select!.w).toBeGreaterThanOrEqual(100);
+      expect(geo.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-query-to-table"]').click();
+      await expect(page).toHaveURL(/format=table/);
+      await expect(page.locator('[data-slot="metric-query-table"]')).toBeVisible({ timeout: 10_000 });
+      await expect(hint).toHaveCount(0);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQueryMany(page, 3);
+      await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+      await expect(page.locator('[data-slot="chart-canvas"]')).toHaveAttribute('data-legend', 'scroll', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="metric-query-high-cardinality"]')).toHaveCount(0);
+      await page.unroute('**/api/v2/observability/metrics/query_range**');
+      await mockMetricsQueryMany(page, 12);
     }
   }
 });

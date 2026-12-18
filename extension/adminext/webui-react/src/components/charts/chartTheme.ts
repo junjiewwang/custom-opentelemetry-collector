@@ -25,6 +25,14 @@ export const GRAFANA_COLORS = [
   '#ea7ccc',  // pink
 ];
 
+/** 右侧统计图例的序列数上限；与 TimeSeriesChart 的 footer 截断口径一致。 */
+export const LEGEND_MAX_SERIES = 8;
+
+/** 图例/统计文字统一截断，避免超长标签组合把画布撑开。 */
+export function clipLegendLabel(name: string, max = 18): string {
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+}
+
 /** Statistics computed for each series (for legend display) */
 export interface SeriesStats {
   name: string;
@@ -121,7 +129,9 @@ export function buildTimeSeriesOption(params: {
   const isBar = chartType === 'bar' || chartType === 'stacked-bar';
   const isStacked = chartType === 'stacked-area' || chartType === 'stacked-bar';
   const isPoints = chartType === 'points';
-  const showLegend = series.length > 1;
+  /** 统计型右侧图例最多放 8 条：100 条超长序列名会把 ECharts 图例铺满画布、盖住曲线。 */
+  const legendCap = legendPlacement === 'right' && showLegendStats ? LEGEND_MAX_SERIES : Infinity;
+  const showLegend = series.length > 1 && series.length <= legendCap;
   const stats = showLegendStats ? computeSeriesStats(series) : [];
 
   // -- Tooltip ----------------------------------------------------------
@@ -159,19 +169,18 @@ export function buildTimeSeriesOption(params: {
           orient: 'vertical' as const,
           right: 0,
           top: 'middle',
-          textStyle: { fontSize: 11, color: colors.label },
+          textStyle: { fontSize: 11, color: colors.label, width: 118, overflow: 'truncate' as const },
           itemWidth: 12,
           itemHeight: 8,
           formatter: showLegendStats ? (name: string) => {
             const s = stats.find(st => st.name === name);
-            if (!s) return name;
-            return `${name}  min:${yAxisFormatter(s.min)}  max:${yAxisFormatter(s.max)}  avg:${yAxisFormatter(s.avg)}`;
+            return s ? `${clipLegendLabel(name)}  avg:${yAxisFormatter(s.avg)}` : clipLegendLabel(name, 22);
           } : undefined,
         }
       : {
           bottom: 0,
           type: 'scroll' as const,
-          textStyle: { fontSize: 11, color: colors.label },
+          textStyle: { fontSize: 11, color: colors.label, width: 110, overflow: 'truncate' as const },
           itemWidth: 12,
           itemHeight: 8,
         }

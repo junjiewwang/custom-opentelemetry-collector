@@ -16,6 +16,7 @@ import { useMetricQuery, type CommittedQuery } from '@/features/metrics/hooks/us
 import { useMetricAvailability } from '@/features/metrics/hooks/useMetricAvailability';
 import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import { LEGEND_MAX_SERIES } from '@/components/charts/chartTheme';
 import EmptyState from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import RefererBackLink from '@/components/RefererBackLink';
@@ -438,6 +439,17 @@ export default function MetricsPage() {
                       <span className="text-sm font-medium text-ink-soft" role="status" aria-live="polite" aria-atomic="true">
                         {metricQuery.loading ? '正在更新…' : `Found ${metricQuery.chartSeries.length} series`}
                       </span>
+                    </div>
+                  )}
+                  {/* 高基数结果：图例折叠后给出可执行的「查看全部统计」出路，不把 100 条长名字铺在图上 */}
+                  {metricQuery.chartSeries.length > LEGEND_MAX_SERIES && queryFormat !== 'table' && (
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-muted"
+                      role="status" data-slot="metric-query-high-cardinality">
+                      <span>{metricQuery.chartSeries.length} 条序列，折线图例已折叠以免遮挡曲线；Table 可查看全部序列统计。</span>
+                      <button type="button" data-slot="metric-query-to-table" onClick={() => setQueryFormat('table')}
+                        className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-primary-700 hover:bg-line-strong dark:text-primary-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                        切换到统计表
+                      </button>
                     </div>
                   )}
                   <PanelCard

@@ -12707,3 +12707,158 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   页签、命令面板 `ctrl+k`、查询历史、Split、
   原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
   视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。
+
+## 第一百四十三批：Metric Query 页面布局与高基数图例收敛
+
+### 起因
+
+用户提供了一张 2398px 宽屏的真实截图
+（`/root/.tmuxhub/uploads/clipboard-20261218133605-47fcf907.png`），
+要求「分析一下 metric query 页面的布局 UI 设计，看看都成啥了」。
+用真实 Ingress 复现（`q=duration_bucket&range=6h`，100 条序列，
+`/tmp/b148-audit.mjs`、`/tmp/grafana-shots/b148-query-1600.png`）后确认四个具体缺陷：
+
+- **图例压住曲线**：`Query Result` 用 `legendPlacement="right"` +
+  `showLegendStats`，`chartTheme.ts` 的右侧图例 formatter 直接返回
+  `完整序列名 + min/max/avg`，`textStyle` 没有宽度/截断。
+  100 条序列、每条名字 200+ 字符时，ECharts 图例从右往左铺满整个 canvas，
+  与曲线叠成一团文字条码；底部还有 8 条同样长的 footer。
+- **宽屏/窄屏表单比例失衡**：2398px 下 FROM 输入框 1732px、
+  GROUP BY 1536px，SELECT 只有 144px；390px 下 FROM 反而只有 41px，
+  `duration_bucket` 都显示不全。根因是主行 `flex` + FROM `flex-1`、
+  高级行 GROUP BY `sm:flex-1` 都没有上限，且主行在窄屏不换行。
+- **左栏与 Builder 重复**：`筛选条件` 侧栏显示「已选: duration_bucket」+
+  候选勾选列表，与 FROM 输入框、Builder 指标下拉是同一状态的三套入口；
+  侧栏自己还写着「聚合函数、分组标签与填充策略在上方查询栏设置」。
+- **结果区缺可执行出路**：`Found 100 series`、卡片标题、描述、
+  actions 里的 `100 series` 与 7 个图形切换按钮挤在同一高度，
+  但 100 条序列下「看全部统计」只能靠用户自己发现
+  `Options → Format: Table`。
+
+### 改动
+
+只改这一页的呈现与共用图表口径，不新增后端 API、
+不动 Tempo 兼容端点、不改 Dashboard / Query 数据语义：
+
+- `chartTheme.ts`：新增 `LEGEND_MAX_SERIES = 8` 与 `clipLegendLabel`；
+  右侧统计图例超过 8 条时**整组隐藏**（`showLegend=false`，`grid.right` 收回），
+  避免任何长名字进入画布；≤8 条时 `textStyle.width=118` +
+  `overflow:'truncate'`、formatter 只保留 `短名 + avg`；底部署名图例也加
+  `width=110` 截断。与 `TimeSeriesChart` 的 footer 8 条截断口径一致。
+- `TimeSeriesChart.tsx`：canvas 容器加 `data-legend="hidden|scroll"`
+  标明图例状态（可断言、可排查），footer 的「仅显示前 8 条」补上
+  「可在查询选项切到 Table 查看全部统计」。
+- `MetricsPage.tsx`：高基数（>8 条且非 Table）时结果区上方给
+  `role="status"` 提示「N 条序列，折线图例已折叠以免遮挡曲线；
+  Table 可查看全部序列统计」+ `切换到统计表` 按钮，
+  复用既有 `setQueryFormat`（URL `format=table`），不是新功能入口。
+- `MetricQueryPanel.tsx`：主行改 `flex-col sm:flex-row`，
+  FROM/SELECT/Run 在窄屏各占整行；FROM 与 GROUP BY 都加
+  `sm:max-w-xl`（576px 上限），SELECT `w-full sm:w-36`，
+  Run 按钮 `justify-center flex-shrink-0`；
+  给 FROM/SELECT/GROUP BY/FILL 补 `data-slot` 便于几何护栏。
+- 1 个新 Playwright 用例（270 个 `test(` 声明）覆盖高基数图例折叠、
+  Table 切换、宽窄屏表单栅格与 ≤8 条时图例仍在，深浅 × 390/1600；
+  新增 `mockMetricsQueryMany`。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b148-verify-real.mjs`，2398/1600 × 深浅、390）：
+  **12/12**。100 条序列下 canvas 干净（只有曲线与坐标轴）、
+  提示与 `切换到统计表` 出现、footer 摘要带 Table 字样；
+  FROM 输入框在 2398/1600 都是 576px、GROUP BY 576px、SELECT 144px，
+  390px 下 FROM 308px 且各控件各自成行，无横向滚动；
+  切换后 URL 写 `format=table` 并出现统计表。
+  截图 `b148-fixed-{2398,1600}-{light,dark}.png`、`b148-fixed-390-light.png`
+  肉眼复核：图例文字不再压在曲线上、表单比例协调、深浅主题一致。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e` **293/293**。
+- 自建护栏 `/tmp/b148-verify.mjs` **160/160**：
+  8 个模式 × 深浅 × 390/1600 = 64 态
+  （`many/manyTable/few/hidden/code/loading/error/empty`），
+  断言覆盖基线语义/AA/几何、查询栏栅格、高基数图例折叠、
+  Table 口径、错误/空/加载状态口径。
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 70 个护栏（69 个既有 + 本批）在最终构建上串行跑完
+  （68 个全绿，剩余口径如实记录于「工具自查」），
+  Go 测试（`adminext` / `observabilitystorageext`）0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `50f4c1c9…`、入口
+  `index-DXmcv8Fi.js` `6f6bc356…`、`index-BVdURggP.css`
+  `d974b439…`、懒块 `MetricsPage-3OJnbbot.js` `e3afa342…`、
+  `TimeSeriesChart-S8qHlBMU.js` `30b3f919…`；
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 4 个产品文件后用 `git show HEAD:<path>` 精确退回 142 批实现
+（保留新用例与两处更新后的既有顺序/滚动断言口径），严格重建 + 重新部署；
+
+- 扰动入口 HTML `d70e585c…`（与 142 批正向入口一致）、
+  17 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200；
+  与 143 批正向入口 `50f4c1c9…`、资源哈希均不同。
+- 最终版护栏在扰动版复跑 **116/160（44 FAIL，有完整 SUMMARY）**：
+  失败集中在 `查询栏栅格`（32 项，FROM/SELECT/GROUP BY/FILL
+  的 `data-slot` 与宽度上限不存在）与 `高基数图例折叠`（12 项，
+  无 `data-legend="hidden"`、无 `role=status` 提示与 Table 出路）。
+  116 项 PASS 都是扰动版本来就满足的既有能力，未当作修复证据。
+- 定向 e2e **1 failed**：新增的
+  「Metric Query 高基数结果图例折叠与表单栅格」在
+  `toHaveAttribute('[data-slot="chart-canvas"]','data-legend','hidden')`
+  处超时，说明扰动版确实没有图例折叠。
+- 恢复后严格重建/重新部署，入口 HTML `50f4c1c9…`、
+  17 个资源 sha256 全部与 143 批正向一致，且与扰动版不同。
+- 恢复后护栏 **160/160**、真实页面 **12/12**，Ingress 200、pod 就绪。
+- 扰动版镜像构建的前 3 次 `make MINIKUBE=1 docker-build`
+  没有出现 `Built`（同类 Docker Hub 限流/网络抖动，逐次输出未留存，
+  不臆断具体报错）；且当时已把 pod 删掉，Ingress 仍显示 143 正向
+  `50f4c1c9…`，自查发现后**没有把它当作扰动证据**。
+  第 4 次 `Built` 后再删 pod 才抓到 `d70e585c…`，随后才跑护栏/e2e。
+  恢复版第 1 次构建即 `Built`。没有把失败构建写成成功。
+- 护栏在扰动版首跑因 `s.bar.from` 为 `null` 抛 TypeError 而没有
+  SUMMARY；把取值改成 `?.w ?? 0` 的空值处理后复跑得到
+  **116/160**（未放宽任何产品断言），这才作为负向证据。
+
+### 如实记录的工具自查
+
+- 护栏首版把 `overflow-hidden` 祖先裁掉的 Table 模式元素当成几何溢出
+  （4 项假失败）；把 `overflowX` 排除口径从 `auto` 扩到
+  `auto/scroll/hidden/clip` 后归零，页面 `scrollWidth` 仍等于视口宽度。
+- `hidden`（Legend: Hidden）与 `code` 模式下 guard 一度按 Builder 口径
+  要求 builder 表单与 footer 摘要、并在 `s.bar.from.x` 上空引用崩溃；
+  按模式分流后 **160/160**，产品断言未放宽。
+- `chartTheme.ts` 首次编辑误把 `isPoints` 改成不存在的 `isPointsRaw`，
+  `tsc` 立即报错，当次即改回；没有把类型检查失败藏起来。
+- 为了能断言「图例确实隐藏」给 `chart-canvas` 加了
+  `data-legend` 状态属性，而不是靠截图或肉眼判断 canvas 像素。
+- 70 个护栏（69 个既有 + 本批）在同一正向构建上串行跑完，
+  **68 个全绿**；`b83` 复跑 **4/4** 归零（当时服务徽标样本
+  `d=[]` 的取数抖动）。`b82` 单独复跑仍 **2/3**，用真实页面探测
+  查明原因：它假定 `[data-slot="log-severity-count"]` 在 `/logs`
+  默认渲染，而该节点按设计只在 `counts[option] > 0` 时出现；
+  当前真实日志各 severity 计数均为 0、状态是「已选：全部」，
+  于是该选择器 `ratio=0`。这是护栏依赖实时数据的口径过期，
+  **不是本批改动的产品回归**（本批未动 Logs 代码），
+  如实记为 1 项未通过，没有放宽或删除它的产品断言。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批多次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（host `0B / 0B`、
+minikube `0B / 10.22GB`）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本次把 Metric Query 的高基数图例、宽窄屏表单栅格与 Table 出路收敛到位；
+  **左栏 `筛选条件` 与 Builder 的状态重复没有动**（会牵连 Traces/Logs
+  共用的 `TraceFacetGroup` 与大量既有口径），如实记为仍存在的冗余。
+  100 条曲线本身仍会叠在一起，本批给的是可执行出路而不是偷偷截断数据。
+- 与 Grafana 对照后仍**明确未做**：Related metrics / Related logs
+  页签、命令面板 `ctrl+k`、查询历史、Split、
+  原生 `histogram_quantile` 分位数切换，以及 Dashboard / Query
+  视图对 bucket 指标的热力图口径。没有把它们伪装成已实现。
