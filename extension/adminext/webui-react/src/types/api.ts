@@ -75,7 +75,8 @@ export interface Instance {
   hostname: string;
   ip: string;
   version: string;
-  pid: number;
+  /** 后端当前不返回该字段；PID 实际在 labels['process.pid']，见 resolveInstancePid */
+  pid?: number;
   start_time: number;           // Unix 毫秒时间戳
   labels: Record<string, string>;
   status: AgentStatus | null;

@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { readableError } from '@/utils/readable-error';
+import { resolveInstancePid } from '@/utils/instance';
 import EmptyState from '@/components/EmptyState';
 import { Button } from '@/components/ui/button';
 import { ErrorBanner } from '@/components/ui/error-banner';
@@ -193,6 +194,7 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
       <div className="space-y-1.5">
         {filteredInstances.map(inst => {
           const isOnline = inst.status?.state === 'online';
+          const pid = resolveInstancePid(inst);
           return (
             <div
               key={inst.agent_id}
@@ -217,7 +219,10 @@ export default function ServiceInstancesTab({ appId, serviceName }: ServiceInsta
                 <div className="flex items-center gap-2 mt-0.5 text-[9px] text-ink-muted">
                   <span>v{inst.version || '?'}</span>
                   <span aria-hidden="true" className="text-ink-muted">·</span>
-                  <span>PID {inst.pid || '?'}</span>
+                  <span data-slot="service-instance-pid"
+                    title={pid.source === 'metadata' ? 'PID 来自 metadata process.pid' : undefined}>
+                    PID {pid.value || '?'}
+                  </span>
                   <span aria-hidden="true" className="text-ink-muted">·</span>
                   <span>up {formatUptime(inst.start_time)}</span>
                 </div>

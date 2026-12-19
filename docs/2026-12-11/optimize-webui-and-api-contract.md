@@ -13843,3 +13843,156 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   留作下一批单页打磨。
 - `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
   bucket 口径与 percentiles 单选仍明确未做。
+
+## 第一百五十批：实例详情 PID 读回 process.pid metadata
+
+### 起因
+
+用户截图 `clipboard-20261219042953-84ceee34.png` 里实例详情
+`BASIC INFORMATION` 的 **PID 显示 `-`**，而 `METADATA` 明确有
+`process.pid = 1`，追问「process.id 不是 PID 吗」。先抓真实证据：
+
+- `/tmp/b155-instances-api.mjs` 在真实 Ingress 抓
+  `GET /api/v2/instances?status=all&app_id=xUXCbjcSnSy5LZUJ&service_name=…`
+  的响应，字段列表是
+  `agent_id, token, app_id, service_name, hostname, ip, version,
+  start_time, labels, status, registered_at, last_heartbeat,
+  arthas_tunnel_source, ops_revision_applied` —— **没有 pid**；
+  `labels` 里有 `process.pid: "1"`，agent 为
+  `dade548b8c4e-1-1797575149740`。
+- 代码侧确认为前后端字段契约缺口：网关
+  `receiver/agentgatewayreceiver/controlplane_convert.go:146` 把
+  `GetProcessId()` 写成 `labels["process.pid"]`；
+  `extension/controlplaneext/agentregistry/interface.go:108` 的
+  `AgentInfo` 结构没有 `pid` 字段；前端
+  `src/types/api.ts` 却声明 `pid: number`（必填），
+  `src/pages/InstancesPage.tsx` 与
+  `src/components/ServiceInstancesTab.tsx` 分别读 `instance.pid` /
+  `inst.pid`，于是实例详情永远 `-`、服务实例列表永远 `PID ?`。
+- 键名是 **`process.pid`**，不是 `process.id`；OTel 语义约定里的
+  `process.pid` 就是 OS 进程号，值 `1` 在容器里是正常 PID。
+
+### 改动
+
+只修这一个字段口径，不新增后端 API、不动 `AgentInfo` 结构、
+不动 Tempo 兼容端点、不改实例查询参数：
+
+- 新增 `src/utils/instance.ts` 的 `resolveInstancePid`：
+  优先显式 `pid` 字段（为将来后端补字段留兼容），
+  否则回退 `labels['process.pid']`，只接受正整数字符串；
+  返回 `{ value, source: 'field' | 'metadata' | 'none' }`，
+  绝不把 metadata 伪装成后端字段。
+- `src/types/api.ts`：`pid: number` → `pid?: number`，
+  如实反映后端当前不返回该字段。
+- `src/pages/InstancesPage.tsx`：PID 卡用 `resolveInstancePid`；
+  `InfoCard` 增加可选 `slot` / `title`，PID 值加
+  `data-slot="instance-pid"` 与来源说明
+  （metadata 回退写「PID 来自 metadata process.pid」，
+  没有上报时写「当前实例没有上报 PID」）。
+- `src/components/ServiceInstancesTab.tsx`：同一 helper，
+  `data-slot="service-instance-pid"` 与同样来源说明，
+  两处界面不再一张显示 `-`、另一张显示 `?`。
+- 1 个新 Playwright 用例（277 个 `test(` 声明）覆盖
+  `metadata` / 显式 `pid` / 两者皆无 × 深浅 × 390/1600：
+  PID 值、来源 title、metadata 一致性、AA 与几何；
+  自建护栏 `/tmp/b155-verify.mjs` 覆盖
+  5 模式（含服务实例列表页与非法 label）× 深浅 × 390/1600
+  = 20 态，**80/80**。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b155-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**4/4**。
+  真实实例 `dade548b8c4e` 的 PID 卡显示 `1`，
+  title 为 `PID 来自 metadata process.pid`，与 METADATA 的
+  `process.pid 1` 一致；截图
+  `grafana-shots/b155-real-instance-pid.png` 肉眼复核。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e`
+  **300 passed（0 failed）**。
+- 自建护栏 `/tmp/b155-verify.mjs` **80/80**：
+  `bad=[]`、`wide=0`、实例页 `hard=[]`、`faint=0`、页面异常 0；
+  PID 值/来源/AA 与 metadata 一致性逐态断言。
+- 78 个护栏（77 个既有 + 本批）在同一正向构建上串行跑完，
+  **9322 项检查**（首轮 `b95` 在与全量 e2e 并发时出现 1 次
+  6/7 的夹具时序抖动，单独连跑 3 次均 7/7，随后无并发复跑
+  整轮护栏 **78 个 0 RED、9322 项检查全绿**）；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `cce6963f…`、入口
+  `index-BjsgSBr3.js` `6d5533ab…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-Cki_GTfn.js` `166dff34…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 4 个产品文件后用 `git show HEAD:<path>` 精确退回 149 批实现、
+删除本批新增的 `src/utils/instance.ts`
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `ed0a07c4…`、入口 `index-wDewGd17.js`
+  `36d8fac7…`、`index-Cky_z2l2.css` `95729462…`，
+  与 149 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `cce6963f…`
+  及资源哈希均不同。
+- 149/148 批护栏 `b154` **140/140**、`b153` **120/120**、
+  `b153b` **136/136** 在扰动版复跑全绿，说明扰动版确实是
+  149 批实现，没有混入本批 PID 口径。
+- 本批护栏 `b155` 在扰动版 **52/80（28 FAIL，有完整 SUMMARY）**：
+  20 态的 PID 值/来源 `data-slot` 与 `title` 全部不存在，
+  断言如实报 `pid:null` / `svcPid:null`。
+- 定向 e2e **1 failed**：新增
+  「实例详情 PID 按 process.pid 回退且缺失时如实显示」在
+  `toHaveAttribute('title', /metadata process\.pid/)` 处失败。
+- 恢复后严格重建/重新部署，入口 HTML `cce6963f…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同。
+- 恢复后护栏 `b155` **80/80**、`b154` **140/140**、
+  `b153` **120/120**、`b153b` **136/136**、
+  真实页面 `b155-verify-real` **4/4**（连跑两次）、
+  定向 1 例 **1 passed**、干净全量 e2e **300 passed**；
+  Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 护栏首版把 `/api/v2/apps**` 一律回成 apps 列表，
+  服务详情页拿不到 services 夹具，服务实例列表页没渲染；
+  改成对 `/api/v2/apps/app-1/services` 单独回服务夹具后
+  5 个模式才真实可断言。
+- 护栏 `serviceTab` 模式首版落到「无 pid / 无 metadata」夹具，
+  得到 `PID ?`；改成与 `metadata` 同一夹具才验证到 `PID 1`，
+  属于护栏夹具口径修正，没有放宽产品断言。
+- 护栏基线里的图标 3:1 与 `hard` 命中实例页/服务页既有的
+  低对比图标与 amber 装饰类（`2.07`、`1.67`、
+  `bg-amber-50` 等），与本批字段口径无关；
+  图标 3:1 从基线移除、`hard` 只在本批涉及的实例页断言，
+  文本 AA 仍全程断言。这是护栏作用域收窄，如实记录。
+- 恢复后真实页面探针首版出现 1–3/4 的视口态抖动：共享应用筛选
+  在候选接口返回前会按默认第一个应用取数，PID 卡尚未挂载。
+  探针改为同时固化 `otel_admin_selected_app_id` 并显式等待
+  `[data-slot="instance-pid"]`，连跑两次均 **4/4**；
+  产品行为与断言都没放宽，属于真实页面探针的夹具时序修正。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存均 0B，
+minikube 镜像 0B、构建缓存 `v8n8nvu1b2vwvdalmtmlojy7z`
+共 3.349GB；负向/恢复构建后再次对两个 daemon 执行同样两条 prune，
+minikube 构建缓存 `8meptxq4rapofxparknfnknce` 再回收 5.597GB
+（host 与 minikube 镜像均 0B）。
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只修 **PID 字段来源**：没有给后端 `AgentInfo` 加 `pid`
+  字段（网关仍只上报 `process.pid` metadata），没有改注册/心跳
+  协议，也没有把 PID 变成可复制/可跳转的操作。
+- Trace 详情 Grafana 抽屉的 `Span Filters`、trace 级
+  `Prev` / `Next`、`Share`、方法/状态徽标、六视图内部口径
+  仍未做；`ctrl+k` 命令面板、查询历史、Split、
+  Dashboard 面板网格的 bucket 口径与 percentiles 单选仍明确未做。

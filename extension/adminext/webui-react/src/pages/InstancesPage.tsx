@@ -20,6 +20,7 @@ import SearchableSelect, { type SelectOption } from '@/components/SearchableSele
 import { readAppFilterPreference, writeAppFilterPreference } from '@/hooks/useAppFilter';
 import InstanceTasksTab from '@/components/InstanceTasksTab';
 import { copyText } from '@/utils/clipboard';
+import { resolveInstancePid } from '@/utils/instance';
 import type { Instance, App, AppService } from '@/types/api';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner } from '@/components/ui/error-banner';
@@ -819,6 +820,7 @@ export default function InstancesPage() {
 // ── Overview Tab 子组件 ──────────────────────────────
 
 function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyToClipboard: (text: string) => void }) {
+  const pid = resolveInstancePid(instance);
   return (
     <div className="space-y-5">
       {/* 基本信息 */}
@@ -831,7 +833,9 @@ function OverviewTab({ instance, copyToClipboard }: { instance: Instance; copyTo
           <InfoCard label="IP Address" value={instance.ip || '-'} />
           <InfoCard label="App ID" value={instance.app_id || 'Global'} mono />
           <InfoCard label="Service" value={instance.service_name || 'default'} />
-          <InfoCard label="PID" value={instance.pid ? String(instance.pid) : '-'} />
+          <InfoCard label="PID" value={pid.value || '-'} slot="instance-pid"
+            title={pid.source === 'metadata' ? 'PID 来自 metadata process.pid'
+              : pid.source === 'field' ? 'PID 来自实例字段' : '当前实例没有上报 PID'} />
         </div>
       </section>
 
@@ -959,7 +963,9 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
 
 // ── 信息卡片子组件 ──────────────────────────────────
 
-function InfoCard({ label, value, mono = false, onCopy }: { label: string; value: string; mono?: boolean; onCopy?: () => void }) {
+function InfoCard({ label, value, mono = false, onCopy, slot, title }: {
+  label: string; value: string; mono?: boolean; onCopy?: () => void; slot?: string; title?: string;
+}) {
   return (
     <div className="bg-canvas p-2.5 rounded-lg border border-line group">
       <div className="flex items-center justify-between">
@@ -970,7 +976,8 @@ function InfoCard({ label, value, mono = false, onCopy }: { label: string; value
           </button>
         )}
       </div>
-      <p className={`text-ink-soft break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>{value}</p>
+      <p data-slot={slot} title={title}
+        className={`text-ink-soft break-all mt-0.5 ${mono ? 'font-mono text-[10px]' : 'text-[11px] font-semibold'}`}>{value}</p>
     </div>
   );
 }

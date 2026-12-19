@@ -13388,3 +13388,59 @@ test('Trace 详情相对起点与绝对时间精度口径', async ({ page }) => 
     }
   }
 });
+
+/**
+ * 后端 AgentInfo 没有 pid 字段，网关把 GetProcessId() 写进 labels['process.pid']；
+ * PID 卡必须回退 metadata，不能永远显示 `-`，也不能伪造来源。
+ */
+test('实例详情 PID 按 process.pid 回退且缺失时如实显示', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const mock = async (mode: 'metadata' | 'field' | 'missing') => {
+    const now = Date.now();
+    const base = { agent_id: 'agent-pid', app_id: 'app-1', app_name: 'alpha',
+      service_name: 'svc-alpha', hostname: 'host-pid', ip: '10.0.0.9', version: '1.2.3',
+      start_time: now - 3600000, status: { state: 'online' },
+      registered_at: now - 7200000, last_heartbeat: now };
+    const instance = mode === 'metadata' ? { ...base, labels: { 'process.pid': '1' } }
+      : mode === 'field' ? { ...base, pid: 4242, labels: { env: 'prod' } }
+        : { ...base, labels: { env: 'prod' } };
+    await page.unroute('**/api/v2/instances**');
+    await page.route('**/api/v2/instances**', route => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/api/v2/instances') return route.fulfill({ status: 200,
+        contentType: 'application/json', body: JSON.stringify({ instances: [instance], total: 1 }) });
+      if (u.pathname === '/api/v2/instances/stats') return route.fulfill({ status: 200,
+        contentType: 'application/json', body: '{"total":1,"online":1,"offline":0,"by_app":{"app-1":1},"by_service":{}}' });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+    await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"apps":[{"id":"app-1","name":"alpha"}],"total":1}' }));
+    await page.route('**/api/v2/tasks**', route => route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"tasks":[],"has_more":false}' }));
+    await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  };
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const mode of ['metadata', 'field', 'missing'] as const) {
+        await mock(mode);
+        await page.goto('/ui/instances');
+        await expect(page.getByRole('textbox', { name: 'Search instances' })).toBeVisible({ timeout: 15_000 });
+        const pid = page.locator('[data-slot="instance-pid"]');
+        await expect(pid).toBeVisible();
+        await expect(pid).toHaveText(mode === 'metadata' ? '1' : mode === 'field' ? '4242' : '-');
+        await expect(pid).toHaveAttribute('title',
+          mode === 'metadata' ? /metadata process\.pid/
+            : mode === 'field' ? /实例字段/ : /没有上报 PID/);
+        if (mode === 'metadata') {
+          await expect(page.locator('section').filter({ hasText: 'Metadata' })).toContainText('process.pid');
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});
