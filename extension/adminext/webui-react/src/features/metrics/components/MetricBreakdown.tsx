@@ -10,6 +10,7 @@
 import { useId, useEffect, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import BucketHeatmap from './BucketHeatmap';
+import MetricBucketPreview from './MetricBucketPreview';
 import { useThemeContext } from '@/hooks/useTheme';
 import { GRAFANA_COLORS } from '@/components/charts/chartTheme';
 import { PanelCard } from '@/components/ui/panel-card';
@@ -17,7 +18,9 @@ import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '..
 import { decodeFilters, type AdHocFilter } from '../utils/filters';
 import { isBucketMetric } from '../utils/heatmap';
 import { buildPercentileSeries, percentileSummary } from '../utils/percentiles';
+import { BreakdownTabs, RelatedMetricsPanel, RelatedLogsPanel, type BreakdownTab } from './MetricRelatedPanels';
 import type { TimeParams } from '../hooks/useTimeRange';
+import type { ChartSeries } from '@/types/metric';
 
 const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
 
@@ -43,6 +46,8 @@ export interface MetricBreakdownProps {
   onOp: (value: '=' | '!=') => void;
   onBack: () => void;
   onPickValue: (key: string, value: string, op: '=' | '!=') => void;
+  /** 分组视图里 Add to filters：写入筛选并回到全部维度（Grafana var-groupby=$__all） */
+  onAddFilter: (key: string, value: string, op: '=' | '!=') => void;
   /** 回退到第 depth 级下钻（0 = 指标本身，保留前 depth 条筛选） */
   onTruncate: (depth: number) => void;
   /** 直方图口径切换写回 URL，刷新/分享可还原 */
@@ -50,6 +55,12 @@ export interface MetricBreakdownProps {
   /** 空结果时切到拥有数据的应用 */
   apps: { id: string; name: string }[];
   onSwitchApp: (id: string) => void;
+  /** Grafana 三段页签：顶图常驻，下方内容随 tab 切换，状态写回 URL */
+  tab: BreakdownTab;
+  onTab: (value: BreakdownTab) => void;
+  metricNames: string[];
+  onSelectMetric: (name: string) => void;
+  onOpenLogs: () => void;
 }
 
 function DrillPath({ metric, steps, onTruncate }: {
@@ -176,6 +187,84 @@ function DimensionCard({ dim, layout, groupBy, steps, op, onGroupBy, onPickValue
   );
 }
 
+/**
+ * Grafana 的第二次下钻：By label / Select 选中一个维度后，不是把多个取值压进
+ * 一张图，而是「一个取值一张图」展开 N 个面板，每个面板有 Add to filters 出路。
+ * 直方图指标沿用顶图口径（heatmap 给预览热力图、percentiles 给派生分位数折线），
+ * 保证同一类型指标不在下钻里混用图表语义。
+ */
+function GroupedValuePanels({ dim, series, isBucket, stat, step, layout, steps, op, onAddFilter, onTruncate, onGroupBy }: {
+  dim: BreakdownDimension;
+  series: ChartSeries[];
+  isBucket: boolean;
+  stat: 'heatmap' | 'percentiles';
+  step: string;
+  layout: 'grid' | 'rows';
+  steps: AdHocFilter[];
+  op: '=' | '!=';
+  onAddFilter: (key: string, value: string, op: '=' | '!=') => void;
+  onTruncate: (depth: number) => void;
+  onGroupBy: (value: string) => void;
+}) {
+  const height = layout === 'grid' ? 138 : 180;
+  return (
+    <div data-slot="metric-breakdown-values-region" data-label={dim.key} data-count={dim.series.length}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-muted" role="status" data-slot="metric-breakdown-grouped-hint">
+          按 {dim.key} 展开 {dim.series.length} 个取值面板 · 每个面板独立成图
+        </p>
+        <button type="button" data-slot="metric-breakdown-clear-group" onClick={() => onGroupBy('all')}
+          className={`rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong ${RING}`}>
+          返回全部维度
+        </button>
+      </div>
+      <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
+        role="group" aria-label={`${dim.key} 取值面板`} data-slot="metric-breakdown-value-grid"
+        data-label={dim.key} data-count={dim.series.length} data-layout={layout}>
+        {dim.series.map(v => {
+          const unspecified = v.name.startsWith('<unspecified ');
+          const applied = steps.findIndex(f => f.key === dim.key && f.op === op && f.value === v.name);
+          const raw = isBucket ? series.filter(s => (s.labels?.[dim.key] ?? '') === (unspecified ? '' : v.name)) : [];
+          const pct = isBucket && stat === 'percentiles' ? buildPercentileSeries(raw, step) : [];
+          return (
+            <section key={v.name} className="min-w-0 rounded-xl border border-line bg-surface p-3 shadow-sm"
+              role="region" aria-label={`${dim.key} = ${v.name}`}
+              data-slot="metric-breakdown-value-panel" data-value={v.name}>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h4 className="min-w-0 truncate text-xs font-semibold text-ink-soft" title={v.name}>{v.name}</h4>
+                {unspecified ? (
+                  <span className="flex-shrink-0 text-[11px] text-ink-muted">无取值，不可筛选</span>
+                ) : (
+                  <button type="button" data-slot="metric-breakdown-value-filter"
+                    data-value={v.name} data-op={op} aria-pressed={applied >= 0}
+                    aria-label={applied >= 0
+                      ? `撤销第 ${applied + 1} 级筛选 ${dim.key}${op}${v.name}`
+                      : op === '=' ? `筛选 ${dim.key}=${v.name}` : `排除 ${dim.key}!=${v.name}`}
+                    onClick={() => applied >= 0 ? onTruncate(applied) : onAddFilter(dim.key, v.name, op)}
+                    className={`flex-shrink-0 rounded border px-2 py-1 text-[11px] ${RING} ${
+                      applied >= 0
+                        ? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-700 dark:bg-primary-900/40 dark:text-primary-200'
+                        : 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/30 dark:text-primary-200'
+                    }`}>
+                    {applied >= 0 ? '已加入筛选' : 'Add to filters'}
+                  </button>
+                )}
+              </div>
+              {isBucket
+                ? (stat === 'percentiles'
+                  ? <TimeSeriesChart series={pct} height={height} showLegendStats={false}
+                      showDataZoom={false} legendPlacement="bottom" compactAxis />
+                  : <MetricBucketPreview series={raw} step={step} height={height} />)
+                : <TimeSeriesChart series={[v]} height={height} showLegendStats={false}
+                    showDataZoom={false} legendPlacement="bottom" compactAxis />}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** 直方图指标的 label 收窄板：只给取值芯片，不画累计计数折线。 */
 function BucketLabelBoard({ dimensions, steps, op, layout, stat, onPickValue, onTruncate }: {
   dimensions: BreakdownDimension[];
@@ -238,7 +327,8 @@ function BucketLabelBoard({ dimensions, steps, op, layout, stat, onPickValue, on
 
 export function MetricBreakdown({
   metric, getTimeParams, appId, service, filterKey = '', enabled, refreshKey = 0,
-  groupBy, layout, op, stat, step, onGroupBy, onLayout, onOp, onStat, onBack, onPickValue, onTruncate, apps, onSwitchApp,
+  groupBy, layout, op, stat, step, tab, onTab, onGroupBy, onLayout, onOp, onStat, onBack, onPickValue, onAddFilter, onTruncate,
+  apps, onSwitchApp, metricNames, onSelectMetric, onOpenLogs,
 }: MetricBreakdownProps) {
   const { data, series, loading, error, retry } = useMetricBreakdown(
     metric, getTimeParams, appId, service, enabled, filterKey, refreshKey);
@@ -278,7 +368,7 @@ export function MetricBreakdown({
 
   return (
     <div data-slot="metric-breakdown" data-metric={metric} data-groupby={effectiveGroupBy} data-op={op}
-      data-view={isBucket ? stat : 'line'} data-total={data.total}>
+      data-view={isBucket ? stat : 'line'} data-total={data.total} data-tab={tab}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3"
         data-slot="metric-breakdown-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -399,7 +489,10 @@ export function MetricBreakdown({
               </PanelCard>
             )}
           </div>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <BreakdownTabs tab={tab} onTab={onTab} />
+          {tab === 'breakdown' ? (
+            <>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink-soft">By label</h3>
             {isBucket && <span className="text-xs text-ink-muted" role="status"
               data-slot="bucket-heatmap-le-hint">{stat === 'percentiles'
@@ -407,7 +500,9 @@ export function MetricBreakdown({
                 : 'le 已作为热力图 Y 轴'}</span>}
             <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true"
               data-slot="metric-breakdown-dim-count">
-              {dimensions.length} 个维度
+              {effectiveGroupBy === 'all'
+                ? `${dimensions.length} 个维度`
+                : `${dimensions[0]?.series.length ?? 0} 个取值面板`}
             </span>
           </div>
           {staleGroupBy && (
@@ -416,7 +511,11 @@ export function MetricBreakdown({
               分组 {groupBy} 在当前筛选下已无取值，已显示全部维度
             </p>
           )}
-          {isBucket ? (
+          {effectiveGroupBy !== 'all' && dimensions[0] ? (
+            <GroupedValuePanels dim={dimensions[0]} series={series} isBucket={isBucket} stat={stat}
+              step={step} layout={layout} steps={steps} op={op}
+              onAddFilter={onAddFilter} onTruncate={onTruncate} onGroupBy={onGroupBy} />
+          ) : isBucket ? (
             <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout} stat={stat}
               onPickValue={onPickValue} onTruncate={onTruncate} />
           ) : (
@@ -427,6 +526,12 @@ export function MetricBreakdown({
                   onGroupBy={onGroupBy} onPickValue={onPickValue} onTruncate={onTruncate} />
               ))}
             </div>
+          )}
+            </>
+          ) : tab === 'related' ? (
+            <RelatedMetricsPanel metric={metric} metricNames={metricNames} onSelectMetric={onSelectMetric} />
+          ) : (
+            <RelatedLogsPanel onOpenLogs={onOpenLogs} />
           )}
         </>
       )}

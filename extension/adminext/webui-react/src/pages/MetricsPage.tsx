@@ -37,6 +37,7 @@ import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metri
 import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { apiClient } from '@/api/client';
+import { encodeCustomRange } from '@/utils/metric';
 import { Tabs } from '@/components/ui/tabs';
 import { PanelCard } from '@/components/ui/panel-card';
 
@@ -82,6 +83,11 @@ export default function MetricsPage() {
   const breakdownOp: '=' | '!=' = searchParams.get('bdOp') === 'exclude' ? '!=' : '=';
   /** 直方图 Breakdown 顶图口径与 Grafana 单选组一致：heatmap 默认，percentiles 显式写回 URL */
   const breakdownStat: 'heatmap' | 'percentiles' = searchParams.get('bdStat') === 'percentiles' ? 'percentiles' : 'heatmap';
+  /** Grafana 三段页签（Breakdown / Related metrics / Related logs）同样落在 URL */
+  const breakdownTab: 'breakdown' | 'related' | 'logs' = (() => {
+    const v = searchParams.get('bdTab');
+    return v === 'related' || v === 'logs' ? v : 'breakdown';
+  })();
   // Grafana 式 ad hoc filter 变量：作用到整页所有查询
   const [adhocFilters, setAdhocFilters] = useState<AdHocFilter[]>(() => decodeFilters(searchParams.get('filters')));
   const filterKey = encodeFilters(adhocFilters);
@@ -169,7 +175,7 @@ export default function MetricsPage() {
   const selectBrowserMetric = useCallback((name: string) => {
     setActiveTab('browser');
     // 导航级动作入历史栈；搜索词与布局留在 URL，回来还能继续挑下一个指标。
-    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null, bdOp: null, bdStat: null }, { replace: false });
+    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null, bdOp: null, bdStat: null, bdTab: null }, { replace: false });
   }, [patch]);
   const changeBreakdownBy = useCallback((value: string) => patch({ byLabel: value === 'all' ? null : value }), [patch]);
   const changeBreakdownLayout = useCallback((value: 'grid' | 'rows') =>
@@ -178,6 +184,16 @@ export default function MetricsPage() {
     patch({ bdOp: value === '=' ? null : 'exclude' }), [patch]);
   const changeBreakdownStat = useCallback((value: 'heatmap' | 'percentiles') =>
     patch({ bdStat: value === 'heatmap' ? null : value }), [patch]);
+  const changeBreakdownTab = useCallback((value: 'breakdown' | 'related' | 'logs') =>
+    patch({ bdTab: value === 'breakdown' ? null : value }), [patch]);
+  /** 相关日志出路：带当前时间范围与 Service 筛选打开 Logs，不做假的标签关联。 */
+  const openRelatedLogs = useCallback(() => {
+    const { start, end } = getParams();
+    navigate(buildDrilldown('/logs', {
+      [DRILLDOWN.range]: encodeCustomRange(start, end),
+      [DRILLDOWN.service]: service || undefined,
+    }, currentReferer()));
+  }, [navigate, getParams, service]);
   /** 点维度取值 = 追加一条 ad hoc filter，所有指标查询随之下钻；排除态写 labelNot。 */
   const pickBreakdownValue = useCallback((key: string, value: string, op: '=' | '!=') => {
     if (adhocFilters.some(f => f.key === key && f.op === op && f.value === value)) return;
@@ -190,6 +206,18 @@ export default function MetricsPage() {
     }
     changeFilters([...adhocFilters, { key, op, value }]);
   }, [adhocFilters, changeFilters]);
+  /** 分组取值面板的 Add to filters：与 Grafana 一样写入 filter 后回到全部维度卡。 */
+  const addBreakdownFilter = useCallback((key: string, value: string, op: '=' | '!=') => {
+    const next = (() => {
+      if (adhocFilters.some(f => f.key === key && f.op === op && f.value === value)) return adhocFilters;
+      const opposite = adhocFilters.findIndex(f => f.key === key && f.op !== op && f.value === value);
+      return opposite >= 0
+        ? adhocFilters.map((f, i) => i === opposite ? { ...f, op } : f)
+        : [...adhocFilters, { key, op, value }];
+    })();
+    setAdhocFilters(next);
+    patch({ filters: encodeFilters(next) || null, byLabel: null });
+  }, [adhocFilters, patch]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
   const changeApp = useCallback((id: string) => {
@@ -397,8 +425,14 @@ export default function MetricsPage() {
               onLayout={changeBreakdownLayout}
               onOp={changeBreakdownOp}
               onStat={changeBreakdownStat}
-              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null, bdOp: null, bdStat: null }, { replace: false })}
+              tab={breakdownTab}
+              onTab={changeBreakdownTab}
+              metricNames={metricNames}
+              onSelectMetric={selectBrowserMetric}
+              onOpenLogs={openRelatedLogs}
+              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null, bdOp: null, bdStat: null, bdTab: null }, { replace: false })}
               onPickValue={pickBreakdownValue}
+              onAddFilter={addBreakdownFilter}
               onTruncate={(depth) => changeFilters(adhocFilters.slice(0, depth))}
               apps={apps}
               onSwitchApp={changeApp}

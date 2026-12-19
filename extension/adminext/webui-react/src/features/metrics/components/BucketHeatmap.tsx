@@ -31,20 +31,21 @@ export function BucketHeatmap({ metric, series, step, dark }: BucketHeatmapProps
     <section className="mb-4 rounded-xl border border-line bg-surface p-3 shadow-sm"
       role="region" aria-labelledby={titleId} data-slot="bucket-heatmap"
       data-buckets={data.buckets.length} data-cells={data.cells.length} data-nonzero={nonZero}
+      data-columns={data.times.length}
       data-min={formatRate(data.min)} data-max={formatRate(data.max)}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 id={titleId} className="text-sm font-semibold text-ink-soft">{metric}</h3>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true"
             data-slot="bucket-heatmap-summary">
-            {data.buckets.length} 个 le 桶 · {nonZero}/{data.cells.length} 个有色格子 · 每秒速率
+            {data.buckets.length} 个 le 桶 · {data.times.length} 个时间窗 · {nonZero}/{data.cells.length} 个有色格子 · 每秒速率
           </span>
         </div>
       </div>
       {data.valid ? (
         <>
           <div role="img" data-slot="bucket-heatmap-canvas"
-            aria-label={`直方图桶热力图：${data.buckets.length} 个 le 桶、${data.cells.length} 个格子，颜色表示每秒速率`}>
+            aria-label={`直方图桶热力图：${data.buckets.length} 个 le 桶、${data.times.length} 个时间窗，颜色表示窗内平均每秒速率`}>
             <ReactEChartsCore echarts={echarts} option={option} style={{ height: 220, width: '100%' }}
               notMerge={true} lazyUpdate={true} />
           </div>

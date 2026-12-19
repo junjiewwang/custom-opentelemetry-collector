@@ -13477,3 +13477,218 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   命令面板 `ctrl+k`、查询历史、Split；Dashboard 面板网格的
   bucket 口径与 percentiles 单选（只在 Breakdown）未动。
   没有把它们伪装成已实现。
+
+## 第一百四十八批：Breakdown 三段页签、热力图密度与二次下钻多图口径
+
+### 起因
+
+「Related metrics / Related logs 页签」是连续六批写在「本批边界」里的
+核心交互缺口。按「已识别的 Grafana 交互缺口要先修」的自省，本批先用
+真实浏览器把 Grafana 12.2 Metrics Drilldown 的同名交互抓实
+（`/tmp/b153-grafana-tabs.mjs`，`http_server_request_body_size_bucket`）：
+
+- Breakdown 顶图下方是 **`Breakdown | Related metrics | Related logs0`**
+  三个 `role="tab"`；点击分别写
+  `actionView=breakdown | related | logs` 到 URL，
+  **顶部 heatmap/percentiles 面板在三个页签下常驻**
+  （canvas 1250×184 不变），面包屑随页签更新。
+- Related metrics 页签显示 `View by 159` 与一批带 `Select` 的指标预览卡
+  （`http_server_request_body_size_count/sum`、
+  `http_server_response_body_size_*`、`http_server_request_duration_*`）。
+- Related logs 页签显示 `Open Logs Drilldown`、
+  `No related logs found` 与「按当前 label filters / time range 关联」的说明；
+  标签计数为 0 时也不伪装成有关联。
+  截图 `grafana-shots/b153-grafana-{related-metrics,related-logs}.png` 复核。
+
+本批中又收到两条严苛追问，均先抓真实证据再改：
+
+1. 「为什么 bucket 的相关指标的热力图看着这么分散，你有好好对比 Grafana 吗」。
+   `/tmp/b154-grafana-heatmap.mjs` 抓到 Grafana 1 小时热力图
+   canvas 1250×184、色阶 `0.0167 → 0.350`、低 `le` 行是**连续水平色带**；
+   用户截图里我们的 `duration_bucket` 是
+   `9 个 le 桶 · 383/2160 个有色格子`（18%）、
+   240 个 15s 采样列挤成约 4px 的竖虚线，格子之间还被 0.5px 描边切断。
+2. 「为什么 Metric Browser 的指标，第二次下钻不会展开多个图表」。
+   `/tmp/b154-grafana-drill3.mjs` 抓到点维度卡里的 `Select` 写
+   `var-groupby=component` 后是 **3 张「一取值一图」面板**
+   （`io.opentelemetry.tomcat-7.0Add to filtersavg` 等），不是把 3 个取值
+   压进单张图；`/tmp/b154-grafana-drill4.mjs` 抓到点 `Add to filters` 写
+   `var-filters=component|=|io.opentelemetry.tomcat-7.0` 且
+   `var-groupby=$__all`，回到 14 张按 label 的维度卡，顶图 avg 常驻；
+   `/tmp/b154-grafana-bucket-group.mjs` 抓到直方图指标在
+   `var-groupby=le` 时展开 10 张热力图预览面板、口径仍是 heatmap。
+   我们原来的 `byLabel` 分组只渲染 **1 张多序列卡**，这就是缺口的来源。
+
+### 改动
+
+只补齐 Breakdown 的页签编排、热力图时间窗口径与二次下钻形态，
+不新增后端 API、不动 Tempo 兼容端点、不改 `query_range` 参数：
+
+- 新增 `components/MetricRelatedPanels.tsx`：
+  `BreakdownTabs`（`role="tablist"`、`aria-selected`、焦点环）、
+  `RelatedMetricsPanel`（`role="tabpanel"`、同族指标卡片 + `Select`）、
+  `RelatedLogsPanel`（`role="tabpanel"`、0 条已关联日志的空态说明 +
+  `打开 Logs` 出路），以及可单测的 `relatedMetricNames`。
+- `MetricBreakdown.tsx`：顶图之后放页签，下方内容按
+  `tab === 'breakdown' | 'related' | 'logs'` 互斥切换；根加 `data-tab`，
+  `data-view` 仍只表示顶图口径；工具栏、Heatmap/Percentiles 单选组、
+  下钻路径都未动。
+- **热力图密度**（`utils/heatmap.ts` / `utils/heatmapOption.ts`）：
+  新增 `HEATMAP_MAX_COLUMNS = 80` 与 `collapseTimeColumns`，
+  超过 80 个采样列时把相邻列合成时间窗，每个 `(le, 时间窗)` 取窗内
+  采样速率均值（缺采样补 0，等价于窗内累计增量 / 窗时长，仍是每秒速率），
+  `times / cells / rows / min / max` 一律按合并后的格重算；
+  小样本（<= 80 列）格值不变。格子描边 `0.5px → 0`，不再把色带切成虚线；
+  `BucketHeatmap` / `MetricBucketPreview` 加 `data-columns`，
+  摘要如实写「N 个时间窗」，canvas 无障碍名写「窗内平均每秒速率」。
+- **二次下钻多图**（`MetricBreakdown.tsx` 新 `GroupedValuePanels`）：
+  `byLabel != all` 时按该维度的每个取值渲一张面板，
+  线指标一取值一条 `TimeSeriesChart`；直方图指标按顶图口径，
+  Heatmap 用共享的 `MetricBucketPreview`、Percentiles 用
+  `buildPercentileSeries` 派生折线，不混用图表语义。
+  每面板有 `Add to filters`（无取值时如实标「无取值，不可筛选」）、
+  `返回全部维度`，顶图在二次下钻前后常驻。
+- `MetricsPage.tsx`：`bdTab` 落在 URL（默认键不写），切页签、
+  Select 同族指标、返回时清键；新增 `addBreakdownFilter`
+  一次 patch 同时写 `filters` 并清 `byLabel`（Grafana 的
+  `var-groupby=$__all` 口径），避免「加了筛选还卡在单维度视图」；
+  `打开 Logs` 用既有 `buildDrilldown` 带当前
+  `custom_<start>_<end>` 时间范围与 Service 筛选跳到 Logs 页。
+- **如实记录的子集**：相关指标按名称族前两段前缀从当前指标目录派生，
+  最多 12 个，明确写「不做 Grafana 的标签关联度排序」；
+  相关日志不做跨信号标签匹配，计数 0 并给出说明与深链。
+- 2 个新 Playwright 用例（276 个 `test(` 声明）覆盖三页签、
+  顶图常驻、Select 换指标、URL 刷新还原、Logs 深链、
+  密集采样热力图、By label 多面板 + Add to filters 多级下钻、
+  深浅 × 390/1600；自建护栏 `/tmp/b153-verify.mjs`
+  与 `/tmp/b153b-verify.mjs` 覆盖 6 模式 × 深浅 × 390/1600 共 48 态。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b153-verify-real.mjs` 15/15、
+  `/tmp/b153b-verify-real.mjs` 12/12；1458×903@2、1600×1000、
+  390×844、深浅）：
+  `collector-self` 的 `http_server_request_body_size_bucket`
+  下默认 Breakdown 页签且热力图常驻；点 Related metrics 写
+  `bdTab=related`，得到 8 个同族指标卡与 Select；Select 后
+  URL 写入新 `breakdown=`、清掉 `bdTab` 并回到 Breakdown；
+  `bdTab=logs` 刷新仍是 Related logs、热力图仍在，
+  `打开 Logs` 落到 `/ui/logs?...&range=custom_…`。
+  同一真实数据热力图变成
+  `16 个 le 桶 · 80 个时间窗 · 338/1280 个有色格子 · 每秒速率`
+  （约 27%，色阶 `0.022 → 0.444 /s`），与 Grafana 的连续色带形态一致；
+  `byLabel=server_address` 二次下钻得到 `collector.local` / `localhost`
+  两张独立热力图面板，各带 `Add to filters`；点击后写
+  `filters=server_address=…`、清 `byLabel`、回到按 label 收窄板。
+  截图 `grafana-shots/b153-real-related-1458.png`、
+  `b153b-real-heat.png`、`b153b-real-group.png` 肉眼复核。
+- 定向 3 例 **3 passed**、干净全量 `npm run test:e2e` **298 passed（0 failed）**。
+- 首轮干净全量 e2e **297 passed / 1 failed**：新增密集夹具用例在
+  `bucket-heatmap` 出现但数据未落盘时读到了 `data-columns=0`（夹具时序抖动）。
+  给该用例加 `expect.poll` 等 80 列后再断言，单跑 **1 passed**，
+  第二轮干净全量 **298 passed（0 failed）**；产品断言未放宽。
+- 自建护栏 `/tmp/b153-verify.mjs` **120/120**、
+  `/tmp/b153b-verify.mjs` **136/136**：
+  断言覆盖基线语义/AA/几何、三段页签与 URL 状态、
+  顶图三页签常驻不混用、页签内容互斥且可断言、
+  热力图 80 列上限 / 格数 / 有色比例 / 数值表口径、
+  二次下钻「一取值一图」与 Add to filters 多级下钻；
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0。
+- 76 个护栏（74 个既有 + 本批 2 个）在同一正向构建上串行跑完，
+  **9102 项检查 0 RED**（74 个历史护栏 8846 项、本批两护栏 256 项）；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `93ed825e…`、入口
+  `index-Cfy3V-Q_.js` `93d72413…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-CqVm6IOX.js` `53f60fbb…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200、
+  pod 就绪。
+
+### 负向验证
+
+备份 7 个产品文件后用 `git show HEAD:<path>` 精确退回 147 批实现、
+删除本批新增的 `MetricRelatedPanels.tsx`
+（保留新用例与更新后的既有断言/护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `596ed061…`、入口 `index-BpYNlAi0.js` `0e38c283…`、
+  `index-Cky_z2l2.css` `95729462…`、懒块
+  `MetricsPage-B0qQnGhW.js` `ec277bb2…`，与 147 批正向字节一致；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，Ingress 200；
+  与本批正向入口 `93ed825e…`、资源哈希均不同。
+- 147 批护栏 `b152` **270/270** 在扰动版复跑全绿，说明扰动版
+  确实是 147 批实现，没有混入本批的页签/密度/多图编排。
+- 本批两护栏在扰动版复跑：`b153` **80/120（40 FAIL）**、
+  `b153b` **76/136（60 FAIL）**，均有完整 SUMMARY；
+  失败集中在三段页签与 URL 状态、`data-tab` / `data-count`、
+  80 时间窗色带、二次下钻多面板与 Add to filters。
+  `b153b` 首版在扰动版因找不到取值面板按钮而抛 TimeoutError，
+  改为「按钮不存在即判 FAIL 并继续跑完」，负向证据才有完整计数。
+- 定向 e2e **3 failed**：三段页签、By label 多面板、
+  密集采样 80 时间窗三条新口径全部在扰动版红。
+- 恢复后严格重建/重新部署，入口 HTML `93ed825e…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同。
+- 恢复后护栏 `b153` **120/120**、`b153b` **136/136**、
+  真实页面 `b153-verify-real` **15/15**、
+  `b153b-verify-real` **12/12**，恢复后干净全量 e2e
+  **298 passed（0 failed）**；Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 首版 `tsc` 报 `Cannot find name 'onTab'`（props 解构漏项）与
+  `string | undefined` 不能赋给 `string`（`split` 解构），
+  当次补上才构建；JSX 三段条件渲染的闭合括号也由
+  `tsc`/`npm run build` 校验，没有把编译失败藏起来。
+- 定向 e2e 首版在 Select 换到 `_count`（普通指标）后仍断言
+  `bucket-heatmap` 可见；真实行为是顶图随指标变成 avg 折线。
+  改为断言 `metric-breakdown-top` 常驻（这才是 Grafana 口径）。
+- `By label 与布局收敛` 原用例断言分组后 `cards.length === 1`，
+  与新口径直接冲突；改为断言 3 张取值面板、3 个 canvas、
+  3 个 Add to filters、URL 写 filter 且清 byLabel，产品断言未放宽。
+  历史护栏 `b143` / `b144` / `b145` / `b151` 的 `by` / `pctGroup` /
+  `heatby` 态同样按新事实更新为多面板断言，而不是把检查删掉。
+- 新护栏首版把筛选后的维度卡数写成 5；真实夹具筛掉 2 个 status 后
+  只剩 3 个维度，改为 3，属于护栏夹具口径修正。
+- 真实页面护栏先用 `byLabel=service_name` 断言「多图」，
+  真实数据只有 `customcol` 一个取值；换成 Grafana 同页可见的
+  `server_address (2)` 才得到 2 张面板，没有把单值态伪装成多图。
+- 护栏/真实页面护栏均给 `data-tab` / `data-count` / `data-columns`
+  等状态属性，不靠截图像素猜页签、时间窗与顶图状态。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存均 0B，
+minikube 回收 1 个悬空镜像 `sha256:28cd03c6…`、
+构建缓存 `aaiduoovba1qruyo39e6fdt51` 共 5.667GB；
+负向/恢复镜像构建后再次对两个 daemon 执行同样两条 prune，
+minikube 构建缓存再回收 5.593GB（host 与 minikube 镜像均 0B）；
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批给的是**页签编排与诚实的派生出路**：相关指标按名称族前缀，
+  相关日志按时间/服务深链，均不是 Grafana 原生的标签关联度计算；
+  `Related logs (0)` 的计数据此如实标注。
+- 热力图时间窗上限 80 列使色块比 Grafana 的细列更宽、更成块；
+  Grafana 的 +Inf 行连续细带与我们的低 le 宽带仍不是逐像素一致，
+  但没有再把 240 个采样列画成有缝隙的竖虚线。
+  tooltip 目前仍显示时间窗末采样时间戳、未写「窗内平均」，
+  状态摘要与 canvas 无障碍名已如实标注，tooltip 文案留待下批打磨。
+- 仍**明确未做**：命令面板 `ctrl+k`、查询历史、Split、
+  Dashboard 面板网格的 bucket 口径与 percentiles 单选（只在 Breakdown）、
+  二次下钻面板里的 Grafana 原生 `Search / Sort by / View Single`。
+- `trace 详情页与 Grafana Tempo 轨迹详情的逐项对照`本批只做了真实
+  证据采集（`/tmp/b154-grafana-trace-detail.mjs` 与
+  `grafana-shots/b154-trace-app-traceid.png`），**尚未改动 Trace 页面**，
+  留作下一批的单一页面精细打磨，不伪装成已对照完成。
+- 追问到的「实例详情 PID 显示 `-` 而 metadata 有 `process.pid=1`」
+  是前后端字段契约缺口（`src/pages/InstancesPage.tsx:834` 读
+  `instance.pid`，后端 `AgentInfo` 没有该字段），本批未改实例页；
+  详情 `START TIME 0μs` 的标签/绝对时间精度同样留待 Trace 单页批次，
+  不把这些追问伪装成本批已修复。

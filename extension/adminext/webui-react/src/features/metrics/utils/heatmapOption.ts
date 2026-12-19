@@ -79,7 +79,8 @@ export function buildHeatmapOption(data: BucketHeatmapData, dark: boolean, compa
       // 0 速率的格子传 null：ECharts 不绘制，背景留白（Grafana no-data 口径）。
       data: data.cells.map(c => [timeIndex.get(c.time) ?? 0, index.get(c.le) ?? 0, c.value > 0 ? c.value : null]),
       progressive: 0,
-      itemStyle: { borderWidth: 0.5, borderColor: dark ? '#0f172a' : '#ffffff' },
+      // 相邻格子不留缝：Grafana 热力图是连续色带，0.5px 描边会把宽步长色带切成虚线。
+      itemStyle: { borderWidth: 0 },
       emphasis: { itemStyle: { borderWidth: 1, borderColor: dark ? '#e2e8f0' : '#111827' } },
     }],
   };

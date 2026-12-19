@@ -29,10 +29,10 @@ export function MetricBucketPreview({ series, step, height = 138 }: MetricBucket
 
   return (
     <div data-slot="metric-bucket-preview" data-buckets={data.buckets.length}
-      data-cells={data.cells.length} data-nonzero={nonZero}
+      data-cells={data.cells.length} data-columns={data.times.length} data-nonzero={nonZero}
       data-min={formatRate(data.min)} data-max={formatRate(data.max)}>
       <div role="img" data-slot="metric-bucket-preview-canvas"
-        aria-label={`${data.buckets.length} 个 le 桶、${data.cells.length} 个格子的直方图热力图，颜色表示每秒速率`}>
+        aria-label={`${data.buckets.length} 个 le 桶、${data.times.length} 个时间窗的直方图热力图，颜色表示每秒速率`}>
         <ReactEChartsCore echarts={echarts} option={option}
           style={{ height: height - scaleHeight, width: '100%' }} notMerge={true} lazyUpdate={true} />
       </div>

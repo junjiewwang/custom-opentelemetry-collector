@@ -12373,17 +12373,29 @@ test('Metrics Breakdown By label 与布局收敛', async ({ page }) => {
       await expect(page).toHaveURL(/byLabel=http_response_status_code/);
       s = await page.evaluate(BREAKDOWN_STATE);
       expect(s.groupby).toBe('http_response_status_code');
-      expect(s.cards.length).toBe(1);
-      expect(s.cards[0]?.select?.pressed).toBe('true');
+      // Grafana 口径：第二次下钻展开「一个取值一张图」，不是把 3 个取值压进单张图。
+      const valueGrid = page.locator('[data-slot="metric-breakdown-value-grid"]');
+      await expect(valueGrid).toHaveAttribute('data-label', 'http_response_status_code');
+      await expect(valueGrid).toHaveAttribute('data-count', '3');
+      await expect(page.locator('[data-slot="metric-breakdown-value-panel"]')).toHaveCount(3);
+      await expect(page.locator('[data-slot="metric-breakdown-value-panel"] [data-slot="chart-canvas"] canvas')).toHaveCount(3);
+      await expect(page.locator('[data-slot="metric-breakdown-value-filter"]')).toHaveCount(3);
+      await expect(page.locator('[data-slot="metric-breakdown-grouped-hint"]')).toContainText('3 个取值面板');
+      await expect(page.locator('[data-slot="metric-breakdown-dim-count"]')).toHaveText('3 个取值面板');
+      await expect(page.locator('[data-slot="metric-breakdown-card"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-top"] [data-slot="chart-canvas"] canvas')).toBeVisible();
       await page.locator('[data-slot="metric-breakdown-layout"] [data-layout="rows"]').click();
       await expect(page).toHaveURL(/bdLayout=rows/);
-      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.grid?.layout; },
-        { timeout: 5_000 }).toBe('rows');
-      expect(s.layout?.buttons.find(b => b.v === 'rows')?.pressed).toBe('true');
-      await page.locator('[data-slot="metric-breakdown-card"] [data-slot="metric-breakdown-select"]').click();
+      await expect(valueGrid).toHaveAttribute('data-layout', 'rows');
+      await expect(page.locator('[data-slot="metric-breakdown-layout"] [data-layout="rows"]')).toHaveAttribute('aria-pressed', 'true');
+      // Add to filters 写入筛选、清掉 byLabel、回到全部维度卡，多级下钻继续可用。
+      await page.locator('[data-slot="metric-breakdown-value-filter"][data-value="200"]').click();
+      await expect(page).toHaveURL(/filters=http_response_status_code/);
       await expect(page).not.toHaveURL(/byLabel=/);
-      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.cards.length; },
-        { timeout: 5_000 }).toBe(5);
+      await expect(page.locator('[data-slot="metric-breakdown-card"]')).toHaveCount(5);
+      await expect(page.locator('[data-slot="metric-breakdown-value-panel"]')).toHaveCount(0);
+      await expect.poll(async () => { s = await page.evaluate(BREAKDOWN_STATE); return s.total; },
+        { timeout: 10_000 }).toBe('3');
       expect(s.hard).toEqual([]);
       expect(s.sw).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
@@ -13221,4 +13233,122 @@ test('Metrics Breakdown 直方图 Heatmap/Percentiles 显式单选口径', async
       await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-view', 'heatmap');
     }
   }
+});
+
+/** Grafana 三段页签：顶图常驻、相关指标可 Select、相关日志给出 Logs 深链，URL 即状态。 */
+test('Metrics Breakdown 三段页签与相关指标/日志出路', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBucket(page);
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ data: [
+      'http_server_request_body_size_bucket', 'http_server_request_body_size_count',
+      'http_server_request_body_size_sum', 'http_server_request_duration_bucket',
+      'http_server_response_body_size_bucket', 'go_goroutines',
+    ] }) }));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=http_server_request_body_size_bucket&app_id=app-bucket');
+      await expect.poll(async () => (await page.evaluate(HEATMAP_STATE)).heat?.canvas, { timeout: 10_000 }).toBe(1);
+      const tabs = page.locator('[data-slot="metric-breakdown-tabs"]');
+      await expect(tabs).toHaveAttribute('role', 'tablist');
+      await expect(page.locator('[data-slot="metric-breakdown-tab"]')).toHaveCount(3);
+      await expect(page.locator('[data-slot="metric-breakdown-tab"][data-tab="breakdown"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('[data-slot="metric-related-metrics"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-related-logs"]')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      await page.locator('[data-slot="metric-breakdown-tab"][data-tab="related"]').click();
+      await expect(page).toHaveURL(/bdTab=related/);
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-tab', 'related');
+      await expect(page.locator('[data-slot="metric-breakdown-tab"][data-tab="related"]')).toHaveAttribute('aria-selected', 'true');
+      const related = page.locator('[data-slot="metric-related-metrics"]');
+      await expect(related).toHaveAttribute('role', 'tabpanel');
+      const count = Number(await related.getAttribute('data-count'));
+      expect(count).toBeGreaterThan(0);
+      expect(count).toBeLessThanOrEqual(12);
+      await expect(page.locator('[data-slot="metric-related-select"]')).toHaveCount(count);
+      await expect(page.locator('[data-slot="metric-related-hint"]')).toContainText('不做 Grafana 的标签关联度排序');
+      await expect(page.locator('[data-slot="bucket-heatmap"]')).toBeVisible();
+      await expect(page.locator('[data-slot="bucket-label-board"]')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+
+      const target = await page.locator('[data-slot="metric-related-select"]').first().getAttribute('data-metric');
+      await page.locator('[data-slot="metric-related-select"]').first().click();
+      await expect(page).toHaveURL(new RegExp(`breakdown=${target}`));
+      await expect(page).not.toHaveURL(/bdTab=/);
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-tab', 'breakdown');
+
+      await page.locator('[data-slot="metric-breakdown-tab"][data-tab="logs"]').click();
+      await expect(page).toHaveURL(/bdTab=logs/);
+      const logs = page.locator('[data-slot="metric-related-logs"]');
+      await expect(logs).toHaveAttribute('data-count', '0');
+      await expect(page.locator('[data-slot="metric-related-logs-open"]')).toBeVisible();
+      await expect(logs).toContainText('关联度计算尚未实现');
+      await expect(page.locator('[data-slot="metric-breakdown-top"]')).toBeVisible();
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-breakdown"]')).toHaveAttribute('data-tab', 'logs', { timeout: 15_000 });
+      await page.locator('[data-slot="metric-related-logs-open"]').click();
+      await expect(page).toHaveURL(/\/ui\/logs\?/);
+      await expect(page).toHaveURL(/range=custom_/);
+    }
+  }
+});
+
+/**
+ * Grafana 一小时热力图是约 60~80 个宽时间列的连续色带，不是 240 根 4px 竖虚线。
+ * 用 9 个 le × 241 个 15s 采样点的密集夹具把「分散」问题钉成产品断言。
+ */
+test('直方图热力图密集采样合并为宽时间窗色带', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-q","name":"query-owner"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["duration_bucket"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["demo"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const les = ['0.005', '0.01', '0.025', '0.05', '0.1', '0.25', '0.5', '1', '+Inf'];
+    const now = Date.now(), step = 15_000, points = 241;
+    const data = les.map((le, j) => {
+      let acc = 0;
+      const values = [];
+      for (let i = 0; i < points; i += 1) {
+        // 低 le 桶约 29% 采样有增量，高 le 桶约 6%：复刻「稀疏竖虚线」截图
+        if ((i * 7 + j * 13) % 17 < (j < 3 ? 5 : 1)) acc += 3;
+        values.push({ timeUnixMilli: String(now - (points - 1 - i) * step), value: acc });
+      }
+      return { metric: 'duration_bucket', labels: { __name__: 'duration_bucket', le }, values };
+    });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+  await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=app-q');
+  const heat = page.locator('[data-slot="bucket-heatmap"]');
+  await expect(heat).toBeVisible({ timeout: 15_000 });
+  // 路由拦截的首帧可能还是空热力图：等密集夹具落盘再读状态属性，避免把时序抖动当失败。
+  await expect.poll(async () => Number(await heat.getAttribute('data-columns')), { timeout: 10_000 }).toBe(80);
+  const columns = Number(await heat.getAttribute('data-columns'));
+  const cells = Number(await heat.getAttribute('data-cells'));
+  const nonzero = Number(await heat.getAttribute('data-nonzero'));
+  expect(columns).toBe(80);
+  expect(cells).toBe(9 * columns);
+  // 相邻采样合并后，低 le 桶形成连续色带，高 le 桶仍留白，不是满屏条纹。
+  expect(nonzero / cells).toBeGreaterThan(0.25);
+  expect(nonzero / cells).toBeLessThan(0.9);
+  await expect(page.locator('[data-slot="bucket-heatmap-summary"]')).toContainText('80 个时间窗');
+  await expect(page.locator('[data-slot="bucket-heatmap-canvas"] canvas')).toBeVisible();
+  await expect(page.locator('[data-slot="chart-canvas"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-viz-switch"]')).toHaveAttribute('data-view', 'heatmap');
+  expect(Number(await heat.getAttribute('data-max'))).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1600);
+  await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
 });

@@ -43,6 +43,13 @@ export function isBucketMetric(name: string): boolean {
   return name.trim().endsWith('_bucket');
 }
 
+/**
+ * 时间列上限：Grafana 一小时直方图热力图只有约 60~80 个较宽的时间列，
+ * 连续采样直接一列一格会变成 4px 竖虚线、色块彼此不相连。
+ * 超过上限时把相邻采样列合并成一个时间窗（Grafana 的宽步长 rate 口径）。
+ */
+export const HEATMAP_MAX_COLUMNS = 80;
+
 /** 把 '15s' / '300s' 这类 step 解析成毫秒；异常时退化为 15s。 */
 export function stepToMs(step: string): number {
   const n = Number.parseInt(step, 10);
@@ -53,6 +60,66 @@ function leValue(le: string): number {
   if (le === '+Inf' || le === 'Inf' || le === 'Infinity') return Infinity;
   const n = Number(le);
   return Number.isFinite(n) ? n : -1;
+}
+
+function finishHeatmap(buckets: string[], times: number[], cells: HeatmapCell[]): BucketHeatmapData {
+  const rows: HeatmapRow[] = buckets.map(le => {
+    const rates = cells.filter(c => c.le === le).map(c => c.value);
+    return {
+      le,
+      min: rates.length ? Math.min(...rates) : 0,
+      max: rates.length ? Math.max(...rates) : 0,
+      avg: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : 0,
+      last: rates.length ? rates[rates.length - 1]! : 0,
+    };
+  });
+  const values = cells.map(c => c.value);
+  const positive = values.filter(v => v > 0);
+  return {
+    buckets,
+    times,
+    cells,
+    rows,
+    // 色阶下限取最小正值：与 Grafana 一样，零值格子不占颜色、不画出来，
+    // 否则整张图会被「最小值色」填满成条纹噪声。
+    min: positive.length ? Math.min(...positive) : 0,
+    max: values.length ? Math.max(...values) : 0,
+    valid: cells.length > 0,
+  };
+}
+
+/**
+ * 把相邻的采样时间列合并成时间窗：每个 (le, 时间窗) 的速率取窗内采样速率的均值
+ * （缺采样的列补 0），等价于窗内累计增量 / 窗时长，仍是每秒速率。
+ * 小样本（列数 <= 上限）只重算 rows/min/max，不改变任何一格的值。
+ */
+function collapseTimeColumns(buckets: string[], times: number[], cells: HeatmapCell[]): BucketHeatmapData {
+  const stride = Math.ceil(times.length / HEATMAP_MAX_COLUMNS);
+  if (stride <= 1) return finishHeatmap(buckets, times, cells);
+  const groupOf = new Map<number, number>();
+  const groupTimes: number[] = [];
+  const groupSizes: number[] = [];
+  for (let i = 0; i < times.length; i += stride) {
+    const group = times.slice(i, i + stride);
+    groupTimes.push(group[group.length - 1]!);
+    groupSizes.push(group.length);
+    group.forEach(t => groupOf.set(t, groupTimes.length - 1));
+  }
+  const sums = new Map<string, number>();
+  for (const c of cells) {
+    const g = groupOf.get(c.time);
+    if (g === undefined) continue;
+    const key = `${c.le}\u0000${g}`;
+    sums.set(key, (sums.get(key) ?? 0) + c.value);
+  }
+  const merged: HeatmapCell[] = [];
+  for (const [key, sum] of sums) {
+    const [le, g] = key.split('\u0000') as [string, string];
+    const gi = Number(g);
+    merged.push({ time: groupTimes[gi]!, le, value: sum / groupSizes[gi]! });
+  }
+  merged.sort((a, b) => a.time - b.time || leValue(a.le) - leValue(b.le));
+  return finishHeatmap(buckets, groupTimes, merged);
 }
 
 export function buildBucketHeatmap(series: ChartSeries[], step: string): BucketHeatmapData {
@@ -71,41 +138,18 @@ export function buildBucketHeatmap(series: ChartSeries[], step: string): BucketH
   const buckets = [...sums.keys()].sort((a, b) => leValue(a) - leValue(b));
   const stepSeconds = stepToMs(step) / 1000;
   const cells: HeatmapCell[] = [];
-  const rows: HeatmapRow[] = buckets.map(le => {
+  for (const le of buckets) {
     const points = [...(sums.get(le)?.entries() ?? [])].sort((a, b) => a[0] - b[0]);
-    const rates: number[] = [];
     for (let i = 1; i < points.length; i += 1) {
       const prev = points[i - 1]!;
       const cur = points[i]!;
       // reset 或乱序采样点不产生负速率；只取相邻采样点的正增量
       const delta = cur[0] > prev[0] ? Math.max(0, cur[1] - prev[1]) : 0;
-      const value = delta / stepSeconds;
-      rates.push(value);
-      cells.push({ time: cur[0], le, value });
+      cells.push({ time: cur[0], le, value: delta / stepSeconds });
     }
-    const min = rates.length ? Math.min(...rates) : 0;
-    const max = rates.length ? Math.max(...rates) : 0;
-    return {
-      le,
-      min,
-      max,
-      avg: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : 0,
-      last: rates.length ? rates[rates.length - 1]! : 0,
-    };
-  });
-  const values = cells.map(c => c.value);
-  const positive = values.filter(v => v > 0);
-  return {
-    buckets,
-    times: [...new Set(cells.map(c => c.time))].sort((a, b) => a - b),
-    cells,
-    rows,
-    // 色阶下限取最小正值：与 Grafana 一样，零值格子不占颜色、不画出来，
-    // 否则整张图会被「最小值色」填满成条纹噪声。
-    min: positive.length ? Math.min(...positive) : 0,
-    max: values.length ? Math.max(...values) : 0,
-    valid: cells.length > 0,
-  };
+  }
+  const times = [...new Set(cells.map(c => c.time))].sort((a, b) => a - b);
+  return collapseTimeColumns(buckets, times, cells);
 }
 
 /** 热力图数值统一格式：小速率保留有效数字，大值用常规小数。 */
