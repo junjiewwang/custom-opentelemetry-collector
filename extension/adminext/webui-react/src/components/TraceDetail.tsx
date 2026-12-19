@@ -19,7 +19,8 @@ import { TraceMinimap } from '@/features/traces/TraceMinimap';
 import {
   buildSpanTree,
   formatDuration,
-  formatTimestamp,
+  formatRelativeOffset,
+  formatTimestampPrecise,
   formatSpanKind,
   getServiceColor,
   anyValueToDisplay,
@@ -318,9 +319,10 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                 <i className="fas fa-cubes text-[10px] text-ink-muted" />
                 {serviceStats.length} services
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1"
+                data-slot="trace-start-time" title="Trace 开始的绝对时间（毫秒精度）">
                 <i className="fas fa-clock text-[10px] text-ink-muted" />
-                {formatTimestamp(traceStartNano)}
+                {formatTimestampPrecise(traceStartNano)}
               </span>
             </div>
             {serviceStats.length > 0 && (
@@ -502,7 +504,8 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
             {/* Timeline Header */}
             <div className="flex-shrink-0 border-b border-line bg-canvas/85 px-4 lg:px-5 py-3 flex items-center text-[11px] font-medium text-ink-muted">
               <div className="w-[180px] sm:w-[260px] lg:w-[340px] xl:w-[380px] flex-shrink-0 pr-4">Service / Operation</div>
-              <div className="flex-1 grid grid-cols-5 items-center text-right">
+              <div className="flex-1 grid grid-cols-5 items-center text-right"
+                data-slot="trace-timeline-ruler" title="刻度均为相对于 trace 起点的偏移">
                 <span className="text-left">0</span>
                 <span>{formatDuration(traceDurationNano / 4)}</span>
                 <span>{formatDuration(traceDurationNano / 2)}</span>
@@ -773,9 +776,11 @@ function SpanDetail({ span, traceStartNano }: SpanDetailProps) {
           <div className="grid grid-cols-2 md:grid-cols-5 gap-x-6 gap-y-2">
             <OverviewItem label="Service" value={span.serviceName} />
             <OverviewItem label="Duration" value={formatDuration(spanDurationNano)} bold />
-            <OverviewItem label="Start Time" value={formatDuration(relativeStartNano)} />
+            <OverviewItem label="Start Offset" value={formatRelativeOffset(relativeStartNano)}
+              slot="span-start-offset" title="相对于 trace 起点的偏移（不是绝对时间）" />
             <OverviewItem label="Kind" value={formatSpanKind(span.kind)} />
-            <OverviewItem label="Absolute Time" value={formatTimestamp(spanStartNano)} small />
+            <OverviewItem label="Absolute Time" value={formatTimestampPrecise(spanStartNano)} small
+              slot="span-absolute-time" title="Span 开始的绝对时间（毫秒精度）" />
           </div>
         </div>
       </div>
@@ -917,16 +922,22 @@ function OverviewItem({
   value,
   bold = false,
   small = false,
+  slot,
+  title,
 }: {
   label: string;
   value: string;
   bold?: boolean;
   small?: boolean;
+  slot?: string;
+  title?: string;
 }) {
   return (
     <div>
       <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-0.5">{label}</div>
       <div
+        data-slot={slot}
+        title={title}
         className={`${small ? 'text-xs' : 'text-sm'} ${
           bold ? 'font-bold text-ink' : 'text-ink-soft'
         } font-mono`}
@@ -1293,8 +1304,9 @@ function EventsList({
                   isExpanded ? 'rotate-90' : ''
                 }`}
               />
-              <span className="font-mono text-ink-muted">
-                {formatDuration(relativeNano)}
+              <span className="font-mono text-ink-muted" data-slot="span-event-offset"
+                title="相对于 trace 起点的偏移">
+                {formatRelativeOffset(relativeNano)}
               </span>
               <span className="text-ink-soft font-medium truncate">
                 {event.name}

@@ -13352,3 +13352,39 @@ test('直方图热力图密集采样合并为宽时间窗色带', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1600);
   await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
 });
+
+/**
+ * Grafana Tempo 抽屉把「相对偏移」放在瀑布轴、把「绝对时间」精确到毫秒；
+ * 详情里不能再把 duration 格式的偏移标成 Start Time、绝对时间只到秒。
+ */
+test('Trace 详情相对起点与绝对时间精度口径', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockDetailTrace(page);
+  const precise = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/;
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await openDetailTrace(page);
+      await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+      const start = page.locator('[data-slot="trace-start-time"]');
+      await expect(start).toHaveAttribute('title', /毫秒精度/);
+      expect(precise.test((await start.innerText()).trim())).toBe(true);
+      const ruler = page.locator('[data-slot="trace-timeline-ruler"]');
+      await expect(ruler).toHaveAttribute('title', /相对于 trace 起点的偏移/);
+      expect(await ruler.locator('span').count()).toBe(5);
+      await expect(page.locator('[role="dialog"]')).not.toContainText('START TIME');
+      await page.locator('[role="dialog"] div[role="button"][aria-expanded]').first().click();
+      const offset = page.locator('[data-slot="span-start-offset"]');
+      await expect(offset).toHaveText('+0μs');
+      await expect(offset).toHaveAttribute('title', /相对于 trace 起点的偏移/);
+      const absolute = page.locator('[data-slot="span-absolute-time"]');
+      await expect(absolute).toHaveAttribute('title', /毫秒精度/);
+      expect(precise.test((await absolute.innerText()).trim())).toBe(true);
+      await expect(page.locator('[role="dialog"]')).toContainText(/start offset/i);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

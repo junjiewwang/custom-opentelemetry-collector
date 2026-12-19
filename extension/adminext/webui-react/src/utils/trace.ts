@@ -236,6 +236,30 @@ export function formatTimestamp(nanoStr: string | number): string {
 }
 
 /**
+ * Format a nanosecond offset relative to the trace start.
+ * Offsets are durations, not wall-clock times: the '+' makes that explicit.
+ */
+export function formatRelativeOffset(nanoStr: string | number): string {
+  const nanos = typeof nanoStr === 'string' ? Number(nanoStr) : nanoStr;
+  return `+${formatDuration(Number.isFinite(nanos) ? Math.max(0, nanos) : 0)}`;
+}
+
+/**
+ * Format a nanosecond timestamp with millisecond precision.
+ * Grafana's trace drawer shows e.g. `2026-12-19 03:50:11.035`, so a
+ * second-precision stamp cannot be reconciled with a μs waterfall ruler.
+ */
+export function formatTimestampPrecise(nanoStr: string | number): string {
+  const nanos = typeof nanoStr === 'string' ? Number(nanoStr) : nanoStr;
+  if (!Number.isFinite(nanos) || nanos <= 0) return '-';
+  const ms = nanos / 1_000_000;
+  const date = new Date(ms);
+  const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(Math.floor(ms % 1000), 3)}`;
+}
+
+/**
  * Format SpanKind for display.
  */
 export function formatSpanKind(kind: string): string {

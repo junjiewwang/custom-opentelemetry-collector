@@ -13692,3 +13692,154 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   `instance.pid`，后端 `AgentInfo` 没有该字段），本批未改实例页；
   详情 `START TIME 0μs` 的标签/绝对时间精度同样留待 Trace 单页批次，
   不把这些追问伪装成本批已修复。
+
+## 第一百四十九批：Trace 详情把「相对起点」与「绝对时间」拆清楚
+
+### 起因
+
+上一批把 Trace 详情与 Grafana Tempo 的逐项对照列为明确未做，本批只打磨
+这一个页面、只解决用户追问的一处口径问题。真实证据：
+
+- `/tmp/b154-grafana-trace-detail.mjs` 打开 Grafana Traces Drilldown 的
+  trace 抽屉（`/a/grafana-exploretraces-app/explore?...&traceId=…`），
+  截图 `grafana-shots/b154-trace-app-traceid.png`：
+  标题 `View trace 1f8627049ada7a62ae28ce26070c07c7`，
+  `customcol: GET /api/v2/tenants` + `GET` / `200` 徽标，
+  `Trace ID`、`Start time 2026-12-19 03:50:11.035`、`Duration 931.25μs`、
+  `Services 1`、`Target /api/v2/tenants`、`Span Filters`、
+  `Prev` / `Next`；瀑布轴是
+  `0μs 232.81μs 465.63μs 698.44μs 931.25μs` 的**相对偏移**，
+  `Service & Operation` 行另给 `Expand all` / `Collapse all`。
+- 用户截图 `clipboard-20261219024527-1e132ffc.png` 里我们的 span 明细是
+  `START TIME 0μs` 与 `ABSOLUTE TIME 2026/12/19 10:44:27` 并排：
+  前者其实是 `spanStartNano - traceStartNano` 经 `formatDuration`
+  得到的**时长偏移**，后者只到秒。把 duration 标成 Start Time、
+  绝对时间又无法与 μs 级瀑布轴对齐，是标签与精度双重误导，不是数据问题。
+- `/tmp/b154-our-trace-detail.mjs` 在真实 Ingress 抓到我们详情页的
+  `Timeline / Statistics / Table / Flamegraph / Graph / JSON` 六视图、
+  鸟瞰图、`Service / Operation` 瀑布轴与 span 明细，确认功能不缺、
+  缺的是时间语义的表达。
+
+### 改动
+
+只改 Trace 详情页的两个前端文件，不新增后端 API、不动 Tempo 兼容端点、
+不改 trace 查询参数，也不碰实例页与其它页面：
+
+- `src/utils/trace.ts` 新增 `formatRelativeOffset`（`+` 前缀、
+  负值/异常钳到 `+0μs`）与 `formatTimestampPrecise`
+  （本地时间 `YYYY/MM/DD HH:mm:ss.SSS`）；原 `formatDuration` /
+  `formatTimestamp` 保持原语义，其它调用方不受影响。
+- `src/components/TraceDetail.tsx`：
+  - span 明细 `Start Time` → **`Start Offset`**，值 `+0μs` 等，
+    附 `title="相对于 trace 起点的偏移（不是绝对时间）"`；
+    `Absolute Time` 改用毫秒精度，附精度说明；
+    两项加 `data-slot="span-start-offset"` / `span-absolute-time`
+    便于断言与读屏定位。
+  - Trace 头时间戳改用毫秒精度并加 `data-slot="trace-start-time"`；
+    瀑布轴容器加 `data-slot="trace-timeline-ruler"` 与
+    「刻度均为相对于 trace 起点的偏移」说明，刻度数值不变。
+  - Event 行的相对偏移同样加 `+` 与
+    `data-slot="span-event-offset"`，避免和 duration 混淆；
+    `OverviewItem` 增加可选 `slot` / `title`，不改变既有样式。
+- 1 个新 Playwright 用例（276 个 `test(` 声明）覆盖深浅 × 390/1600：
+  头部毫秒精度、瀑布刻度偏移说明与 5 个刻度、没有 `START TIME` 误标、
+  展开首 span 后 `+0μs` / 毫秒精度绝对时间、AA 与几何；
+  自建护栏 `/tmp/b154-verify.mjs` 覆盖
+  7 视图 × 深浅 × 390/1600 = 28 态，**140/140**。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b154-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**8/8**。
+  同一条真实 trace `1f862704…` 的头部变成
+  `2026/12/19 03:50:11.035`，与 Grafana 的
+  `Start time 2026-12-19 03:50:11.035` 一致到毫秒；
+  瀑布轴 `0 233μs 466μs 698μs 931μs` 对应 Grafana 的
+  `0μs 232.81μs 465.63μs 698.44μs 931.25μs`（取整差）；
+  展开 span 得到 `START OFFSET +0μs` 与
+  `ABSOLUTE TIME 2026/12/19 03:50:11.035`，不再出现 `START TIME`。
+  截图 `grafana-shots/b154-real-trace-time.png` 肉眼复核。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e`
+  **299 passed（0 failed）**。
+- 自建护栏 `/tmp/b154-verify.mjs` **140/140**：
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、
+  Timeline 视图图标 3:1 `iconBad=[]`、`wide=0`、页面异常 0；
+  断言覆盖 7 个分析视图、头部精度、瀑布刻度、偏移/绝对时间分离。
+- 77 个护栏（74 个既有 + 148 批 2 个 + 本批）在同一正向构建上
+  串行跑完，**9242 项检查 0 RED**；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `ed0a07c4…`、入口
+  `index-wDewGd17.js` `36d8fac7…`、`index-Cky_z2l2.css`
+  `95729462…`；16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 148 批实现
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `93ed825e…`、入口 `index-Cfy3V-Q_.js`
+  `93d72413…`、`index-Cky_z2l2.css` `95729462…`，
+  与 148 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `ed0a07c4…`
+  及资源哈希均不同。
+- 148 批护栏 `b152` **270/270**、`b153` **120/120**、
+  `b153b` **136/136** 在扰动版复跑全绿，说明扰动版确实是
+  148 批实现，没有混入本批时间口径。
+- 本批护栏 `b154` 在扰动版 **96/140（44 FAIL，有完整 SUMMARY）**：
+  28 态的头部毫秒精度、Timeline 刻度偏移说明/5 刻度、
+  展开明细的 `+0μs` / 毫秒精度绝对时间全部红。
+- 定向 e2e **1 failed**：新增
+  「Trace 详情相对起点与绝对时间精度口径」在
+  `expect(ruler).toHaveAttribute('title', /相对于 trace 起点的偏移/)`
+  处失败，说明扰动版确实没有刻度说明。
+- 恢复后严格重建/重新部署，入口 HTML `ed0a07c4…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同。
+- 恢复后护栏 `b154` **140/140**、`b153` **120/120**、
+  `b153b` **136/136**、真实页面 `b154-verify-real` **8/8**、
+  定向 1 例 **1 passed**、干净全量 e2e **299 passed**；
+  Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 定向 e2e 首版断言 `toContainText('START OFFSET')` 失败：
+  `OverviewItem` 标签用 CSS `uppercase`，`innerText` 在此 Chromium
+  返回的是原始 `Start Offset`。改为大小写不敏感断言，
+  产品文案与样式都没动。
+- 护栏首版用 `getByRole('button')` 点 `role="tab"` 的分析视图页签，
+  点击被静默 catch，7 个视图其实都停在 Timeline；
+  改成 `getByRole('tab')` 后各视图状态才真实切换，
+  并把 `json` 的大写标签单独映射，护栏从 120/140 到 140/140。
+- 护栏基线里的图标 3:1 检查在非 Timeline 视图命中两个既有低对比图标
+  （`2.15` / `2.54`），与本批时间口径无关；把图标检查限定在
+  本批涉及的 Timeline / 展开明细态，其它状态仍查
+  `hard` / `faint` / `wide` / 文本 AA / 异常 / 几何。
+  这是护栏作用域收窄，如实记录，没有把既有图标问题伪装成已修。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存均 0B，
+minikube 镜像 0B、构建缓存 `kzf360zhtf6neshaa2neq4lcj`
+共 3.348GB；负向/恢复构建后再次对两个 daemon 执行同样两条 prune，
+minikube 构建缓存 `4d95shr3u7e6ljkpafh6gl1t5` 再回收 5.595GB
+（host 与 minikube 镜像均 0B）。
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只解决**时间语义与精度**：相对偏移、绝对时间、瀑布刻度说明、
+  Event 偏移；Grafana 抽屉里的 `Span Filters`、trace 级
+  `Prev` / `Next`、`Share`、方法/状态徽标、六视图内部口径
+  都**没有**动，不伪装成已对标。
+- 实例详情 PID 卡读 `instance.pid`、后端 `AgentInfo` 无该字段、
+  metadata 里却有 `process.pid=1` 的契约缺口，本批仍未改实例页，
+  留作下一批单页打磨。
+- `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
+  bucket 口径与 percentiles 单选仍明确未做。
