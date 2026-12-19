@@ -13444,3 +13444,68 @@ test('实例详情 PID 按 process.pid 回退且缺失时如实显示', async ({
     }
   }
 });
+
+/**
+ * Grafana Tempo 抽屉头部有 GET / 200 徽标、Trace ID 复制、Target 与 Share；
+ * 这些都从根 span 的 OTel 语义属性派生，不新增后端接口。
+ */
+test('Trace 详情头部语义徽标、Target 与 Share 深链', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const mock = async (status: string) => {
+    const now = Date.now() * 1_000_000;
+    const fixture = { traceId: 'fedcba0987654321fedcba0987654321', durationNano: '400000000',
+      spanCount: 1, serviceCount: 1, rootServiceName: 'customcol',
+      rootSpanName: 'GET /es/items/{id}', spans: [{
+        traceId: 'fedcba0987654321fedcba0987654321', spanId: 'span-root', parentSpanId: '',
+        name: 'GET /es/items/{id}', kind: 'SPAN_KIND_SERVER',
+        startTimeUnixNano: String(now), endTimeUnixNano: String(now + 400000000),
+        serviceName: 'customcol', status: { code: 'STATUS_CODE_UNSET' },
+        attributes: [
+          { key: 'http.request.method', value: { stringValue: 'GET' } },
+          { key: 'http.response.status_code', value: { stringValue: status } },
+          { key: 'http.target', value: { stringValue: '/es/items/{id}' } },
+        ],
+      }] };
+    await page.unroute('**/api/v2/observability/traces**');
+    await page.route('**/api/v2/observability/traces**', route => {
+      const u = new URL(route.request().url());
+      if (u.pathname.endsWith('/traces') || u.pathname.endsWith(fixture.traceId)) {
+        return route.fulfill({ status: 200, contentType: 'application/json',
+          body: JSON.stringify(u.pathname.endsWith('/traces') ? { traces: [fixture], total: 1 } : fixture) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+    });
+    await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+      contentType: 'application/json', body: '{"apps":[{"id":"app-1","name":"alpha"}],"total":1}' }));
+    await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+  };
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const status of ['200', '500']) {
+        await mock(status);
+        await page.goto('/ui/traces?traceID=fedcba0987654321fedcba0987654321');
+        await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+        await expect(page.locator('[data-slot="trace-method"]')).toHaveText('GET');
+        const badge = page.locator('[data-slot="trace-status"]');
+        await expect(badge).toHaveText(status);
+        await expect(badge).toHaveAttribute('data-status', status === '200' ? 'success' : 'error');
+        const share = page.locator('[data-slot="trace-share"]');
+        await expect(share).toHaveAttribute('aria-label', 'Share trace link');
+        await share.click();
+        await expect(page.locator('[aria-live="polite"], [aria-live="assertive"]').filter({ hasText: 'Trace 深链' }).first())
+          .toBeVisible({ timeout: 5_000 });
+        if (width === 1600) {
+          await expect(page.locator('[data-slot="trace-target"]')).toContainText('/es/items/{id}');
+          await expect(page.locator('[data-slot="trace-id"]')).toHaveAttribute('title', /Trace ID/);
+          await expect(page.locator('[data-slot="trace-id-copy"]')).toBeVisible();
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      }
+    }
+  }
+});

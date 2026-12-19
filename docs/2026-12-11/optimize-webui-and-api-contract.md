@@ -13996,3 +13996,150 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   `Prev` / `Next`、`Share`、方法/状态徽标、六视图内部口径
   仍未做；`ctrl+k` 命令面板、查询历史、Split、
   Dashboard 面板网格的 bucket 口径与 percentiles 单选仍明确未做。
+
+## 第一百五十一批：Trace 详情头部补齐 Grafana 语义徽标、Target 与 Share
+
+### 起因
+
+「trace 的详情页面有好好参考 Grafana 吗」在 148 批只做了证据采集，
+149 批修了时间口径，本批继续只打磨这一个页面的头部上下文，
+仍先用真实浏览器把 Grafana Tempo 抽屉抓实：
+
+- `/tmp/b156-grafana-trace-header.mjs` 抓到抽屉头部文本
+  `View trace 1f862…`、`customcol: GET /api/v2/tenants`、
+  **`GET` 徽标**（`css-4x189n`）、**`200` 徽标**（`css-18gjnfe`）、
+  `Feedback` / `Share` 按钮（另有
+  `Open share trace options menu`）、**可点的 Trace ID**、
+  `Start time 2026-12-19 03:50:11.035`、`Duration 931.25μs`、
+  `Services 1`、**`Target /api/v2/tenants`**、`Span Filters`、
+  `Prev` / `Next`；截图
+  `grafana-shots/b156-grafana-trace-header.png` 复核。
+- 我们 149 批后的详情页（`/tmp/b154-our-trace-detail.mjs`、
+  `b154-real-trace-time.png`）有 Trace ID 芯片、spans/services、
+  毫秒精度起始时间、`View Metrics` / `More Traces`、六视图，
+  但**没有**方法/状态徽标、Target、Trace ID 复制与 Share。
+  头部上下文需要看 span 属性表才能拼出来，不如 Grafana 一眼可读。
+
+### 改动
+
+只改 Trace 详情页的两个前端文件，不新增后端 API、不动 Tempo 兼容
+端点、不改 trace 查询参数，也不碰其它页面：
+
+- `src/utils/trace.ts` 新增 `traceHeaderContext(rootSpan)`：
+  从根 span 的 OTel 语义属性派生
+  `method`（`http.request.method` / `http.method`）、
+  `status`（`http.response.status_code` / `http.status_code`）、
+  `target`（`http.target` / `url.path` / `http.route`）；
+  只做前端派生，没有值就不渲染，绝不猜。
+- `src/components/TraceDetail.tsx`：
+  - 标题行补 `data-slot="trace-method"` 的 `GET` 徽标与
+    `data-slot="trace-status"` 的状态徽标，
+    `data-status` 按 `2xx/3xx → success`、`4xx/5xx → error`、
+    其它 → `other` 走语义色；
+  - 元信息行补 `data-slot="trace-id"`、
+    `data-slot="trace-id-copy"`（复制 Trace ID）、
+    `data-slot="trace-target"`（完整值写进 `title`），
+    与既有 `trace-start-time`、spans/services 一起构成单行上下文；
+  - 操作区补 `data-slot="trace-share"`：复制
+    `/ui/traces?traceID=…` 深链并用既有 Toast 给出
+    「已复制 Trace 深链」/「复制 Trace 深链失败」的真实反馈；
+  - 元信息行各芯片加 `shrink-0 whitespace-nowrap`、
+    Target 文字 `max-w-[220px] truncate`，避免新增芯片后
+    `1 spans` / `Target …` 被挤成两行。
+- 1 个新 Playwright 用例（278 个 `test(` 声明）覆盖
+  `200` / `500` × 深浅 × 390/1600：徽标与语义色、
+  Target / Trace ID 复制、Share 点击反馈、AA 与几何；
+  自建护栏 `/tmp/b156-verify.mjs` 覆盖
+  4 模式（正常 / 错误状态 / 无语义属性 / 切到 Statistics 视图）
+  × 深浅 × 390/1600 = 16 态，**84/84**。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b156-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**8/8**。
+  同一条真实 trace `1f862704…` 的头部得到
+  `GET` / `200`（`data-status=success`）、
+  `Target /api/v2/tenants`、`2026/12/19 03:50:11.035`，
+  与 Grafana 抽屉逐项对应；点 Share 出现
+  `已复制 Trace 深链` 的 live region 反馈。
+  截图 `grafana-shots/b156-real-trace-header.png` 肉眼复核：
+  标题行、元信息单行与操作区协调，没有换行挤压。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e`
+  **301 passed（0 failed）**。
+- 自建护栏 `/tmp/b156-verify.mjs` **84/84**：
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、`wide=0`、页面异常 0；
+  断言覆盖徽标来源与语义色、Target/复制/Share 语义、
+  头部口径跨分析视图不变、Share 的真实反馈。
+- 79 个护栏（78 个既有 + 本批）在同一正向构建上串行跑完，
+  **9406 项检查 0 RED**；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `1a751b50…`、入口
+  `index-Cf4OS8SO.js` `25985c76…`、`index-Cky_z2l2.css`
+  `95729462…`、懒块 `MetricsPage-DAXf4b4G.js` `9d7b575d…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 150 批实现
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `cce6963f…`、入口 `index-BjsgSBr3.js`
+  `6d5533ab…`、`index-Cky_z2l2.css` `95729462…`，
+  与 150 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `1a751b50…`
+  及资源哈希均不同。
+- 150/149 批护栏 `b155` **80/80**、`b154` **140/140**、
+  `b153` **120/120** 在扰动版复跑全绿，说明扰动版确实是
+  150 批实现，没有混入本批头部上下文。
+- 本批护栏 `b156` 在扰动版 **40/84（44 FAIL，有完整 SUMMARY）**：
+  16 态的方法/状态徽标、Target/Trace ID 上下文、
+  复制与 Share 语义全部红；首版因找不到 Share 按钮而抛
+  TimeoutError，改为「按钮不存在即判 FAIL 并继续跑完」后
+  负向证据才有完整计数。
+- 定向 e2e **1 failed**：新增
+  「Trace 详情头部语义徽标、Target 与 Share 深链」在
+  `toHaveAttribute('data-status', …)` 处失败。
+- 恢复后严格重建/重新部署，入口 HTML `1a751b50…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同。
+- 恢复后护栏 `b156` **84/84**、`b155` **80/80**、
+  `b154` **140/140**、`b153` **120/120**、
+  真实页面 `b156-verify-real` **8/8**、定向 1 例 **1 passed**、
+  干净全量 e2e **301 passed**；Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 首版正向部署后读截图发现元信息行的 `1 spans` / `services` /
+  `Target /api/v2/tenants` 被挤成两行；这是真实视觉复核发现的
+  布局问题，不是靠断言猜的。补 `shrink-0 whitespace-nowrap` 与
+  Target 截断 + 完整 `title` 后重新构建/部署，并再跑定向用例
+  与真实页面探针；最终正向字节是本批第 3 次严格构建的结果。
+- 护栏首版没有从截图反推芯片布局，所有状态仍用
+  `data-slot` / `data-status` / `title` 断言，不靠像素猜语义。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批 3 次镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存均 0B，
+minikube 镜像 0B、构建缓存 `5qpbhh3agw339k67vrg1j9q6u`
+共 7.994GB；负向/恢复构建后再次对两个 daemon 执行同样两条 prune，
+minikube 构建缓存 `96p1jfsdt28exbhne54onjbf3` 再回收 5.598GB
+（host 与 minikube 镜像均 0B）。
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只补**头部上下文**：`Span Filters`、trace 级
+  `Prev` / `Next`、`Feedback`、Grafana 的分享选项菜单
+  （我们只给复制深链 + Toast）、六视图内部口径都**没有**动；
+  没有把复制深链伪装成 Grafana 的完整分享菜单。
+- 徽标只从根 span 的 OTel 语义属性派生；没有相关属性时不显示，
+  不做启发式猜测，也不改后端 trace 数据结构。
+- `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
+  bucket 口径与 percentiles 单选仍明确未做。

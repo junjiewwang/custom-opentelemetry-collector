@@ -12,6 +12,7 @@
 
 import { useState, useMemo, useRef, useCallback, useId, type ReactNode, type KeyboardEvent } from 'react';
 import { copyText } from '@/utils/clipboard';
+import { useToast } from '@/contexts/ToastContext';
 import { useNavigate } from 'react-router-dom';
 import { toMetrics, toTraces, currentReferer } from '@/lib/drilldown';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -22,6 +23,7 @@ import {
   formatRelativeOffset,
   formatTimestampPrecise,
   formatSpanKind,
+  traceHeaderContext,
   getServiceColor,
   anyValueToDisplay,
 } from '@/utils/trace';
@@ -181,6 +183,15 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
     () => trace.spans.filter(span => isSpanError(span)).length,
     [trace],
   );
+  /** Grafana 抽屉头部的 GET / 200 / Target 都来自根 span 的 OTel 语义属性。 */
+  const header = useMemo(() => traceHeaderContext(rootNode?.span), [rootNode]);
+  const statusKind = /^[23]\d\d$/.test(header.status) ? 'success'
+    : /^[45]\d\d$/.test(header.status) ? 'error' : 'other';
+  const { showToast } = useToast();
+  const copyTraceLink = useCallback(() => {
+    const link = `${window.location.origin}/ui/traces?traceID=${encodeURIComponent(trace.traceId)}`;
+    void copyText(link).then(ok => showToast(ok ? '已复制 Trace 深链' : '复制 Trace 深链失败', ok ? 'success' : 'error'));
+  }, [trace.traceId, showToast]);
 
   // 扁平化的 span 列表（考虑折叠状态）
   const flattenedSpans = useMemo(
@@ -300,6 +311,21 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
               <span className="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-700">
                 {formatDuration(traceDurationNano)}
               </span>
+              {header.method && (
+                <span data-slot="trace-method" className="inline-flex items-center rounded-md border border-line bg-canvas px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-soft">
+                  {header.method}
+                </span>
+              )}
+              {header.status && (
+                <span data-slot="trace-status" data-status={statusKind}
+                  className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                    statusKind === 'success' ? 'bg-success-50 text-success-700 dark:bg-success-900/40 dark:text-success-200'
+                      : statusKind === 'error' ? 'bg-danger-50 text-danger-700 dark:bg-danger-900/40 dark:text-danger-200'
+                        : 'bg-canvas text-ink-soft'
+                  }`}>
+                  {header.status}
+                </span>
+              )}
               {errorSpanCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-danger-50 px-2.5 py-1 text-[11px] font-semibold text-danger-700 dark:bg-danger-900/40 dark:text-danger-300">
                   <i className="fas fa-exclamation-circle text-[10px]" />
@@ -308,22 +334,36 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
               )}
             </div>
             <div className="mt-2 hidden items-center gap-2 lg:flex flex-nowrap overflow-x-auto pb-1 text-xs text-ink-muted">
-              <span className="inline-flex items-center rounded-lg border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-soft max-w-full truncate">
+              <span className="inline-flex shrink-0 items-center rounded-lg border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-soft max-w-full truncate whitespace-nowrap"
+                data-slot="trace-id" title={`Trace ID ${trace.traceId}`}>
                 {trace.traceId}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+              <button type="button" data-slot="trace-id-copy"
+                aria-label={`复制 Trace ID ${trace.traceId}`} title="复制 Trace ID"
+                onClick={() => void copyText(trace.traceId)}
+                className="inline-flex shrink-0 items-center rounded-lg border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                <i aria-hidden="true" className="fas fa-copy text-[10px]" />
+              </button>
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-canvas px-2 py-1">
                 <i className="fas fa-bolt text-[10px] text-ink-muted" />
                 {trace.spans.length} spans
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1">
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-canvas px-2 py-1">
                 <i className="fas fa-cubes text-[10px] text-ink-muted" />
                 {serviceStats.length} services
               </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1"
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-canvas px-2 py-1"
                 data-slot="trace-start-time" title="Trace 开始的绝对时间（毫秒精度）">
                 <i className="fas fa-clock text-[10px] text-ink-muted" />
                 {formatTimestampPrecise(traceStartNano)}
               </span>
+              {header.target && (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-canvas px-2 py-1"
+                  data-slot="trace-target" title={`Target ${header.target}（根 span 的请求目标）`}>
+                  <i className="fas fa-bullseye text-[10px] text-ink-muted" />
+                  <span className="max-w-[220px] truncate">Target {header.target}</span>
+                </span>
+              )}
             </div>
             {serviceStats.length > 0 && (
               <div className="mt-3 hidden items-center gap-2 lg:flex flex-nowrap overflow-x-auto pb-1">
@@ -374,6 +414,12 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                 ))}
               </div>
             )}
+            <button type="button" data-slot="trace-share" onClick={copyTraceLink}
+              aria-label="Share trace link" title="复制当前 Trace 深链"
+              className="px-3 py-2 text-xs bg-canvas text-ink-soft hover:bg-line rounded-xl transition flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+              <i aria-hidden="true" className="fas fa-share-nodes" />
+              <span className="hidden sm:inline">Share</span>
+            </button>
             {rootServiceName && (
               <button
                 onClick={() => navigate(toMetrics(rootServiceName, currentReferer()))}

@@ -59,6 +59,28 @@ export function keyValuesToRecord(kvs?: KeyValue[]): Record<string, string | num
   return result;
 }
 
+/**
+ * Grafana Tempo trace drawer header context: method/status badges and target.
+ * Derived from the root span's OTel semantic attributes only — no backend changes.
+ */
+export function traceHeaderContext(rootSpan?: OTelSpan): {
+  method: string; status: string; target: string;
+} {
+  const attrs = keyValuesToRecord(rootSpan?.attributes);
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = attrs[key];
+      if (value !== undefined && value !== null && String(value).trim() !== '') return String(value).trim();
+    }
+    return '';
+  };
+  return {
+    method: pick('http.request.method', 'http.method'),
+    status: pick('http.response.status_code', 'http.status_code'),
+    target: pick('http.target', 'url.path', 'http.route'),
+  };
+}
+
 /** Find a specific key's value in a KeyValue array */
 export function findKeyValue(kvs: KeyValue[] | undefined, key: string): string | number | boolean | undefined {
   if (!kvs) return undefined;
