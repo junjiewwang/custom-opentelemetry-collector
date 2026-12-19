@@ -26,7 +26,6 @@ import AppFilterSelect from '@/components/AppFilterSelect';
 import { useAppFilter } from '@/hooks/useAppFilter';
 import MetricQueryPanel, { type ChartViz, type ExploreOptions } from '@/features/metrics/components/MetricQueryPanel';
 import QueryResultTable from '@/features/metrics/components/QueryResultTable';
-import MetricFacetSidebar from '@/features/metrics/MetricFacetSidebar';
 import MetricDashboard from '@/features/metrics/components/MetricDashboard';
 import MetricsBrowser from '@/features/metrics/components/MetricsBrowser';
 import MetricBreakdown from '@/features/metrics/components/MetricBreakdown';
@@ -436,18 +435,9 @@ export default function MetricsPage() {
             </div>
           )}
 
-          {/* 左筛选栏 + 右结果区（仅 Query 视图；Dashboard 是全宽网格） */}
-          {activeTab === 'query' && <div className="flex flex-col lg:flex-row items-start gap-6">
-            <MetricFacetSidebar
-              metricNames={metricNames}
-              selectedMetric={metricQuery.metricInput}
-              onPickMetric={name => {
-                if (name) void metricQuery.selectMetric(name);
-                else metricQuery.setMetricInput('');
-              }}
-            />
+          {/* Query 结果区整宽：指标名只由 FROM 输入，不再叠一层重复的左栏候选列表 */}
+          {activeTab === 'query' && <div className="min-w-0" data-slot="metric-query-result">
 
-            <div className="min-w-0 flex-1">
               {activeTab === 'query' && (
                 <>
                   {metricQuery.chartSeries.length > 0 && (
@@ -557,8 +547,7 @@ export default function MetricsPage() {
                 </>
               )}
 
-            </div>
-          </div>}
+            </div>}
         </>
       )}
     </div>

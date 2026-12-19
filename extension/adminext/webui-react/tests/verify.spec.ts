@@ -1720,8 +1720,8 @@ test('Span 结果表格：列设置持久化与行点击详情', async ({ page }
   await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
 });
 
-/** Metrics 三段式布局：首屏默认查询、左栏维度与视图切换去重。 */
-test('Metrics 三段式布局：默认查询与左栏筛选', async ({ page }) => {
+/** Metrics Query：指标名只有 FROM 一个入口，结果区整宽、视图切换不留旧左栏。 */
+test('Metrics Query 单一指标入口与整宽结果区', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const ranges: string[] = [];
@@ -1747,22 +1747,31 @@ test('Metrics 三段式布局：默认查询与左栏筛选', async ({ page }) =
   expect(new URLSearchParams(ranges[0]!).get('app_id')).toBe('app-2');
   expect(new URLSearchParams(ranges[0]!).get('metric')).toBe('metric-a');
   await expect(page.locator('[data-slot="metric-query-bar"]')).toBeVisible();
-  await expect(page.locator('[data-slot="metric-filter-sidebar"]')).toBeVisible();
-  await expect(page.locator('[data-facet-key="metric"] [data-slot="trace-facet-selected"]')).toContainText('metric-a');
-  await expect(page.locator('[data-slot="filter-group"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="metric-filter-sidebar"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-query-result"] [data-slot="trace-facet"]')).toHaveCount(0);
+  await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('metric-a');
+  const width = await page.evaluate(() => {
+    const r = document.querySelector('[data-slot="metric-query-result"]')?.getBoundingClientRect();
+    const bar = document.querySelector('[data-slot="metric-query-bar"]')?.getBoundingClientRect();
+    return { result: r?.width ?? 0, bar: bar?.width ?? 0, sw: document.documentElement.scrollWidth };
+  });
+  expect(width.result).toBeGreaterThanOrEqual(width.bar - 2);
+  expect(width.sw).toBe(1440);
   // 空结果只由图表空态表达，不叠加红色错误条
   await expect(page.getByText('Query returned no data')).toHaveCount(0);
 
-  // 左栏点击第二个指标即写即查
+  // FROM 直接换指标即写即查，不再需要第二套候选列表
   const before = ranges.length;
-  await page.locator('[data-facet-key="metric"] [data-slot="trace-facet-option"]').nth(1).click();
+  await page.locator('input[aria-label="指标名称"]').fill('metric-b');
+  await page.locator('input[aria-label="指标名称"]').press('Enter');
   await expect.poll(() => ranges.length, { timeout: 10_000 }).toBeGreaterThan(before);
   expect(new URLSearchParams(ranges.at(-1)!).get('metric')).toBe('metric-b');
 
-  // 只有 Query 视图有左栏，切到 Browser 后不应残留
+  // 切到 Browser 后同样不应残留旧左栏
   await page.locator('[role="tablist"][aria-label="Metrics views"] [role="tab"]').nth(2).click();
   await expect(page).toHaveURL(/tab=browser/);
   await expect(page.locator('[data-slot="metric-filter-sidebar"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="metric-query-result"]')).toHaveCount(0);
   await expect(page.locator('[data-slot="metrics-browser"]')).toBeVisible();
 });
 
@@ -3716,7 +3725,7 @@ test('畸形后端数据不白屏且错误信息不暴露 JS 异常', async ({ p
     await page.goto('/ui/metrics?tab=query&q=go_cpu_count');
     await expect(page.locator('[data-slot="metric-query-options"]')).toBeVisible();
     await page.waitForTimeout(300);
-    expect((await page.locator('body').innerText()).length).toBeGreaterThan(1000);
+    expect((await page.locator('body').innerText()).length).toBeGreaterThan(600);
     expect(await page.locator('[role="alert"]').count(), shape).toBe(0);
   }
   expect(errors, 'pageerror').toHaveLength(0);
@@ -3856,9 +3865,10 @@ test('共享外壳与深色激活态的小字对比度达标', async ({ page }) 
   expect(columns.color).toBe('rgb(191, 219, 254)');
   expect(columns.ratio).toBeGreaterThanOrEqual(4.5);
 
-  await page.goto('/ui/metrics?tab=query');
-  const more = await contrastOf('[data-slot="trace-facet-more"]');
-  expect(more.color).toBe('rgb(147, 197, 253)');
+  // 深色 Query 结果区的小按钮/链接仍达 AA（左栏候选列表移除后改测这个常驻出路）
+  await page.goto('/ui/metrics?tab=query&q=duration_bucket&app_id=xUXCbjcSnSy5LZUJ');
+  const more = await contrastOf('[data-slot="metric-query-to-table"]');
+  expect(more.color).toBe('rgb(191, 219, 254)');
   expect(more.ratio).toBeGreaterThanOrEqual(4.5);
   await page.goto('/ui/traces?service=customcol');
   expect((await contrastOf('[data-slot="traceql-validation"]')).ratio).toBeGreaterThanOrEqual(4.5);
@@ -9099,14 +9109,14 @@ test('共享筛选分组折叠语义与键盘边界', async ({ page }) => {
   }
 });
 
-/** 三处使用方：Traces/Logs/Metrics 的分组关联、语义色与几何一致。 */
+/** 两处使用方（Traces/Logs）分组一致；Metrics Query 已去掉重复左栏。 */
 test('共享筛选分组三页复用一致性', async ({ page }) => {
   await signIn(page);
   await mockFilterGroupSurfaces(page);
   const surfaces: [string, number][] = [
     ['/ui/traces?service=svc-a&lookback=1h', 2],
     ['/ui/logs', 1],
-    ['/ui/metrics?tab=query', 1],
+    ['/ui/metrics?tab=query', 0],
   ];
   for (const dark of [false, true]) {
     await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
@@ -9121,7 +9131,13 @@ test('共享筛选分组三页复用一致性', async ({ page }) => {
         expect(s.groups.length).toBe(count);
         expect(s.groups.every(g => g.expanded === (g.body?.hidden ? 'false' : 'true')
           && g.exists === true && g.controls === g.body?.id && g.id === g.body?.labelled)).toBe(true);
-        expect(s.groups[0]?.expanded).toBe('true');
+        if (count === 0) {
+          // 指标名只由 FROM 进入，结果区整宽，不再挂一组重复的筛选分组
+          await expect(page.locator('[data-slot="metric-query-result"]')).toBeVisible();
+          expect(s.groups.length).toBe(0);
+        } else {
+          expect(s.groups[0]?.expanded).toBe('true');
+        }
         expect(s.sw).toBeLessThanOrEqual(width);
         await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
       }
@@ -9137,7 +9153,7 @@ test('共享筛选分组全折叠态不留悬空引用', async ({ page }) => {
     await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
     for (const width of [390, 1600]) {
       await page.setViewportSize({ width, height: 950 });
-      for (const url of ['/ui/traces?service=svc-a&lookback=1h', '/ui/logs', '/ui/metrics?tab=query']) {
+      for (const url of ['/ui/traces?service=svc-a&lookback=1h', '/ui/logs']) {
         await page.goto(url);
         const buttons = page.locator('[data-slot="filter-group"] > button');
         await expect(buttons.first()).toBeVisible();
@@ -9154,6 +9170,12 @@ test('共享筛选分组全折叠态不留悬空引用', async ({ page }) => {
         expect(s.sw).toBeLessThanOrEqual(width);
         await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
       }
+      // Query 视图没有可折叠的筛选分组，也不能留下悬空的 aria-controls
+      await page.goto('/ui/metrics?tab=query');
+      const none = await page.evaluate(FILTER_GROUP_STATE);
+      expect(none.groups.length).toBe(0);
+      expect(none.sw).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
   }
 });
@@ -13018,16 +13040,16 @@ test('矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛', asy
     const r = (s: string) => { const e = document.querySelector(s); const b = e?.getBoundingClientRect();
       return b ? { y: Math.round(b.y), b: Math.round(b.bottom), h: Math.round(b.height) } : null; };
     const m = document.querySelector('main')!;
-    const list = [...document.querySelectorAll('[data-slot="trace-facet"] div')]
-      .find(e => getComputedStyle(e).overflowY === 'auto' && e.clientHeight > 0);
-    const more = document.querySelector('[data-slot="trace-facet-more"]');
+    const result = document.querySelector('[data-slot="metric-query-result"]');
     return { vw: innerWidth, vh: innerHeight, sw: document.documentElement.scrollWidth,
       oy: getComputedStyle(m).overflowY, ox: getComputedStyle(m).overflowX,
       top: m.scrollTop, client: m.clientHeight, scroll: m.scrollHeight,
       bar: r('[data-slot="metric-query-bar"]'), options: r('[data-slot="metric-query-options"]'),
       chart: r('[data-slot="chart-canvas"]'), legend: r('[data-slot="chart-legend-stats"]'),
-      list: list ? { client: list.clientHeight, scroll: list.scrollHeight } : null,
-      more: more ? { text: (more.textContent || '').trim(), y: Math.round(more.getBoundingClientRect().y), b: Math.round(more.getBoundingClientRect().bottom) } : null,
+      resultW: result ? Math.round(result.getBoundingClientRect().width) : 0,
+      barW: Math.round((document.querySelector('[data-slot="metric-query-bar"]')?.getBoundingClientRect().width) ?? 0),
+      sidebar: document.querySelectorAll('[data-slot="metric-filter-sidebar"]').length,
+      facets: document.querySelectorAll('[data-slot="trace-facet"]').length,
       examplesInOptions: !!document.querySelector('[data-slot="metric-query-options"] [aria-label="示例指标"]'),
     };
   });
@@ -13047,9 +13069,9 @@ test('矮视口 Metric Query 结果可达且查询栏与左栏纵向收敛', asy
     expect(s.chart!.h).toBeLessThanOrEqual(360);
     expect(s.examplesInOptions, 'Examples 并入 Options 同一行').toBe(true);
     expect(s.options!.h, 'Options + Examples 不换行').toBeLessThanOrEqual(44);
-    expect(s.list!.client, '左栏展示更多候选值').toBeGreaterThanOrEqual(width === 1458 ? 190 : 120);
-    expect(s.more!.b, '还有多少与展开入口首屏可见').toBeLessThanOrEqual(height);
-    expect(s.more!.text).toContain('还有');
+    expect(s.sidebar, '重复的候选指标左栏已移除').toBe(0);
+    expect(s.facets).toBe(0);
+    expect(s.resultW, '结果区拿到完整宽度').toBeGreaterThanOrEqual(s.barW - 2);
     await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     // 用真实滚轮把结果区滚进来：底部统计不再是不可达的裁切内容。
     await page.mouse.move(Math.round(width * 0.6), Math.round(height * 0.6));
