@@ -13509,3 +13509,57 @@ test('Trace 详情头部语义徽标、Target 与 Share 深链', async ({ page }
     }
   }
 });
+
+/**
+ * Grafana 分组取值视图的 Search label value / Sort by：搜索与排序只作用于面板，
+ * 状态写回 URL，排序是明确的名称排序而不是伪造智能排序。
+ */
+test('Metrics Breakdown 分组取值搜索与排序', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  const values = () => page.locator('[data-slot="metric-breakdown-value-panel"]').evaluateAll(
+    els => els.map(e => e.getAttribute('data-value')));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toHaveAttribute('aria-label', 'Search label value');
+      await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('不做 Grafana 的 Outlying series 智能排序');
+      expect(await values()).toEqual(['elasticsearch-rest', 'httpasyncclient', 'tomcat']);
+      await expect(page.locator('[data-slot="metric-breakdown-value-search-count"]')).toHaveText('Search 3/3');
+
+      await page.locator('[data-slot="metric-breakdown-value-sort"]').selectOption('name-desc');
+      await expect(page).toHaveURL(/bdSort=name-desc/);
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-sort', 'name-desc');
+      expect(await values()).toEqual(['tomcat', 'httpasyncclient', 'elasticsearch-rest']);
+
+      await page.locator('[data-slot="metric-breakdown-value-search"]').fill('tomcat');
+      await expect(page).toHaveURL(/bdSearch=tomcat/);
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '1');
+      await expect(page.locator('[data-slot="metric-breakdown-value-search-count"]')).toHaveText('Search 1/3');
+      await expect(page.locator('[data-slot="metric-breakdown-dim-count"]')).toHaveText('1 个取值面板');
+      expect(await values()).toEqual(['tomcat']);
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toHaveValue('tomcat', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="metric-breakdown-value-sort"]')).toHaveValue('name-desc');
+
+      await page.locator('[data-slot="metric-breakdown-value-search"]').fill('zzz');
+      await expect(page.locator('[data-slot="metric-breakdown-value-empty"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '0');
+      await expect(page.locator('[data-slot="metric-breakdown-value-search-count"]')).toHaveText('Search 0/3');
+      await page.locator('[data-slot="metric-breakdown-value-empty-clear"]').click();
+      await expect(page).not.toHaveURL(/bdSearch=/);
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3');
+
+      // Add to filters 离开分组视图时清掉搜索/排序，不留悬空状态。
+      await page.locator('[data-slot="metric-breakdown-value-filter"]').first().click();
+      await expect(page).toHaveURL(/filters=component/);
+      await expect(page).not.toHaveURL(/bdSearch=|bdSort=|byLabel=/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

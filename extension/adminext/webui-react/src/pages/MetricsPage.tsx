@@ -83,6 +83,9 @@ export default function MetricsPage() {
   const breakdownOp: '=' | '!=' = searchParams.get('bdOp') === 'exclude' ? '!=' : '=';
   /** 直方图 Breakdown 顶图口径与 Grafana 单选组一致：heatmap 默认，percentiles 显式写回 URL */
   const breakdownStat: 'heatmap' | 'percentiles' = searchParams.get('bdStat') === 'percentiles' ? 'percentiles' : 'heatmap';
+  /** 分组视图的取值搜索与排序（Grafana 的 Search label value / Sort by） */
+  const breakdownSearch = searchParams.get('bdSearch') ?? '';
+  const breakdownSort: 'name' | 'name-desc' = searchParams.get('bdSort') === 'name-desc' ? 'name-desc' : 'name';
   /** Grafana 三段页签（Breakdown / Related metrics / Related logs）同样落在 URL */
   const breakdownTab: 'breakdown' | 'related' | 'logs' = (() => {
     const v = searchParams.get('bdTab');
@@ -175,15 +178,20 @@ export default function MetricsPage() {
   const selectBrowserMetric = useCallback((name: string) => {
     setActiveTab('browser');
     // 导航级动作入历史栈；搜索词与布局留在 URL，回来还能继续挑下一个指标。
-    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null, bdOp: null, bdStat: null, bdTab: null }, { replace: false });
+    patch({ tab: 'browser', breakdown: name, byLabel: null, bdLayout: null, bdOp: null, bdStat: null,
+      bdTab: null, bdSearch: null, bdSort: null }, { replace: false });
   }, [patch]);
-  const changeBreakdownBy = useCallback((value: string) => patch({ byLabel: value === 'all' ? null : value }), [patch]);
+  const changeBreakdownBy = useCallback((value: string) =>
+    patch({ byLabel: value === 'all' ? null : value, bdSearch: null, bdSort: null }), [patch]);
   const changeBreakdownLayout = useCallback((value: 'grid' | 'rows') =>
     patch({ bdLayout: value === 'grid' ? null : value }), [patch]);
   const changeBreakdownOp = useCallback((value: '=' | '!=') =>
     patch({ bdOp: value === '=' ? null : 'exclude' }), [patch]);
   const changeBreakdownStat = useCallback((value: 'heatmap' | 'percentiles') =>
     patch({ bdStat: value === 'heatmap' ? null : value }), [patch]);
+  const changeBreakdownSearch = useCallback((value: string) => patch({ bdSearch: value || null }), [patch]);
+  const changeBreakdownSort = useCallback((value: 'name' | 'name-desc') =>
+    patch({ bdSort: value === 'name' ? null : value }), [patch]);
   const changeBreakdownTab = useCallback((value: 'breakdown' | 'related' | 'logs') =>
     patch({ bdTab: value === 'breakdown' ? null : value }), [patch]);
   /** 相关日志出路：带当前时间范围与 Service 筛选打开 Logs，不做假的标签关联。 */
@@ -216,7 +224,7 @@ export default function MetricsPage() {
         : [...adhocFilters, { key, op, value }];
     })();
     setAdhocFilters(next);
-    patch({ filters: encodeFilters(next) || null, byLabel: null });
+    patch({ filters: encodeFilters(next) || null, byLabel: null, bdSearch: null, bdSort: null });
   }, [adhocFilters, patch]);
 
   /** 切换 Applications：一次 patch 写入新 App 并清掉依赖旧 App 的筛选键。 */
@@ -421,16 +429,21 @@ export default function MetricsPage() {
               op={breakdownOp}
               stat={breakdownStat}
               step={getParams().step}
+              search={breakdownSearch}
+              sort={breakdownSort}
               onGroupBy={changeBreakdownBy}
               onLayout={changeBreakdownLayout}
               onOp={changeBreakdownOp}
               onStat={changeBreakdownStat}
+              onSearch={changeBreakdownSearch}
+              onSort={changeBreakdownSort}
               tab={breakdownTab}
               onTab={changeBreakdownTab}
               metricNames={metricNames}
               onSelectMetric={selectBrowserMetric}
               onOpenLogs={openRelatedLogs}
-              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null, bdOp: null, bdStat: null, bdTab: null }, { replace: false })}
+              onBack={() => patch({ breakdown: null, byLabel: null, bdLayout: null, bdOp: null, bdStat: null,
+                bdTab: null, bdSearch: null, bdSort: null }, { replace: false })}
               onPickValue={pickBreakdownValue}
               onAddFilter={addBreakdownFilter}
               onTruncate={(depth) => changeFilters(adhocFilters.slice(0, depth))}

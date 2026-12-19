@@ -41,6 +41,11 @@ export interface MetricBreakdownProps {
   stat: 'heatmap' | 'percentiles';
   /** query_range 的采样步长，用来把累计计数换成每秒速率 */
   step: string;
+  /** 分组取值面板的搜索词与排序口径（URL 即状态） */
+  search: string;
+  sort: 'name' | 'name-desc';
+  onSearch: (value: string) => void;
+  onSort: (value: 'name' | 'name-desc') => void;
   onGroupBy: (value: string) => void;
   onLayout: (value: 'grid' | 'rows') => void;
   onOp: (value: '=' | '!=') => void;
@@ -193,8 +198,11 @@ function DimensionCard({ dim, layout, groupBy, steps, op, onGroupBy, onPickValue
  * 直方图指标沿用顶图口径（heatmap 给预览热力图、percentiles 给派生分位数折线），
  * 保证同一类型指标不在下钻里混用图表语义。
  */
-function GroupedValuePanels({ dim, series, isBucket, stat, step, layout, steps, op, onAddFilter, onTruncate, onGroupBy }: {
+function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout, steps, op,
+  search, sort, onSearch, onSort, onAddFilter, onTruncate, onGroupBy }: {
   dim: BreakdownDimension;
+  /** 按 URL 上的搜索词与排序口径过滤后的取值序列 */
+  values: ChartSeries[];
   series: ChartSeries[];
   isBucket: boolean;
   stat: 'heatmap' | 'percentiles';
@@ -202,26 +210,64 @@ function GroupedValuePanels({ dim, series, isBucket, stat, step, layout, steps, 
   layout: 'grid' | 'rows';
   steps: AdHocFilter[];
   op: '=' | '!=';
+  search: string;
+  sort: 'name' | 'name-desc';
+  onSearch: (value: string) => void;
+  onSort: (value: 'name' | 'name-desc') => void;
   onAddFilter: (key: string, value: string, op: '=' | '!=') => void;
   onTruncate: (depth: number) => void;
   onGroupBy: (value: string) => void;
 }) {
   const height = layout === 'grid' ? 138 : 180;
   return (
-    <div data-slot="metric-breakdown-values-region" data-label={dim.key} data-count={dim.series.length}>
+    <div data-slot="metric-breakdown-values-region" data-label={dim.key}
+      data-count={values.length} data-total={dim.series.length}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-ink-muted" role="status" data-slot="metric-breakdown-grouped-hint">
           按 {dim.key} 展开 {dim.series.length} 个取值面板 · 每个面板独立成图
         </p>
-        <button type="button" data-slot="metric-breakdown-clear-group" onClick={() => onGroupBy('all')}
-          className={`rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong ${RING}`}>
-          返回全部维度
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <i aria-hidden="true" className="fas fa-search absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted" />
+            <input type="text" value={search} onChange={e => onSearch(e.target.value)}
+              placeholder="Search label value" aria-label="Search label value" autoComplete="off" spellCheck={false}
+              data-slot="metric-breakdown-value-search"
+              className={`w-[190px] rounded-lg border border-line bg-canvas py-1 pl-7 pr-7 text-xs text-ink focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40 ${RING}`} />
+            {search && (
+              <button type="button" data-slot="metric-breakdown-value-search-clear"
+                aria-label="Clear search" title="清除取值搜索" onClick={() => onSearch('')}
+                className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 text-[11px] text-ink-muted hover:text-ink-soft ${RING}`}>
+                <i aria-hidden="true" className="fas fa-times text-[10px]" />
+              </button>
+            )}
+          </div>
+          <span className="text-[11px] tabular-nums text-ink-muted" role="status"
+            data-slot="metric-breakdown-value-search-count">
+            Search {values.length}/{dim.series.length}
+          </span>
+          <label htmlFor={`${dim.key}-value-sort`} className="text-[11px] text-ink-muted">Sort by</label>
+          <select id={`${dim.key}-value-sort`} value={sort}
+            onChange={e => onSort(e.target.value === 'name-desc' ? 'name-desc' : 'name')}
+            aria-label="Sort by" data-slot="metric-breakdown-value-sort"
+            title="按取值名称排序；不做 Grafana 的 Outlying series 智能排序"
+            className={`rounded-lg border border-line bg-canvas px-2 py-1 text-xs text-ink-soft ${RING}`}>
+            <option value="name">Name [A-Z]</option>
+            <option value="name-desc">Name [Z-A]</option>
+          </select>
+          <button type="button" data-slot="metric-breakdown-clear-group" onClick={() => onGroupBy('all')}
+            className={`rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong ${RING}`}>
+            返回全部维度
+          </button>
+        </div>
       </div>
+      <p className="mb-3 text-[11px] text-ink-muted" role="status" data-slot="metric-breakdown-sort-hint">
+        排序仅按取值名称；不做 Grafana 的 Outlying series 智能排序
+      </p>
       <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
         role="group" aria-label={`${dim.key} 取值面板`} data-slot="metric-breakdown-value-grid"
-        data-label={dim.key} data-count={dim.series.length} data-layout={layout}>
-        {dim.series.map(v => {
+        data-label={dim.key} data-count={values.length} data-total={dim.series.length}
+        data-search={search} data-sort={sort} data-layout={layout}>
+        {values.map(v => {
           const unspecified = v.name.startsWith('<unspecified ');
           const applied = steps.findIndex(f => f.key === dim.key && f.op === op && f.value === v.name);
           const raw = isBucket ? series.filter(s => (s.labels?.[dim.key] ?? '') === (unspecified ? '' : v.name)) : [];
@@ -261,6 +307,16 @@ function GroupedValuePanels({ dim, series, isBucket, stat, step, layout, steps, 
           );
         })}
       </div>
+      {values.length === 0 && (
+        <div className="rounded-xl border border-line bg-surface p-8 text-center text-xs text-ink-muted"
+          role="status" data-slot="metric-breakdown-value-empty">
+          没有匹配「{search.trim()}」的取值
+          <button type="button" onClick={() => onSearch('')} data-slot="metric-breakdown-value-empty-clear"
+            className={`mt-2 block w-full rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+            清除搜索
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -327,7 +383,8 @@ function BucketLabelBoard({ dimensions, steps, op, layout, stat, onPickValue, on
 
 export function MetricBreakdown({
   metric, getTimeParams, appId, service, filterKey = '', enabled, refreshKey = 0,
-  groupBy, layout, op, stat, step, tab, onTab, onGroupBy, onLayout, onOp, onStat, onBack, onPickValue, onAddFilter, onTruncate,
+  groupBy, layout, op, stat, step, tab, onTab, search, sort, onSearch, onSort,
+  onGroupBy, onLayout, onOp, onStat, onBack, onPickValue, onAddFilter, onTruncate,
   apps, onSwitchApp, metricNames, onSelectMetric, onOpenLogs,
 }: MetricBreakdownProps) {
   const { data, series, loading, error, retry } = useMetricBreakdown(
@@ -355,6 +412,14 @@ export function MetricBreakdown({
     if (staleGroupBy) onGroupBy('all');
   }, [staleGroupBy, onGroupBy]);
   const dimensions = byOptions.filter(d => effectiveGroupBy === 'all' || d.key === effectiveGroupBy);
+  /** Grafana 的 Search label value / Sort by 只作用于分组取值面板，不改 query_range 口径。 */
+  const groupedValues = useMemo(() => {
+    const all = dimensions[0]?.series ?? [];
+    const needle = search.trim().toLowerCase();
+    const matched = needle ? all.filter(s => s.name.toLowerCase().includes(needle)) : [...all];
+    // buildBreakdown 已按取值名升序；倒序只是反转，不引入 Grafana 的智能排序。
+    return sort === 'name-desc' ? matched.reverse() : matched;
+  }, [dimensions, search, sort]);
   const byId = useId();
   const [otherApps, setOtherApps] = useState<{ id: string; name: string; count: number }[]>([]);
   const isEmpty = !loading && !error && data.total === 0 && enabled && steps.length === 0;
@@ -502,7 +567,7 @@ export function MetricBreakdown({
               data-slot="metric-breakdown-dim-count">
               {effectiveGroupBy === 'all'
                 ? `${dimensions.length} 个维度`
-                : `${dimensions[0]?.series.length ?? 0} 个取值面板`}
+                : `${groupedValues.length} 个取值面板`}
             </span>
           </div>
           {staleGroupBy && (
@@ -512,8 +577,9 @@ export function MetricBreakdown({
             </p>
           )}
           {effectiveGroupBy !== 'all' && dimensions[0] ? (
-            <GroupedValuePanels dim={dimensions[0]} series={series} isBucket={isBucket} stat={stat}
-              step={step} layout={layout} steps={steps} op={op}
+            <GroupedValuePanels dim={dimensions[0]} values={groupedValues} series={series}
+              isBucket={isBucket} stat={stat} step={step} layout={layout} steps={steps} op={op}
+              search={search} sort={sort} onSearch={onSearch} onSort={onSort}
               onAddFilter={onAddFilter} onTruncate={onTruncate} onGroupBy={onGroupBy} />
           ) : isBucket ? (
             <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout} stat={stat}

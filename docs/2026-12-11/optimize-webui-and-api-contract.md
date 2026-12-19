@@ -14143,3 +14143,168 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   不做启发式猜测，也不改后端 trace 数据结构。
 - `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
   bucket 口径与 percentiles 单选仍明确未做。
+
+## 第一百五十二批：分组取值面板补齐 Grafana Search / Sort by
+
+### 起因
+
+148 批把「第二次下钻展开多个图表」补齐后，在「本批边界」里如实记了
+分组面板仍缺 Grafana 原生的 `Search / Sort by / View Single`。
+本批只打磨 Metrics Breakdown 这个页面的**取值搜索与排序**，
+先用真实浏览器把 Grafana 12.2 Metrics Drilldown 的同名交互抓实：
+
+- `/tmp/b157-grafana-group-controls.mjs`
+  （`var-groupby=component&breakdownLayout=grid`）抓到
+  `By label`、`Search 3`、`Sort by`、`View Single Grid Rows`；
+  搜索框 `placeholder="Search label value"`、
+  `aria-label="Quick search label values"`、`Clear search` 按钮；
+  输入 `tomcat` 后只留 1 张面板、文案变 `Search 1/3`，
+  URL 写 `breakdownSearchText=tomcat`，面板仍有 `Add to filters`。
+- `/tmp/b157-grafana-group-radios.mjs` / `b157-grafana-sort.mjs`
+  抓到 `Sort by` 的 `Choose criteria` 组合框选项
+  `Outlying series`（带「Prioritizes values that show distinct behavior」说明）、
+  `Name [A-Z]`、`Name [Z-A]`；选 `Name [A-Z]` 后面板按名称升序重排
+  （`apache-httpasyncclient` → `elasticsearch-rest` → `tomcat`），
+  排序是本地视图状态、不写 URL；`View` 的 `Single / Grid / Rows`
+  是 `data-testid="data-testid radio-button"`，分别写
+  `breakdownLayout=single / grid / rows`。
+  截图 `grafana-shots/b157-group-controls-{grid,search}.png`、
+  `b157-view-{Single,Rows}.png`、`b157-sort-name.png` 复核。
+- 我们的分组视图（`b153b-real-group.png`）此前只有
+  「按 label 展开 N 个取值面板」提示与「返回全部维度」，
+  没有取值搜索、没有排序，多取值时只能靠肉眼找面板。
+
+### 改动
+
+只改 Breakdown 的两个前端文件，不新增后端 API、不动 Tempo 兼容端点、
+不改 `query_range` 参数，也不改顶图口径与多面板栅格：
+
+- `src/pages/MetricsPage.tsx`：`bdSearch` / `bdSort` 落在 URL
+  （默认键不写），新增 `changeBreakdownSearch` / `changeBreakdownSort`；
+  Select 指标、切 By label、返回、Add to filters 时清掉这两个键，
+  不留悬空的分组视图状态。
+- `src/features/metrics/components/MetricBreakdown.tsx`：
+  - `groupedValues` 用 URL 的搜索词做大小写不敏感包含过滤，
+    `name` 保持 `buildBreakdown` 的名称升序、`name-desc` 只反转；
+    只作用于分组取值面板，不发新请求、不改数据口径。
+  - `GroupedValuePanels` 工具栏补
+    `data-slot="metric-breakdown-value-search"` 搜索框
+    （`aria-label="Search label value"`、焦点环）、
+    `metric-breakdown-value-search-clear` 清除按钮、
+    `metric-breakdown-value-search-count`（`Search X/Y`）、
+    `metric-breakdown-value-sort` 下拉
+    （`Name [A-Z]` / `Name [Z-A]`）、
+    `metric-breakdown-sort-hint` 明确写
+    「排序仅按取值名称；不做 Grafana 的 Outlying series 智能排序」；
+    网格补 `data-total` / `data-search` / `data-sort` 状态属性。
+  - 零匹配给 `metric-breakdown-value-empty` 空态 + 清除搜索出路；
+    `metric-breakdown-dim-count` 与网格数一致显示可见面板数；
+    「返回全部维度」、Add to filters、顶图常驻、Heatmap/Percentiles
+    单选组与既有下钻路径都没动。
+- **如实记录的子集**：只做名称排序，没有实现 Grafana 的
+  `Outlying series` 智能排序（需要时序离群度计算）；
+  `View Single` 本批也未做，不伪装成已对标。
+- 1 个新 Playwright 用例（279 个 `test(` 声明）覆盖
+  深浅 × 390/1600 的搜索/倒序/刷新还原/零匹配/清除/
+  Add to filters 清键；自建护栏 `/tmp/b157-verify.mjs` 覆盖
+  6 模式 × 深浅 × 390/1600 = 24 态，**132/132**。
+
+### 验证证据
+
+- 真实 Ingress（`/tmp/b157-verify-real.mjs`，1458×903@2、
+  1600×1000、390×844、深浅）：**16/16**。
+  `collector-self` 的 `http_server_request_body_size_bucket`
+  按 `server_address` 分组得到 `collector.local` / `localhost`
+  两张热力图面板；选 `Name [Z-A]` 写 `bdSort=name-desc` 并倒序，
+  搜 `collector` 写 `bdSearch=collector` 后只剩 1 张、
+  `Search 1/2`、`1 个取值面板`，顶图热力图仍在；
+  清除搜索回到 2 张。截图
+  `grafana-shots/b157-real-group-search.png` 肉眼复核：
+  工具栏、计数、排序与返回按钮排布协调。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e`
+  **302 passed（0 failed）**。
+- 自建护栏 `/tmp/b157-verify.mjs` **132/132**：
+  `hard=[]`、`faint=0`、常规 AA `bad=[]`、图标 3:1 `iconBad=[]`、
+  `wide=0`、页面异常 0；断言覆盖 6 模式的面板数/顺序/图表语义、
+  控件可访问名与焦点环、空态、URL 即状态、刷新还原、
+  Add to filters 清键与顶图常驻。
+- 80 个护栏（79 个既有 + 本批）在同一正向构建上串行跑完
+  （首轮与全量 e2e 并发时 `b82` 2/3、`b95` 6/7 各有一次
+  夹具时序抖动；`b82` 单独连跑 3 次均 3/3、
+  `b95` 单独 3 次中 2 次 7/7，无并发复跑整轮护栏
+  **80 个 0 RED、9538 项检查全绿**）；Go 测试（`adminext` /
+  `observabilitystorageext`）0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 正向部署字节：入口 HTML `e3f231e3…`、入口
+  `index-CboIPnpG.js` `2d757980…`、`index-88A9quvC.css`
+  `91972606…`、懒块 `MetricsPage-Ck1BjpVY.js` `8ad7bf5c…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 151 批实现
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `1a751b50…`、入口 `index-Cf4OS8SO.js`
+  `25985c76…`、`index-Cky_z2l2.css` `95729462…`，
+  与 151 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `e3f231e3…`
+  及资源哈希均不同。
+- 151/150 批护栏 `b156` **84/84**、`b155` **80/80**、
+  `b154` **140/140**、`b153` **120/120** 在扰动版复跑全绿，
+  说明扰动版确实是 151 批实现，没有混入本批搜索/排序。
+- 本批护栏 `b157` 在扰动版 **52/132（80 FAIL，有完整 SUMMARY）**：
+  24 态的 `data-total` / `data-search` / `data-sort`、
+  搜索框与排序下拉、计数与空态、URL 状态、交互写回全部红。
+  首版在扰动版因找不到搜索框/空态清除按钮抛 TimeoutError，
+  改为「控件不存在即判 FAIL 并继续跑完」后才取得完整计数。
+- 定向 e2e **1 failed**：新增
+  「Metrics Breakdown 分组取值搜索与排序」在
+  `toHaveText('Search 3/3')` 处失败。
+- 恢复后严格重建/重新部署，入口 HTML `e3f231e3…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同。
+- 恢复后护栏 `b157` **132/132**、`b156` **84/84**、
+  `b155` **80/80**、`b154` **140/140**、
+  真实页面 `b157-verify-real` **16/16**、定向 1 例 **1 passed**、
+  干净全量 e2e **302 passed**；Ingress 200、pod 就绪。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 护栏整轮首版与全量 e2e 并发时 `b82`（2/3）与 `b95`（6/7）
+  各报一次红；`b95` 单独复跑也复现过一次 6/7（加载态/
+  canvas 时序），属于历史护栏的既有夹具时序抖动。
+  单独连跑 `b82` 3 次均 3/3，随后无并发重跑整轮护栏取得
+  干净记录，没有把抖动当作产品失败或悄悄放宽断言。
+- 护栏首版把 `rows` 模式的 `client` 搜索词期望写成 2 个匹配
+  （误以为 `elasticsearch-rest` 含 `client`）；真实夹具只匹配
+  `httpasyncclient`，改为 1 个后 132/132，属于护栏夹具口径修正。
+- 本批的 `View Single` 在 Grafana 里是 `breakdownLayout=single`
+  的单面板视图；为避免把 148 批已修的「二次下钻只有一张图」
+  又变成默认行为，本批明确不做，并写在边界里。
+- 护栏/真实页面护栏均给 `data-count` / `data-total` /
+  `data-search` / `data-sort` 等状态属性，不靠截图猜搜索与排序状态。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存均 0B，
+minikube 镜像 0B、构建缓存 `tcs6nq37kq8shhowmfcl3k0ms`
+共 3.352GB；负向/恢复构建后再次对两个 daemon 执行同样两条 prune，
+minikube 构建缓存 `w91xf9bpfj5ag1c85e7n5c83n` 再回收 5.6GB
+（host 与 minikube 镜像均 0B）。
+Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只做**取值搜索与名称排序**：Grafana 的 `Outlying series`
+  智能排序、`View Single` 单面板视图、`Feedback`、
+  trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next`
+  都**没有**做，不伪装成已对标。
+- `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
+  bucket 口径与 percentiles 单选仍明确未做。
