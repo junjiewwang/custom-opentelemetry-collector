@@ -13563,3 +13563,77 @@ test('Metrics Breakdown 分组取值搜索与排序', async ({ page }) => {
     }
   }
 });
+
+/**
+ * Grafana 的 View Single：只在分组视图给 Single/Grid/Rows，显式选 Single 才把
+ * 所有取值叠进一张图；切回 Grid/Rows 仍是「一取值一图」多面板。
+ */
+test('Metrics Breakdown 分组 View Single 与多面板互斥', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await mockMetricsBreakdown(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
+      const layout = page.locator('[data-slot="metric-breakdown-layout"]');
+      await expect(layout).toHaveAttribute('data-view-options', 'single,grid,rows');
+      await expect(layout.locator('[data-layout="single"]')).toHaveAttribute('aria-pressed', 'false');
+      await layout.locator('[data-layout="single"]').click();
+      await expect(page).toHaveURL(/bdLayout=single/);
+      const single = page.locator('[data-slot="metric-breakdown-single"]');
+      await expect(single).toHaveAttribute('data-values', '3');
+      await expect(single).toHaveAttribute('data-view', 'line');
+      await expect(page.locator('[data-slot="metric-breakdown-single"] [data-slot="chart-canvas"] canvas')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-breakdown-single-hint"]')).toContainText('叠在一张图里');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"], [data-slot="metric-breakdown-value-sort"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-value-filter"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-dim-count"]')).toHaveText('单面板视图 · 3 个取值');
+      await expect(page.locator('[data-slot="metric-breakdown-top"] [data-slot="chart-canvas"] canvas')).toBeVisible();
+
+      await page.reload();
+      await expect(page.locator('[data-slot="metric-breakdown-single"]')).toHaveAttribute('data-values', '3', { timeout: 15_000 });
+
+      // Grafana 口径：Single 隐藏 Search / Sort by，但 URL 保留筛选；单面板叠全部取值，
+      // 切回多面板时还原被过滤的视图，不悄悄丢掉用户的搜索与排序。
+      await layout.locator('[data-layout="grid"]').click();
+      await expect(page).not.toHaveURL(/bdLayout=single/);
+      await page.locator('[data-slot="metric-breakdown-value-search"]').fill('tomcat');
+      await page.locator('[data-slot="metric-breakdown-value-sort"]').selectOption('name-desc');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '1');
+      await layout.locator('[data-layout="single"]').click();
+      await expect(page).toHaveURL(/bdLayout=single/);
+      await expect(page).toHaveURL(/bdSearch=tomcat/);
+      await expect(page).toHaveURL(/bdSort=name-desc/);
+      await expect(single).toHaveAttribute('data-values', '3');
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"], [data-slot="metric-breakdown-value-sort"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-dim-count"]')).toHaveText('单面板视图 · 3 个取值');
+      await layout.locator('[data-layout="grid"]').click();
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toHaveValue('tomcat');
+      await expect(page.locator('[data-slot="metric-breakdown-value-sort"]')).toHaveValue('name-desc');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '1');
+      await page.locator('[data-slot="metric-breakdown-value-search-clear"]').click();
+      await page.locator('[data-slot="metric-breakdown-value-sort"]').selectOption('name');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3');
+
+      await layout.locator('[data-layout="rows"]').click();
+      await expect(page).toHaveURL(/bdLayout=rows/);
+      await expect(page.locator('[data-slot="metric-breakdown-single"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-layout', 'rows');
+      await expect(page.locator('[data-slot="metric-breakdown-value-panel"]')).toHaveCount(3);
+      await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toBeVisible();
+
+      // 全部维度视图不该残留 Single：URL 与画面自愈到 Grid。
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&app_id=app-2&bdLayout=single');
+      await expect.poll(async () => page.url().includes('bdLayout=') ? 'stale' : 'healed', { timeout: 10_000 }).toBe('healed');
+      await expect(layout).toHaveAttribute('data-view-options', 'grid,rows');
+      await expect(page.locator('[data-slot="metric-breakdown-single"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-breakdown-grid"]')).toHaveAttribute('data-layout', 'grid');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

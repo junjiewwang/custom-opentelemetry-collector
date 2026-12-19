@@ -34,7 +34,7 @@ export interface MetricBreakdownProps {
   refreshKey?: number;
   /** 'all' 或某个 label 名 */
   groupBy: string;
-  layout: 'grid' | 'rows';
+  layout: 'grid' | 'rows' | 'single';
   /** 点维度取值写入的算子：'=' 包含、'!=' 排除 */
   op: '=' | '!=';
   /** 直方图顶图显式口径：heatmap 默认，percentiles 是 Grafana 单选组里的分位数折线 */
@@ -47,7 +47,7 @@ export interface MetricBreakdownProps {
   onSearch: (value: string) => void;
   onSort: (value: 'name' | 'name-desc') => void;
   onGroupBy: (value: string) => void;
-  onLayout: (value: 'grid' | 'rows') => void;
+  onLayout: (value: 'grid' | 'rows' | 'single') => void;
   onOp: (value: '=' | '!=') => void;
   onBack: () => void;
   onPickValue: (key: string, value: string, op: '=' | '!=') => void;
@@ -321,6 +321,61 @@ function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout,
   );
 }
 
+/**
+ * Grafana 的 View Single：分组视图显式切到单面板时，所有取值叠进一张折线图。
+ * 直方图指标也画折线（每取值一条 +Inf 累计计数序列），不是热力图，
+ * 也不随顶图的 heatmap/percentiles 单选改变；顶图口径另算。
+ * 不是把 148 批已修的多面板默认态倒退回去。
+ */
+function buildSingleLines(series: ChartSeries[], dimKey: string, values: ChartSeries[]): ChartSeries[] {
+  const names = new Set(values.map(v => v.name));
+  const valueOf = (s: ChartSeries) => s.labels?.[dimKey] || `<unspecified ${dimKey}>`;
+  const pool = series.filter(s => names.has(valueOf(s)) && s.labels?.le);
+  const les = [...new Set(pool.map(s => s.labels!.le!))];
+  const totalLe = les.includes('+Inf') ? '+Inf'
+    : les.sort((a, b) => (Number(b) || 0) - (Number(a) || 0))[0];
+  const sums = new Map<string, Map<number, number>>();
+  for (const s of pool) {
+    if (s.labels?.le !== totalLe) continue;
+    const name = valueOf(s);
+    const perTime = sums.get(name) ?? new Map<number, number>();
+    for (const d of s.data) perTime.set(d.time, (perTime.get(d.time) ?? 0) + d.value);
+    sums.set(name, perTime);
+  }
+  return values.map(v => ({ name: v.name, labels: { [dimKey]: v.name },
+    data: [...(sums.get(v.name) ?? new Map<number, number>()).entries()]
+      .sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value })) }));
+}
+
+function SingleValuePanel({ dim, values, series, isBucket, onGroupBy }: {
+  dim: BreakdownDimension;
+  values: ChartSeries[];
+  series: ChartSeries[];
+  isBucket: boolean;
+  onGroupBy: (value: string) => void;
+}) {
+  const lines = isBucket ? buildSingleLines(series, dim.key, values) : values;
+  return (
+    <div data-slot="metric-breakdown-single" data-label={dim.key}
+      data-values={values.length} data-view="line">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-muted" role="status" data-slot="metric-breakdown-single-hint">
+          单面板视图 · {dim.key} 的 {values.length} 个取值叠在一张图里 · 不给 Add to filters
+        </p>
+        <button type="button" data-slot="metric-breakdown-single-back" onClick={() => onGroupBy('all')}
+          className={`rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line-strong ${RING}`}>
+          返回全部维度
+        </button>
+      </div>
+      <section className="rounded-xl border border-line bg-surface p-3 shadow-sm"
+        role="region" aria-label={`${dim.key} 单面板视图`}>
+        <h4 className="mb-2 text-xs font-semibold text-ink-soft">{dim.key} ({values.length})</h4>
+        <TimeSeriesChart series={lines} height={220} showLegendStats={false} showDataZoom={false} />
+      </section>
+    </div>
+  );
+}
+
 /** 直方图指标的 label 收窄板：只给取值芯片，不画累计计数折线。 */
 function BucketLabelBoard({ dimensions, steps, op, layout, stat, onPickValue, onTruncate }: {
   dimensions: BreakdownDimension[];
@@ -412,11 +467,24 @@ export function MetricBreakdown({
     if (staleGroupBy) onGroupBy('all');
   }, [staleGroupBy, onGroupBy]);
   const dimensions = byOptions.filter(d => effectiveGroupBy === 'all' || d.key === effectiveGroupBy);
+  /** Grafana 只在分组视图给 View Single；全部维度卡时只有 Grid / Rows。 */
+  const layoutOptions: ('grid' | 'rows' | 'single')[] = effectiveGroupBy === 'all'
+    ? ['grid', 'rows'] : ['single', 'grid', 'rows'];
+  // 单面板视图只在分组态有效：回到全部维度时写回 Grid，避免 URL 与画面不一致。
+  // 取数期间 byOptions 还是空的，必须等数据落盘才判定，否则深链刷新会被误清。
+  const staleLayout = !loading && !error && data.total > 0
+    && effectiveGroupBy === 'all' && layout === 'single';
+  const effectiveLayout = staleLayout ? 'grid' : layout;
+  const panelLayout: 'grid' | 'rows' = effectiveLayout === 'single' ? 'grid' : effectiveLayout;
+  useEffect(() => {
+    if (staleLayout) onLayout('grid');
+  }, [staleLayout, onLayout]);
+  /** 分组维度的全部取值：Single 视图不受 Search / Sort by 影响（Grafana 口径）。 */
+  const allGroupValues = dimensions[0]?.series ?? [];
   /** Grafana 的 Search label value / Sort by 只作用于分组取值面板，不改 query_range 口径。 */
   const groupedValues = useMemo(() => {
-    const all = dimensions[0]?.series ?? [];
     const needle = search.trim().toLowerCase();
-    const matched = needle ? all.filter(s => s.name.toLowerCase().includes(needle)) : [...all];
+    const matched = needle ? allGroupValues.filter(s => s.name.toLowerCase().includes(needle)) : [...allGroupValues];
     // buildBreakdown 已按取值名升序；倒序只是反转，不引入 Grafana 的智能排序。
     return sort === 'name-desc' ? matched.reverse() : matched;
   }, [dimensions, search, sort]);
@@ -481,14 +549,16 @@ export function MetricBreakdown({
             ))}
           </div>
           <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5"
-            role="group" aria-label="Breakdown 布局" data-slot="metric-breakdown-layout">
-            {(['grid', 'rows'] as const).map(v => (
-              <button key={v} type="button" data-layout={v} aria-pressed={layout === v}
+            role="group" aria-label="Breakdown 布局" data-slot="metric-breakdown-layout"
+            data-view-options={layoutOptions.join(',')}>
+            {layoutOptions.map(v => (
+              <button key={v} type="button" data-layout={v} aria-pressed={effectiveLayout === v}
                 onClick={() => onLayout(v)}
+                title={v === 'single' ? '单面板视图：所有取值叠在一张图里（Grafana View Single 口径）' : undefined}
                 className={`rounded-md px-2 py-1 text-xs ${RING} ${
-                  layout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'
+                  effectiveLayout === v ? 'bg-surface text-primary-700 dark:text-primary-200 shadow-sm' : 'text-ink-muted'
                 }`}>
-                {v === 'grid' ? 'Grid' : 'Rows'}
+                {v === 'single' ? 'Single' : v === 'grid' ? 'Grid' : 'Rows'}
               </button>
             ))}
           </div>
@@ -567,7 +637,9 @@ export function MetricBreakdown({
               data-slot="metric-breakdown-dim-count">
               {effectiveGroupBy === 'all'
                 ? `${dimensions.length} 个维度`
-                : `${groupedValues.length} 个取值面板`}
+                : effectiveLayout === 'single'
+                  ? `单面板视图 · ${allGroupValues.length} 个取值`
+                  : `${groupedValues.length} 个取值面板`}
             </span>
           </div>
           {staleGroupBy && (
@@ -577,18 +649,21 @@ export function MetricBreakdown({
             </p>
           )}
           {effectiveGroupBy !== 'all' && dimensions[0] ? (
-            <GroupedValuePanels dim={dimensions[0]} values={groupedValues} series={series}
-              isBucket={isBucket} stat={stat} step={step} layout={layout} steps={steps} op={op}
-              search={search} sort={sort} onSearch={onSearch} onSort={onSort}
-              onAddFilter={onAddFilter} onTruncate={onTruncate} onGroupBy={onGroupBy} />
+            effectiveLayout === 'single'
+              ? <SingleValuePanel dim={dimensions[0]} values={allGroupValues} series={series}
+                  isBucket={isBucket} onGroupBy={onGroupBy} />
+              : <GroupedValuePanels dim={dimensions[0]} values={groupedValues} series={series}
+                  isBucket={isBucket} stat={stat} step={step} layout={panelLayout} steps={steps} op={op}
+                  search={search} sort={sort} onSearch={onSearch} onSort={onSort}
+                  onAddFilter={onAddFilter} onTruncate={onTruncate} onGroupBy={onGroupBy} />
           ) : isBucket ? (
-            <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={layout} stat={stat}
+            <BucketLabelBoard dimensions={dimensions} steps={steps} op={op} layout={panelLayout} stat={stat}
               onPickValue={onPickValue} onTruncate={onTruncate} />
           ) : (
-            <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
-              role="group" aria-label="指标维度分组" data-slot="metric-breakdown-grid" data-layout={layout}>
+            <div className={panelLayout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
+              role="group" aria-label="指标维度分组" data-slot="metric-breakdown-grid" data-layout={panelLayout}>
               {dimensions.map(dim => (
-                <DimensionCard key={dim.key} dim={dim} layout={layout} groupBy={effectiveGroupBy} steps={steps} op={op}
+                <DimensionCard key={dim.key} dim={dim} layout={panelLayout} groupBy={effectiveGroupBy} steps={steps} op={op}
                   onGroupBy={onGroupBy} onPickValue={onPickValue} onTruncate={onTruncate} />
               ))}
             </div>

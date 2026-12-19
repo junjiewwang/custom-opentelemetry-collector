@@ -14308,3 +14308,214 @@ Ingress 200、pod 就绪；没有 port-forward、没有改 Grafana 口令、
   都**没有**做，不伪装成已对标。
 - `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
   bucket 口径与 percentiles 单选仍明确未做。
+
+## 第一百五十三批：分组取值面板补齐 Grafana View Single
+
+### 起因
+
+152 批在「本批边界」里如实记了 `View Single` 单面板视图没做。
+本批只打磨 Metrics Breakdown 分组视图的**视图切换**，先把 Grafana 12.2
+Metrics Drilldown 的同名交互在真实浏览器里抓实：
+
+- `/tmp/b157-grafana-group-radios.mjs`：`View` 的 `Single / Grid / Rows`
+  是 `data-testid="data-testid radio-button"`，分别写
+  `breakdownLayout=single / grid / rows`；截图
+  `grafana-shots/b157-view-Single.png` / `b157-view-Rows.png` 复核：
+  Single 只有一张 `active_requests (3)` 面板、3 条彩色序列与图例，
+  顶部 `active_requests avg` 面板常驻，`Search 3` / `Sort by` 都不显示；
+  Rows 才是一取值一图的多面板。
+- 本批新增 `/tmp/b158-grafana-bucket-single.mjs` /
+  `b158-grafana-bucket-pct.mjs` 抓实**图表语义**：直方图指标
+  `http_server_request_body_size_bucket` 按 `server_address` 分组时，
+  Grafana 的 Grid 是「一取值一张热力图」，但 Single 是
+  `http_server_request_body_size_bucket (2)` 的**折线图**，
+  两条序列 `collector.local` / `localhost`（累计计数、有重置），
+  顶部的 `percentiles / heatmap` 单选只改顶图、不改 Single 折线。
+  截图 `grafana-shots/b158-bucket-{grid,single}.png`、
+  `b158-bucket-single-percentiles.png`。
+- `/tmp/b158-grafana-single-search.mjs` 把易漏的**筛选状态**
+  也抓实：Grid 里搜 `tomcat` 写 `breakdownSearchText=tomcat`、只剩 1 张
+  面板；点 Single 后 URL **保留** `breakdownSearchText=tomcat`，
+  `search=false`、`sort=false`，单面板标题仍是 `active_requests (3)`
+  （叠全部 3 个取值，不受搜索影响）；切回 Grid 后
+  `breakdownSearchText=tomcat` 还在、`Search 1/3` 与 1 张面板原样还原。
+  截图 `grafana-shots/b158-view-single-after-search.png`。
+- `/tmp/b158-grafana-all-view.mjs`：无 `var-groupby` 的全部维度卡视图
+  （`var-groupby=$__all&layout=grid`）只有 `Grid / Rows` 两个单选，
+  没有 Single；所以我们的 Single 也只在分组视图出现，
+  全部维度卡用 `staleLayout` 自愈回 Grid。
+- 我们 148 批刚修好的「第二次下钻展开多个图表」不能被 Single 倒退，
+  因此 Single 必须是**显式选择**，且只在分组视图出现。
+
+### 改动
+
+只改 Breakdown 的两个前端文件，不新增后端 API、不动 Tempo 兼容端点、
+不改 `query_range` 参数，也不改顶图口径与多面板栅格：
+
+- `src/pages/MetricsPage.tsx`：`bdLayout` 增列 `single`；
+  `changeBreakdownLayout` 只写/删 `bdLayout`，**保留** `bdSearch` /
+  `bdSort`，让切回 Grid/Rows 能还原用户的搜索与排序（Grafana 口径）。
+- `src/features/metrics/components/MetricBreakdown.tsx`：
+  - `layoutOptions` 在分组视图为 `single,grid,rows`、全部维度卡仍为
+    `grid,rows`；单选组补 `data-view-options`、`aria-pressed` 用有效布局、
+    Single 的 `title` 说明「所有取值叠在一张图里」。
+  - `staleLayout` 自愈：`byLabel=all&bdLayout=single` 深链落盘后写回
+    Grid，避免 URL 与画面不一致；判定必须等
+    `!loading && !error && data.total > 0`（取数期间 `byOptions` 为空，
+    早期判定会把刷新中的正常 Single 深链误清）。
+  - 新 `SingleValuePanel`：`data-slot="metric-breakdown-single"`、
+    `data-values` / `data-view="line"`，说明「单面板视图 · N 个取值叠在
+    一张图里 · 不给 Add to filters」、返回全部维度按钮、一张折线图。
+    非直方图直接用 `allGroupValues`；直方图用 `buildSingleLines` 从原始
+    序列里取 `+Inf`（无 `+Inf` 时退到最大数值桶）按维度取值求和，
+    得到「一取值一条累计计数折线」，与 Grafana 的 Single 面板同语义；
+    顶图 heatmap/percentiles 单选不影响这张折线。
+  - `allGroupValues` 是未经搜索/排序的全部取值，Single 与
+    `metric-breakdown-dim-count` 用它；`groupedValues` 仍只服务于
+    Grid/Rows 的搜索/排序/Add to filters。Single 态不渲染搜索框、
+    排序下拉、取值面板与 Add to filters。
+- 1 个新 Playwright 用例覆盖 `data-view-options`、Single 与多面板互斥、
+  刷新还原、Rows 切回、全部维度自愈、深浅 × 390/1600 的 AA/几何，
+  以及「带搜索+倒序切 Single 再切回 Grid」要原样还原；
+  自建护栏 `/tmp/b158-verify.mjs` 覆盖 7 模式 × 深浅 × 390/1600 =
+  28 态的布局语义、单/多面板互斥、图表口径、URL 即状态、
+  AA/几何与两次交互写回。
+
+### 验证证据
+
+- 真实 Ingress 用两个自建护栏抓页面状态，不用截图猜：
+  `/tmp/b158-verify-real.mjs` **12/12**（1458×903@2、1600×1000、
+  390×844、深浅；真实 `http_server_request_body_size_bucket`
+  按 `server_address` 分组，默认 2 张热力图面板 + Search/Sort，选 Single 后写
+  `bdLayout=single`、只剩一张 `data-view="line"` 的折线面板、
+  `data-values=2`、1 个 canvas、无 grid/search/sort/filters，
+  顶图热力图常驻，切 Rows 又恢复 2 张面板）；
+  `/tmp/b158-verify-real-search.mjs` **12/12**
+  （带 `bdSearch=collector&bdSort=name-desc` 的深链：
+  Grid 1 张 → Single 仍叠 2 个取值且 URL 保留两个键、
+  控件隐藏 → 切回 Grid 还原 `collector` 搜索、倒序与 1 张面板，
+  4 个视口/主题 × 3 项检查）。
+  截图 `grafana-shots/b158-real-single.png`、
+  `b158-real-single-panel.png` 肉眼复核：顶图热力图、
+  `Single Grid Rows` 选中态、说明与返回按钮、
+  `server_address (2)` 折线与 `collector.local` / `localhost` 图例
+  排布协调，与 `b158-bucket-single.png` 的 Grafana 语义一致。
+- 定向 1 例 **1 passed**、干净全量 `npm run test:e2e`
+  **303 passed（0 failed，17.8m）**。
+- 自建护栏 `/tmp/b158-verify.mjs` **156/156**：
+  7 模式（grid / single / singleFromSearch / singlePct /
+  singleBucket / all / rows）× 深浅 × 390/1600 = 28 态，
+  每态断言 `hard=[]`、`faint=0`、常规 AA `bad=[]`、
+  图标 3:1 `iconBad=[]`、`wide=0`、页面异常 0、
+  `data-view-options` 与 `aria-pressed` 单选组、单/多面板互斥、
+  画布与图表语义、顶图常驻、计数与 URL 即状态；
+  另在 `grid` 与 `singleFromSearch` 模式各做两次交互写回。
+- 81 个护栏（80 个既有 + 本批）在正向构建上串行跑完：
+  首轮 `77 green / 4 red、9677/9694 项检查`，其中
+  `b143` 332/336、`b144` 712/716、`b145` 1316/1324 是**既有护栏口径**
+  仍按 2 个布局按钮断言，本批按分组态 3 个按钮更新（其它断言不变）；
+  `b82` 2/3 是历史夹具时序抖动。恢复后又做无并发的整轮复跑，
+  `80 green / 1 red、9693/9694`（唯一红是 `b83` 的历史
+  2600ms 固定等待抖动），随后给 `b82` / `b83` 补元素等待、
+  单独连跑 3 次分别 3/3、4/4，并再跑一轮无并发整轮护栏
+  `b95` 又出现一次 6/7 的历史加载态抖动；给 `b95` 补元素等待后
+  单独连跑 3 次均 7/7；最后一轮无并发整轮护栏
+  **81 个 0 RED、9694 项检查全绿**。没有把任何抖动写成产品失败，
+  也没有悄悄放宽断言。
+- Go 测试（`adminext` / `observabilitystorageext`）16 个包 0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 最终正向部署字节：入口 HTML `1064d970…`、入口
+  `index-BsCrxZUE.js` `705a4a9e…`、`index-88A9quvC.css`
+  `91972606…`、懒块 `MetricsPage-D1Dol5j2.js` `801042df…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+
+### 负向验证
+
+备份 2 个产品文件后用 `git show HEAD:<path>` 精确退回 152 批实现
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `e3f231e3…`、入口 `index-CboIPnpG.js`
+  `2d757980…`、懒块 `MetricsPage-Ck1BjpVY.js` `8ad7bf5c…`，
+  与 152 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `1064d970…`
+  及资源哈希均不同。
+- 152/151/150/149 批护栏 `b157` **132/132**、`b156` **84/84**、
+  `b155` **80/80**、`b154` **140/140** 在扰动版复跑全绿，
+  说明扰动版确实是 152 批实现，没有混入本批 Single。
+- 本批护栏 `b158` 在扰动版 **84/156（72 FAIL，有完整 SUMMARY）**：
+  28 态的 `data-view-options`、Single 单选按钮、单面板
+  `data-values` / `data-view`、互斥控件、计数文案、
+  URL 写回与两次交互全部红。
+- 定向 e2e **1 failed**：新增
+  「Metrics Breakdown 分组 View Single 与多面板互斥」在
+  `toHaveAttribute('data-view-options', 'single,grid,rows')` 处失败。
+- 恢复后严格重建/重新部署，入口 HTML `1064d970…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同，
+  Ingress 200、pod Ready；恢复后干净全量 e2e **303 passed**、
+  定向 1 例 **1 passed**、本批护栏 `b158` **156/156**、
+  152/151/150/149 批护栏 **132/132 / 84/84 / 80/80 / 140/140**、真实页面护栏
+  **12/12 + 12/12**、81 个护栏无并发整轮 **0 RED / 9694 项检查全绿**、
+  `go build ./...` / `tsc` / `git diff --check` / 关键词扫描全通过。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 本批有 **3 次正向构建/部署**，不是一版就对：第一版
+  `79a17131…`（`index-Dffyforp.js`）修了深链刷新被 `staleLayout` 误清；
+  第二版 `16afa407…`（`index-DvOmWCIG.js`）在
+  `/tmp/b158-grafana-single-search.mjs` 发现 Grafana 会**保留**
+  `breakdownSearchText`、且 Single 面板叠全部取值后，改掉我们
+  「切 Single 清 `bdSearch`/`bdSort`、单面板只用搜索结果」的口径；
+  第三版 `1064d970…`（`index-BsCrxZUE.js`）在
+  `/tmp/b158-grafana-bucket-single.mjs` 截图里看到直方图指标的
+  Single 是**折线图**而非热力图后，改成 `+Inf` 累计计数折线。
+  前两版各自跑到第 94 / 95 个用例时主动停掉在跑的全量 e2e
+  （日志里没有失败用例），**不把中断的半程当作验证证据**，
+  最终只用第三版的干净全量结果。
+- 护栏首版 `120/128`：`all` 模式期望 5 个维度卡，但夹具的
+  `active_requests` 只带 `component` 一个 label，实际只有 1 张卡；
+  给夹具补 4 个 label 后 `128/128`，属于护栏夹具口径修正，
+  不是放宽断言。后续按真实 Grafana 证据扩展到 7 模式
+  （新增 `singleFromSearch` 与两次交互写回）得 `156/156`。
+- 护栏的点击交互加了「控件不存在即判 FAIL 并继续跑完」的
+  try/catch，避免负向构建上抛 TimeoutError 拿不到完整 SUMMARY；
+  正向断言条件一条没放宽。既有护栏 `b143` 的「下钻导航与分组控件」
+  本批按新语义更新：`by` 分组态的布局按钮从 2 个改为 3 个
+  （新增 Single），其它模式的 2 个与全部断言都不变；
+  `b144`（`by`）、`b145`（`by` / `heatby`）同样只改分组态按钮数。
+  `b82` / `b83` / `b95` 三处历史夹具时序抖动补了
+  `waitForFunction` 等元素出现（断言数值与口径不变），
+  不把抖动说成产品失败。
+- 真实页面护栏用 `data-view-options` / `data-values` / `data-view` /
+  `data-count` / `data-search` / `data-sort` 等状态属性判定，
+  并配合截图肉眼复核，不靠截图猜交互状态。
+  真实 Single 折线的数值刻度与 Grafana 截图的刻度不同
+  （采集时段与数据窗口不同），对标的是**图表语义与交互口径**，
+  不把数值不一致说成一致。面板标题沿用 `By label` 的维度名
+  （`server_address (2)`），Grafana 用指标名
+  （`http_server_request_body_size_bucket (2)`），这是有意保留的
+  文案差异，不伪装成逐字一致。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存始终 0B；
+minikube 镜像 0B；正向（3 次）、扰动、恢复构建后的 5 次 prune
+分别回收构建缓存 5.676GB 与 3.353GB × 4。
+Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只做**分组视图的 View Single 与视图切换时的筛选状态保持**：
+  Grafana 的 `Outlying series` 智能排序、`Feedback`、
+  trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next`
+  都**没有**做，不伪装成已对标。
+- `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
+  bucket 口径与 percentiles 单选、原生 label 相关性排序仍明确未做。

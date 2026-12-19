@@ -78,7 +78,10 @@ export default function MetricsPage() {
   // Select 后的维度下钻也落在 URL：指标 / 按哪个 label 分组 / 布局可分享、可回退
   const breakdownMetric = searchParams.get('breakdown') ?? '';
   const breakdownBy = searchParams.get('byLabel') ?? 'all';
-  const breakdownLayout: 'grid' | 'rows' = searchParams.get('bdLayout') === 'rows' ? 'rows' : 'grid';
+  const breakdownLayout: 'grid' | 'rows' | 'single' = (() => {
+    const v = searchParams.get('bdLayout');
+    return v === 'rows' || v === 'single' ? v : 'grid';
+  })();
   // 点维度取值时的算子：包含（默认）或排除；同样落在 URL 上，分享链接能还原交互口径
   const breakdownOp: '=' | '!=' = searchParams.get('bdOp') === 'exclude' ? '!=' : '=';
   /** 直方图 Breakdown 顶图口径与 Grafana 单选组一致：heatmap 默认，percentiles 显式写回 URL */
@@ -183,7 +186,9 @@ export default function MetricsPage() {
   }, [patch]);
   const changeBreakdownBy = useCallback((value: string) =>
     patch({ byLabel: value === 'all' ? null : value, bdSearch: null, bdSort: null }), [patch]);
-  const changeBreakdownLayout = useCallback((value: 'grid' | 'rows') =>
+  const changeBreakdownLayout = useCallback((value: 'grid' | 'rows' | 'single') =>
+    // Single 隐藏 Search / Sort by，但保留 URL 里的搜索与排序：切回 Grid/Rows
+    // 时 Grafana 会还原被过滤的多面板视图，不在切视图时悄悄丢掉筛选状态。
     patch({ bdLayout: value === 'grid' ? null : value }), [patch]);
   const changeBreakdownOp = useCallback((value: '=' | '!=') =>
     patch({ bdOp: value === '=' ? null : 'exclude' }), [patch]);
