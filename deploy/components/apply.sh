@@ -7,6 +7,8 @@ kubectl apply -f "$HERE/kafka.yaml"
 kubectl rollout status deployment/kafka --timeout=180s
 kubectl delete job kafka-topics --ignore-not-found=true --wait=true
 kubectl apply -f "$HERE/kafka-topics.yaml"
+# topic 必须先按预期分区数建好，再启动组件；否则 exporter 会抢先自动建 1 分区 topic。
+kubectl wait --for=condition=complete job/kafka-topics --timeout=180s
 for f in collector writer query-api console ingress; do
   kubectl apply -f "$HERE/$f.yaml"
 done

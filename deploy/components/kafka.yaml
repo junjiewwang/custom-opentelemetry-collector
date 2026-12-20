@@ -36,6 +36,10 @@ spec:
               value: ""
             - name: KAFKA_LOG_RETENTION_HOURS
               value: "24"
+            # 只由 kafka-topics Job 按 3 分区显式创建；关闭自动建 topic，
+            # 避免 exporter 抢先建出 1 分区 topic，导致 writer 无法横向扩展。
+            - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
+              value: "false"
           ports:
             - { name: plaintext, containerPort: 9092, protocol: TCP }
             - { name: controller, containerPort: 9093, protocol: TCP }

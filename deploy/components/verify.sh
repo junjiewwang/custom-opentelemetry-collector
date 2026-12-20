@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# 四组件拓扑可复现验收：分区、消费组、真实 OTLP 链路、API 口径、静态资源字节、WebSocket
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+KEY=$(python3 -I -c "import re;print(re.search(r'keys:\s*\[\s*\"([^\"]+)\"',open('config/build/config.yaml').read()).group(1))")
+TOK=$(python3 -I -c "print(open('config/build/config.yaml').read().split(chr(10))[1043].split('\"')[1])")
+PASS=0; FAIL=0
+ck(){ if [ "$1" = "$2" ]; then echo "PASS $3"; PASS=$((PASS+1)); else echo "FAIL $3 got=$1 want=$2"; FAIL=$((FAIL+1)); fi; }
+KT="/opt/kafka/bin/kafka-topics.sh"
+KC="/opt/kafka/bin/kafka-consumer-groups.sh"
+
+echo "=== pod / ingress ==="
+BAD=$(kubectl get pods -l app.kubernetes.io/part-of=otel-four-components --no-headers 2>/dev/null | awk '$2!="1/1" && $3!="Completed" {print $1}')
+ck "$BAD" "" "四组件与 Kafka pod 全部 Ready"
+ck "$(kubectl get ingress otel-four-components -o jsonpath='{.spec.rules[0].host}')" "split.local" "Ingress host"
+
+echo "=== topic 分区 ==="
+for t in otel-traces otel-metrics otel-logs; do
+  P=$(kubectl exec deploy/kafka -- $KT --bootstrap-server localhost:9092 --describe --topic "$t" 2>/dev/null | grep -c 'Partition:')
+  ck "$P" 3 "topic $t 为 3 分区"
+done
+MEMBERS=$(kubectl exec deploy/kafka -- $KC --bootstrap-server localhost:9092 --describe --group otel-writer 2>/dev/null | awk 'NR>1 && $5!="" {n++} END{print n+0}')
+[ "$MEMBERS" -ge 3 ] && ck 1 1 "otel-writer 消费组至少覆盖 3 个分区（成员行=$MEMBERS）" || ck 0 1 "otel-writer 消费组至少覆盖 3 个分区（成员行=$MEMBERS）"
+
+echo "=== 静态资源与 API 口径 ==="
+DIST="$ROOT/extension/adminext/webui-react/dist"
+EQUAL=1
+for f in $(ls "$DIST/assets"); do
+  A=$(sha256sum "$DIST/assets/$f" | cut -d' ' -f1)
+  B=$(curl -s "http://split.local/ui/assets/$f" | sha256sum | cut -d' ' -f1)
+  [ "$A" = "$B" ] || EQUAL=0
+done
+ck "$EQUAL" 1 "16 个静态资源经 console 与本地 dist 字节相等"
+ck "$(curl -s http://split.local/ui/ | sha256sum | cut -d' ' -f1)" "$(sha256sum "$DIST/index.html" | cut -d' ' -f1)" "/ui/ 入口字节相等"
+for p in "/health" "/api/v2/tempo/api/echo" "/api/v2/auth/me"; do
+  A=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $KEY" "http://collector.local$p")
+  B=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $KEY" "http://split.local$p")
+  ck "$B" "$A" "API 口径一致 $p"
+done
+ck "$(curl -s -o /dev/null -w '%{http_code}' http://split.local/api/v2/auth/me)" 401 "无 key 仍 401"
+
+echo "=== 真实 OTLP → Kafka → writer → query-api ==="
+M="split-verify-$(date +%s)"
+python3 -I - "$M" <<'PY'
+import json,sys,time
+m=sys.argv[1]; ns=int(time.time()*1e9); res=[{"key":"service.name","value":{"stringValue":m}}]
+traces={"resourceSpans":[{"resource":{"attributes":res},"scopeSpans":[{"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"0123456789abcdef","name":"verify-span","kind":1,"startTimeUnixNano":str(ns-1000000000),"endTimeUnixNano":str(ns)}]}]}]}
+for k,v in [('traces',traces)]: open('/tmp/b162-verify-'+k+'.json','w').write(json.dumps(v))
+PY
+C=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" --data-binary @/tmp/b162-verify-traces.json http://split.local/v1/traces)
+ck "$C" 200 "OTLP /v1/traces 返回 200"
+HIT=0
+for i in $(seq 1 10); do
+  NOW=$(date +%s); START=$((NOW-3600))
+  curl -s -H "X-API-Key: $KEY" "http://split.local/api/v2/tempo/api/search?tags=service.name%3D$M&start=$START&end=$NOW&limit=5" | grep -q "$M" && { HIT=1; break; }
+  sleep 3
+done
+ck "$HIT" 1 "Tempo 兼容 API 查到真实 marker"
+
+echo "=== WebSocket 反代 ==="
+WST=$(curl -s -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' -d '{"purpose":"arthas_terminal"}' http://split.local/api/v2/auth/ws-token | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("token",""))')
+WS=$(curl -s -o /dev/null -w '%{http_code}' --include --max-time 8 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://split.local/api/v2/arthas/ws?token=$WST")
+ck "$WS" 101 "console 反代 WebSocket 101"
+echo "VERIFY_SUMMARY pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]

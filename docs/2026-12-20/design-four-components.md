@@ -60,7 +60,7 @@ graph LR
 ### 实施进展
 
 - [x] 从 `main` 新建 `feat/four-components` 分支；`go build ./...`、
-      `go test ./...`（41 个包 ok、0 FAIL）与 `collector.local` 基线记录。
+      `go test ./...`（42 个包 ok、0 FAIL）与 `collector.local` 基线记录。
 - [x] 引入官方 `kafkaexporter`/`kafkareceiver` v0.120.0，注册到共享 factory；
       all-in-one 的 `cmd/customcol` 改用 `internal/components.Run`。
 - [x] 4 个独立二进制 + WebUI 开关 + console 反向代理（含 Go 单测）。
@@ -72,16 +72,21 @@ graph LR
       Tempo/PromQL/LogQL/v2 API 均查到唯一 marker。
 - [x] 干净全量 Playwright（split.local 与 collector.local）、
       负向验证、最终验收记录。
+- [x] 关闭 Kafka 自动建 topic、apply 顺序改为「Job 完成再起组件」，
+      三 topic 均为 3 分区；新增可复现 `deploy/components/verify.sh`
+      并验证 writer 扩到 2 副本时分区在两个 pod 间分配。
 
 ### 验收记录
 
 | 项 | 结果 |
 | --- | --- |
-| Go 静态检查 | `go test ./...` 41 包 ok / 0 FAIL；`go build ./...`；`npx tsc --noEmit`；`git diff --check`；关键字扫描 0 命中 |
+| Go 静态检查 | `go test ./...` 42 包 ok / 0 FAIL；`go build ./...`；`npx tsc --noEmit`；`git diff --check`；关键字扫描 0 命中 |
 | 镜像 | 一次 `make MINIKUBE=1 docker-build`；镜像内 5 个二进制（`collector`/`writer`/`query-api`/`console`/`custom-otlp-collector`） |
 | 配置 | 3 份角色 `validate` 通过；渲染无 `[[`/`<no value>` 残留；all-in-one `config/build/config.yaml` 未改 |
 | Pod/Ingress | kafka、otel-collector、otel-writer、query-api、console 均 1/1 Running；`split.local`、`collector.local` 均指向 192.168.58.2 |
-| Kafka 边界 | `otel-traces`/`otel-metrics`/`otel-logs` topic 存在；`otel-writer` 消费组三分区 LAG=0；writer 日志无 Kafka 解码错误 |
+| Kafka 边界 | 三 topic 各 3 分区（`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false` + topic Job 先完成）；`otel-writer` 消费组三分区 LAG=0；writer 日志无 Kafka 解码错误 |
+| 可复现验收 | `deploy/components/verify.sh` **15/15**：pod/Ingress、分区数、消费组覆盖、16 个资源与 `/ui/` 字节、API 口径、真实 OTLP→Tempo marker、WebSocket 101；在 writer=1、writer=2、恢复 1 三种状态各跑一次均 15/15 |
+| writer 横向扩展 | `kubectl scale deploy/otel-writer --replicas=2` 后消费组 9 条分区分配横跨 2 个 pod IP、LAG=0，真实 marker 仍经完整链路可查 |
 | API 口径 | `/health`、Tempo echo、PromQL `up`、Loki labels、`auth/me`、`/ui/`、`/mcp` 状态码一致；无 key 时两拓扑均 401；`/ui/` 与 16 个 `dist/assets` 在两拓扑与本地 dist sha256 全等 |
 | 真实链路 | 带有效 token 的 OTLP JSON 三信号经 `split.local/v1/*` 返回 200；`split.local` 上 Tempo tags/TraceQL、PromQL instant/range、LogQL range、`/api/v2/observability/traces` 全部查到 `split-verify-…` marker |
 | 真实浏览器 | `VERIFY_BASE_URL=http://split.local npm run test:e2e` **307 passed（0 failed，18.4m）**；`VERIFY_BASE_URL=http://collector.local npm run test:e2e` 同为 **307 passed（18.4m）**，all-in-one 零回归；Chrome 打开 `/ui/metrics` 得 3 张真实数据面板、pageerror 0，截图 `grafana-shots/b162-split-metrics.png` 与 `b162-allinone-metrics.png`；`/ui/` 与 16 个资源在两拓扑字节全等 |
@@ -103,12 +108,18 @@ graph LR
   形成 Service endpoint 与就绪探针的循环依赖而 CrashLoop；
   改成本节点 `1@localhost:9093`、探针用绝对路径后 1/1 Ready。
   ConfigMap 名称与 topic Job 的 PATH 也按真实报错修正。
+- 首版 topic 只有 1 分区：exporter 在 topic Job 之前自动建了 topic，
+  `--create --if-not-exists --partitions 3` 对已有 topic 不生效。
+  改为关闭 `KAFKA_AUTO_CREATE_TOPICS_ENABLE`、apply 顺序加
+  `kubectl wait --for=condition=complete job/kafka-topics`，重建后
+  三 topic 各 3 分区，writer=2 时分区确实分到两个 pod。
 
 ### 遗留问题
 
-- Kafka 是单副本 KRaft + `emptyDir`，仅用于组件化验证，不是生产高可用方案；
-  topic 因 exporter 自动创建先于 Job 而只有 1 个分区（Job 的
-  `--partitions 3` 对已存在 topic 不生效），如实记录。
+- Kafka 是单副本 KRaft + `emptyDir`，仅用于组件化验证，不是生产高可用方案。
+  首版因 exporter 抢先自动建 topic 得到 1 分区；现已关闭自动建 topic、
+  让 `apply.sh` 等 topic Job 完成后再起组件，真实 `--describe` 为 3 分区，
+  并在工具自查里如实记录这次修正。
 - 验证期间 all-in-one 与 query-api **同时**运行 lifecycle scheduler /
   rollup（都指向同一外部存储）；正式上线只应保留一个属主，需要按部署形态
   选择，当前两者靠 Redis 分布式协调，未观察到冲突但明确不作为生产拓扑推荐。
