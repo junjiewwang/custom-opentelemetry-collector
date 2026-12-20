@@ -518,17 +518,29 @@ func (r *MetricReader) exportSeries(ctx context.Context, selector string, start,
 	return series, nil
 }
 
-// ListMetricNames returns metric names, optionally filtered by AppID and
-// excluding VM's own vm_* namespace.
+// ListMetricNames returns global metric names, excluding VM's own vm_* namespace.
 func (r *MetricReader) ListMetricNames(ctx context.Context, timeRange observabilitystorageext.TimeRange) ([]string, error) {
+	return r.listMetricNamesForSelector(ctx, "", timeRange)
+}
+
+// ListMetricNamesForApp narrows the __name__ label-values query to one app via
+// VM's native match[] selector, so each application sees only the metrics it
+// actually owns. Tenant isolation is kept by the same selector. This is an
+// optional capability used by the V2 names endpoint; QueryRange / Tempo paths
+// are untouched.
+func (r *MetricReader) ListMetricNamesForApp(ctx context.Context, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error) {
+	return r.listMetricNamesForSelector(ctx, strings.TrimSpace(appID), timeRange)
+}
+
+func (r *MetricReader) listMetricNamesForSelector(ctx context.Context, appID string, timeRange observabilitystorageext.TimeRange) ([]string, error) {
 	tenantID := tenantctx.TenantIDFromContext(ctx)
 	client, err := r.clientForTenant(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	match := []string{}
-	if tenantID != "" {
-		match = []string{buildSelector("", "", tenantID, "", nil, nil, nil, nil)}
+	var match []string
+	if appID != "" || tenantID != "" {
+		match = []string{buildSelector("", appID, tenantID, "", nil, nil, nil, nil)}
 	}
 	if timeRange.Start.IsZero() {
 		timeRange.Start = time.Now().Add(-24 * time.Hour)

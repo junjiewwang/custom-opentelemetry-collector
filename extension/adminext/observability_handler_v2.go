@@ -280,8 +280,11 @@ func (h *obsV2Handlers) handleMetricQueryRangeV2(w http.ResponseWriter, r *http.
 	h.writeJSON(w, http.StatusOK, result)
 }
 
-// handleMetricNamesV2 returns all available metric names.
-// GET /api/v2/observability/metrics/names?start=xxx&end=xxx
+// handleMetricNamesV2 returns metric names available in the time range.
+// When app_id is supplied and the reader supports the optional app-scoped
+// capability, the list is narrowed to that application's own metrics so the
+// Metrics page FROM picker does not show the same global names for every app.
+// GET /api/v2/observability/metrics/names?start=xxx&end=xxx&app_id=xxx
 func (h *obsV2Handlers) handleMetricNamesV2(w http.ResponseWriter, r *http.Request) {
 	if h.metricReader == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Metric reader not available")
@@ -289,7 +292,15 @@ func (h *obsV2Handlers) handleMetricNamesV2(w http.ResponseWriter, r *http.Reque
 	}
 
 	timeRange := parseTimeRange(r)
-	names, err := h.metricReader.ListMetricNames(r.Context(), timeRange)
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	scoped, appScoped := h.metricReader.(appScopedMetricNamesReader)
+	var names []string
+	var err error
+	if appScoped && appID != "" {
+		names, err = scoped.ListMetricNamesForApp(r.Context(), timeRange, appID)
+	} else {
+		names, err = h.metricReader.ListMetricNames(r.Context(), timeRange)
+	}
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return

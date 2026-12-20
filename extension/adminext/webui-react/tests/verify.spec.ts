@@ -2973,6 +2973,9 @@ test('遗漏处一致性：App 抽屉、窄屏页头与预览卡失败态', asyn
   await page.setViewportSize({ width: 1600, height: 1000 });
   let previewFail = true;
   let calls = 0;
+  // FROM 名单现在按 app_id 隔离；给这个夹具应用一份候选，预览卡才有失态可断言。
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
   await page.route('**/api/v2/observability/metrics/query_range**', route => {
     calls += 1;
     if (previewFail) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"vm down"}' });
@@ -13703,6 +13706,79 @@ test('Metrics Breakdown 分组 Outlying series 本地偏离度排序', async ({ 
       await sort.selectOption('name');
       await expect(page).not.toHaveURL(/bdSort=/);
       expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/**
+ * FROM 名单按 Application 隔离：names 请求带 app_id + 时间范围，
+ * 切 App 后重新取该 App 的指标名单，不复用全局名单。
+ */
+test('Metrics Query FROM 名单按 Application 隔离', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const namesByApp: Record<string, string[]> = {
+    'app-a': ['app_a_only', 'shared_metric'],
+    'app-b': ['app_b_only', 'shared_metric'],
+    'app-empty': [],
+  };
+  const namesRequests: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"},{"id":"app-b","name":"应用 B"},{"id":"app-empty","name":"空应用"}],"total":3}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["app_id","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["customcol"]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => {
+    const u = new URL(route.request().url());
+    namesRequests.push(u.search);
+    const app = u.searchParams.get('app_id') ?? '';
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: app ? (namesByApp[app] ?? []) : ['global_metric'] }) });
+  });
+  await page.route('**/api/v2/observability/metrics/query_range**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[]}' }));
+  const scope = page.locator('[data-slot="metric-query-app-scope"]');
+  const input = page.locator('[data-slot="metric-name-combobox"] input');
+  const options = () => page.locator('[data-slot="metric-name-option"]').allTextContents();
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    // 每轮从单选框默认项开始，避免上一轮选中的应用通过 localStorage 带入。
+    await page.addInitScript(() => localStorage.setItem('otel_admin_selected_app_id', 'app-a'));
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      namesRequests.length = 0;
+      await page.goto('/ui/metrics?tab=query');
+      await expect(scope).toHaveAttribute('data-app-id', 'app-a', { timeout: 15_000 });
+      await expect(scope).toHaveAttribute('data-loading', 'false');
+      await expect(scope).toContainText('FROM 名单按应用「应用 A」隔离 · 2 个指标');
+      expect(namesRequests.some(q => q.includes('app_id=app-a') && q.includes('start=') && q.includes('end='))).toBe(true);
+      expect(namesRequests.some(q => !q.includes('app_id='))).toBe(false);
+      await input.fill('');
+      expect(await options()).toEqual(['app_a_only', 'shared_metric']);
+
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-b');
+      await expect(page).toHaveURL(/app_id=app-b/);
+      await expect(scope).toHaveAttribute('data-app-id', 'app-b');
+      await expect(scope).toContainText('FROM 名单按应用「应用 B」隔离 · 2 个指标');
+      expect(namesRequests.filter(q => q.includes('app_id=app-b')).length).toBeGreaterThanOrEqual(1);
+      await input.fill('');
+      expect(await options()).toEqual(['app_b_only', 'shared_metric']);
+
+      // 没有指标数据的 Application 给可操作空态，不回退到全局名单。
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-empty');
+      await expect(scope).toHaveAttribute('data-app-id', 'app-empty');
+      await expect(scope).toContainText('在当前时间范围没有指标数据');
+      await input.fill('anything');
+      await expect(page.locator('[data-slot="metric-name-no-results"]')).toBeVisible();
+
+      await page.reload();
+      await expect(scope).toHaveAttribute('data-app-id', 'app-empty', { timeout: 15_000 });
+      await expect(page.locator('[data-slot="app-filter-select"]')).toHaveValue('app-empty');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }

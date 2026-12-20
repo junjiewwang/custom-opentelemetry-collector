@@ -59,7 +59,7 @@ export default function MetricsPage() {
   // -- Tab & Time Range --------------------------------------------------
   const [activeTab, setActiveTab] = useState<TabType>(
     urlTab === 'query' ? 'query' : urlTab === 'browser' ? 'browser' : 'dashboard');
-  const { timeRange, setTimeRange, getParams } = useTimeRange(
+  const { timeRange, setTimeRange, getParams, params } = useTimeRange(
     searchParams.get(DRILLDOWN.range) || '1h',
   );
   /** 与 Traces/Logs 一致：时间范围写回 URL，刷新后不退化。 */
@@ -156,7 +156,10 @@ export default function MetricsPage() {
     patch({ browserLayout: value === 'grid' ? null : value });
   }, [patch]);
   // -- Backend Availability ----------------------------------------------
-  const { available, metricNames, labelNames, error: availabilityError, retry: retryAvailability } = useMetricAvailability();
+  // FROM 名单按当前 Application + 时间范围取，切 App 时竞态由 hook 内部序号保护。
+  const { available, metricNames, metricNamesAppId, namesLoading, labelNames,
+    error: availabilityError, retry: retryAvailability } =
+    useMetricAvailability(appId, params);
 
   // -- Metric Query ------------------------------------------------------
   const commitQuery = useCallback((query: CommittedQuery) => {
@@ -486,7 +489,8 @@ export default function MetricsPage() {
           {/* 顶部查询栏：query 视图的查询构造器整条常驻 */}
           {activeTab === 'query' && (
             <div className="mb-6 [@media(max-height:940px)]:mb-4" data-slot="metric-query-bar">
-              <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore} />
+              <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore}
+                appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '', namesAppId: metricNamesAppId, loading: namesLoading }} />
             </div>
           )}
 

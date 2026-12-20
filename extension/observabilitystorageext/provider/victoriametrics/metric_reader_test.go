@@ -186,6 +186,35 @@ func TestListMetricNames_FiltersVMPrefix(t *testing.T) {
 	assert.Equal(t, []string{"another", "my_metric"}, names)
 }
 
+func TestListMetricNamesForApp_UsesAppSelector(t *testing.T) {
+	c, calls := newFakeVM(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"status":"success","data":["vm_rows","app_metric","legacy.dotted","another"]}`)
+	})
+	rd := newTestReader(c)
+	names, err := rd.ListMetricNamesForApp(context.Background(), observabilitystorageext.TimeRange{
+		Start: time.Now().Add(-time.Hour), End: time.Now(),
+	}, "app-a")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"another", "app_metric"}, names)
+	require.Len(t, *calls, 1)
+	assert.Contains(t, (*calls)[0], "/api/v1/label/__name__/values")
+	assert.Contains(t, (*calls)[0], "app_id")
+	assert.Contains(t, (*calls)[0], "app-a")
+}
+
+func TestListMetricNamesForApp_EmptyAppIDKeepsGlobalSelector(t *testing.T) {
+	c, calls := newFakeVM(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"status":"success","data":["my_metric"]}`)
+	})
+	rd := newTestReader(c)
+	_, err := rd.ListMetricNamesForApp(context.Background(), observabilitystorageext.TimeRange{
+		Start: time.Now().Add(-time.Hour), End: time.Now(),
+	}, "  ")
+	require.NoError(t, err)
+	require.Len(t, *calls, 1)
+	assert.NotContains(t, (*calls)[0], "app_id")
+}
+
 // ── ListMetricTypes (VM native metadata + histogram expansion) ──────────────
 
 func TestListMetricTypes_FromVMMetadata(t *testing.T) {

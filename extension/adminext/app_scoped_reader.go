@@ -19,3 +19,13 @@ type appScopedTraceReader interface {
 	GetOperationsForApp(ctx context.Context, service string, timeRange observabilitystorageext.TimeRange, appID string) ([]observabilitystorageext.Operation, error)
 	GetTagValuesForApp(ctx context.Context, tagKey string, timeRange observabilitystorageext.TimeRange, scope string, filterTags map[string]string, appID string) ([]string, error)
 }
+
+// appScopedMetricNamesReader is an optional capability of the metric reader.
+// The V2 metric-names endpoint uses it when app_id is supplied so the Metrics
+// page FROM candidate list is isolated per application. Readers without the
+// capability keep their global ListMetricNames result; the MetricReader
+// interface, query_range / query semantics and Tempo compatibility layer stay
+// untouched.
+type appScopedMetricNamesReader interface {
+	ListMetricNamesForApp(ctx context.Context, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error)
+}

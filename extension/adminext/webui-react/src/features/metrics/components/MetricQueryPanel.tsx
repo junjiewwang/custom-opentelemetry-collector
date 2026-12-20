@@ -36,6 +36,8 @@ interface MetricQueryPanelProps {
   metricNames: string[];
   labelNames: string[];
   explore: ExploreOptions;
+  /** 当前 FROM 名单所属 Application；缺省时保持旧行为，不显示隔离说明 */
+  appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean };
 }
 
 const EXAMPLE_METRICS = [
@@ -46,7 +48,7 @@ const EXAMPLE_METRICS = [
   { label: 'Goroutines', metric: 'go_goroutines' },
 ];
 
-export default function MetricQueryPanel({ query, metricNames, labelNames, explore }: MetricQueryPanelProps) {
+export default function MetricQueryPanel({ query, metricNames, labelNames, explore, appScope }: MetricQueryPanelProps) {
   const {
     metricInput, setMetricInput,
     serviceFilter, setServiceFilter,
@@ -186,6 +188,17 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
             readOnly={loading}
             aria-disabled={loading || undefined}
           />
+          {appScope && (
+            <p className="mt-1 text-[11px] leading-4 text-ink-muted [@media(max-height:940px)]:mt-0 [@media(max-height:940px)]:leading-[13px]"
+              role="status" data-slot="metric-query-app-scope"
+              data-app-id={appScope.namesAppId} data-loading={appScope.loading ? 'true' : 'false'}>
+              {appScope.loading || !appScope.appId || appScope.namesAppId !== appScope.appId
+                ? '正在按当前应用加载指标名单…'
+                : metricNames.length > 0
+                  ? `FROM 名单按应用「${appScope.appName || appScope.appId}」隔离 · ${metricNames.length} 个指标`
+                  : `应用「${appScope.appName || appScope.appId}」在当前时间范围没有指标数据，可切换时间范围或应用`}
+            </p>
+          )}
         </div>
 
         <div className="w-full sm:w-36" data-slot="metric-query-select">

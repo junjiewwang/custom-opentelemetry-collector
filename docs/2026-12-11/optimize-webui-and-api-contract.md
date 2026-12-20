@@ -14717,3 +14717,172 @@ Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
   Dashboard 面板网格的 bucket 口径、原生 label 相关性排序、
   trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next`
   仍明确未做。
+
+## 第一百五十五批：Metrics FROM 名单按 Application 隔离
+
+### 起因
+
+用户问「Metrics 页面的 From 指标为啥没有按照 Application 相互隔离独立，
+每个 Application 显示的都是一样的」。先用真实 Ingress 把现象抓实：
+
+- 对 `test003` / `collector-self` / 第三个 app / 不带 `app_id`
+  请求 `/api/v2/observability/metrics/names`，响应 sha256 都是
+  `a934d37f…`（169 个全局名字）；`labels` 也是同一份（71 个）。
+  但 `query_range?metric=...&app_id=…` 的数据本身已按 app 隔离：
+  只有 `collector-self` 有 `otelcol_processor_incoming_items` 序列。
+- 代码口径：`useMetricAvailability()` 一次性调
+  `apiClient.getMetricNames()`（不带 `app_id`、不依赖 app 选择），
+  `MetricQueryPanel` 的 `FROM` combobox 直接吃这份全局名单；
+  后端 `handleMetricNamesV2` 只按时间范围调
+  `metricReader.ListMetricNames(ctx, timeRange)`，没有 app 维度。
+- 项目里已有 `appScopedTraceReader` 的**可选能力**模式
+  （`extension/adminext/app_scoped_reader.go`）：候选值端点在带
+  `app_id` 时用能力接口，否则保持全局结果，不需要改公共 reader 接口。
+  本批按同一模式给指标名单加隔离，不动 Tempo 兼容端点与
+  `query_range` 语义。
+
+### 改动
+
+- 后端可选能力 `appScopedMetricNamesReader`（新增在
+  `app_scoped_reader.go`）：`ListMetricNamesForApp(ctx, timeRange, appID)`。
+  `handleMetricNamesV2` 在 `app_id` 存在且 reader 实现该能力时调用它，
+  否则沿用 `ListMetricNames` 全局结果；响应形状 `{"data":[...]}` 不变。
+- `extension/observabilitystorageext/provider/victoriametrics/metric_reader.go`：
+  实现 `ListMetricNamesForApp`，用 VM 原生
+  `/api/v1/label/__name__/values?match[]={app_id="...",tenant_id="..."}`
+  按 app 取 `__name__` 值；与 `ListMetricNames` 共用
+  `listMetricNamesForSelector`，同样过滤 `vm_*` 自监控与历史点号名，
+  租户隔离条件保留在同一 selector。其它 provider 没有该能力时保持全局名单，
+  如实记录，不改 `MetricReader` 接口、`QueryRange` 或 Tempo 路径。
+- 前端：`apiClient.getMetricNames(start, end, appId?)` 增列 `app_id`；
+  `useMetricAvailability(appId, params)` 按 app + 页面时间范围重新加载名单，
+  用独立 `namesSeq` 防止切 App 时旧响应覆盖新名单，且应用未解析出来时
+  **不发全局名单请求**；`MetricsPage` 传入 `appId` 与 `params`，并把
+  `appScope` 交给 `MetricQueryPanel`。
+- `MetricQueryPanel` 在 `FROM` 下补 `metric-query-app-scope` 状态：
+  「FROM 名单按应用「X」隔离 · N 个指标」；加载中/应用未就绪给加载文案；
+  该 app 在当前时间窗没有指标时给「切换时间范围或应用」的可操作空态，
+  不悄悄回退到全局名单。
+- Go 单测：新增 `metric_app_names_test.go` 覆盖
+  「带 app_id 走能力接口且不同 app 拿到不同名单」「无 app_id 走全局」
+  「reader 无能力时保守回退」「能力报错如实 500」；
+  VM provider 新增 `ListMetricNamesForApp` 用例验证 `match[]` 带
+  `app_id`、过滤规则与空 app_id 不发 selector。
+- 1 个新 Playwright 用例覆盖深浅 × 390/1600 的
+  `names` 请求参数、两 app 候选隔离、空应用空态、刷新还原与 AA；
+  自建护栏 `/tmp/b160-verify.mjs` 覆盖 4 模式 × 深浅 × 390/1600 =
+  16 态的名单请求、隔离文案、候选互不混用、App 单选与 AA/几何，
+  以及切 App 与空应用的交互写回。
+
+### 验证证据
+
+- 真实 Ingress API（部署后）：`names?app_id=...&start&end` 对
+  `collector-self` 返回 50 个指标（`fa3a4425…`）、`test003` 返回
+  47 个（`f1de6bd…`）、第三个 app 返回 0 个、不带 `app_id` 仍是
+  169 个全局名字（`4f192792…`）；真实页面护栏
+  `/tmp/b160-verify-real.mjs` **20/20**（4 视口/主题 × 5 项）：
+  默认 App、切 App、刷新还原都发对应 `app_id` 的 names 请求，
+  `FROM` 下拉候选项逐项属于该 app 的 API 名单，
+  截图 `grafana-shots/b160-real-app-scope.png` 肉眼复核
+  （test003 的 `active_requests` / `connection_pool_*` / `demo_batch_primary`
+  与 collector-self 的 `http_server_*` 不再混在一起）。
+- - 定向 3 例 **3 passed**、干净全量 `npm run test:e2e`
+  **305 passed（0 failed，18.0m）**；自建护栏 `/tmp/b160-verify.mjs`
+  **88/88**，真实页面护栏 **20/20**。
+- 83 个护栏（82 个既有 + 本批）在正向构建上串行跑完：
+  首轮 `82 green / 1 red、9896/9916 项检查`，唯一红是既有护栏
+  `b141` 统计全页 `[role="status"]` 数量（新增隔离说明让计数
+  从 2/4 变 3/5）；按新语义更新为 3/5 后单独连跑 3 次均
+  **96/96**，其余断言不变。恢复后无并发整轮护栏结果记在
+  「负向验证」的恢复记录里。
+- Go 测试（`adminext` / `observabilitystorageext`）16 个包 0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 最终正向部署字节：入口 HTML `666c00d2…`、入口
+  `index-CYY7IYY1.js` `595b34d7…`、`index-hvsvmtdC.css`
+  `ffb857b6…`、懒块 `MetricsPage-CitS7QO9.js` `a333cfca…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 7 个产品文件（3 个 Go + 4 个前端）后用
+`git show HEAD:<path>` 精确退回 154 批实现（保留新 Go 单测、
+新用例与更新后的既有夹具/护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `4d31b052…`、入口 `index-Z14SpKah.js`
+  `13c506ba…`、懒块 `MetricsPage-ClFgawjZ.js` `6a2e23f5…`，
+  与 154 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等；与本批正向入口 `666c00d2…` 及资源哈希均不同。
+  真实 API 上 `names?app_id=collector-self` 与
+  `names?app_id=test003` 都返回 169 个全局名字
+  （同一 hash `4f192792…`），隔离能力确实被退回。
+- 154/153/152/151/150/149 批护栏 `b159` **132/132**、
+  `b158` **156/156**、`b157` **132/132**、`b156` **84/84**、
+  `b155` **80/80**、`b154` **140/140** 在扰动版复跑全绿，
+  说明扰动版确实是 154 批实现，没有混入本批隔离。
+- 本批护栏 `b160` 在扰动版 **32/88（56 FAIL，有完整 SUMMARY）**：
+  16 态的 `metric-query-app-scope` 状态与文案、
+  names 请求 `app_id`/时间范围、候选项互不混用、
+  切 App 与空应用交互全部红；扰动版 `FROM` 下拉出现
+  `global_metric`，正是「每个 Application 显示都一样」的旧现象。
+- 定向 e2e **1 failed**：新增
+  「Metrics Query FROM 名单按 Application 隔离」在
+  `toHaveAttribute('data-app-id', 'app-a')` 处失败。
+  真实页面护栏在扰动版等待 `metric-query-app-scope` 直接超时
+  （元素不存在），如实记为 TimeoutError，不写成通过。
+- 恢复后严格重建/重新部署，入口 HTML `666c00d2…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同，
+  Ingress 200；恢复后干净全量 e2e **305 passed**、定向 1 例
+  **1 passed**、本批护栏 `b160` **88/88**、154/153/152/151/150 批护栏
+  **132/132 / 156/156 / 132/132 / 84/84**、真实页面护栏 **20/20**、
+  83 个护栏无并发整轮 **0 RED / 9916 项检查全绿**、
+  Go 测试 16 包 0 FAIL、`go build ./...` / `tsc` /
+  `git diff --check` / 关键词扫描全通过。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 本批有 **3 次正向构建/部署**：第一版 `ebdfc2e3…` 打通后端能力
+  与第一版前端；第二版 `5cc64429…` 修了「应用未解析出来时仍发一次
+  全局 names 请求」（真实浏览器抓到首屏两次请求、一次无 `app_id`）；
+  第三版 `666c00d2…` 修了矮视口布局回归与既有用例夹具。
+- 首个干净全量 e2e 是 **303 passed / 2 failed**，两处都如实查清：
+  ①「矮视口 Metric Query 结果可达」断言查询卡 ≤260px，
+  新加的隔离说明把高度撑成 264px，属于真实布局回归，
+  用 `[@media(max-height:940px)]` 收紧 margin/行高修好
+  （定向复跑 `3 passed`，没有放宽断言）；
+  ②「预览卡失败态」用例依赖真实全局名单才有卡片可失败，
+  隔离后夹具应用没有指标名，按新语义给该用例补一条
+  `names` 夹具，不是把失败断言改掉。
+- 真实页面护栏首版 14/20：`FROM` 输入框被默认查询填了
+  `go_goroutines`，展开下拉只按这个子串过滤，看不到全部候选；
+  探针改为先清空输入再逐项比对 API 名单后 20/20，
+  属于夹具口径修正。护栏 `b160` 首版 76/88 同理修正了
+  「`useAppFilter` 会把 app_id 写回 URL」和空应用无候选弹层
+  的口径，产品断言不变。
+- 护栏/真实页面护栏用 `data-app-id` / `data-loading`、
+  names 请求查询串、`metric-name-option` 文本逐项判定，
+  并配合截图复核，不靠截图猜隔离状态。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存始终 0B；
+minikube 镜像 0B，正向（3 次）、扰动、恢复构建后的 5 次 prune
+分别回收构建缓存 5.68GB 与 3.356GB × 4。
+Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只隔离 **FROM 的 `metricNames` 名单**：`GROUP BY` 用的
+  `labelNames`、`labels/{key}/values` 仍是全局候选，
+  没有实现 Grafana 的 label 值相关性排序，不伪装成已对标；
+  `appScopedMetricNamesReader` 目前由 VictoriaMetrics provider 实现，
+  ES / PostgreSQL 等没有该能力的 reader 会保持全局名单。
+- 默认 `Outlying series`、Dashboard 抽屉式面板编辑与自定义 Legend、
+  `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
+  trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做。

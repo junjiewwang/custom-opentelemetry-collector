@@ -595,11 +595,12 @@ class ApiClient {
     return this.request<MetricRangeResult>('GET', `/observability/metrics/query_range?${query.toString()}`);
   }
 
-  /** 获取所有 metric 名称（支持时间范围） */
-  getMetricNames(start?: number, end?: number): Promise<{ data: string[] }> {
+  /** 获取 metric 名称（支持时间范围与 Application 隔离） */
+  getMetricNames(start?: number, end?: number, appId?: string): Promise<{ data: string[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', String(start));
     if (end) params.set('end', String(end));
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: string[] }>('GET', `/observability/metrics/names${qs ? '?' + qs : ''}`);
   }
