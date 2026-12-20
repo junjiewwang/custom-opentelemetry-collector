@@ -14886,3 +14886,211 @@ Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
 - 默认 `Outlying series`、Dashboard 抽屉式面板编辑与自定义 Legend、
   `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
   trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做。
+
+## 第一百五十六批：Dashboard Edit panel 抽屉复用 Query 组件 + 自定义 Legend
+
+### 起因
+
+用户问「为什么 Dashboard 的设置页面和 Grafana 的设置页面不一样，
+编辑 Dashboard 图表的页面是不是可以复用 Metric Query 页面的组件，
+以弹框的形式或者抽屉框的形式？和 Metric Query 页面相互独立，
+以及支持自定义的 Legend？」先用真实 Grafana 12.2 抓对照：
+
+- `/dashboard/new?...&editPanel=1` 的 `Edit panel` 面包屑、左侧
+  `Queries1 / Transformations0 / Alert0` 标签、右侧
+  `Visualization Time series`、`Panel options`（Title / Description）、
+  `Legend`（Mode List/Table、Placement Bottom/Right、Values）、
+  `Graph styles`、`Standard options`（Unit / Min / Max / Decimals /
+  **`Display name` — "Change the field or series name"**，DOM id
+  `timeseries-displayName`）、`Thresholds`，以及
+  `Discard panel / Save dashboard`；证据在
+  `/tmp/b159-grafana-panel-options.log` 与
+  `/tmp/b161-grafana-editor-legend.log`。
+- 切到 `Collector-Metrics` (Prometheus) 数据源后，查询编辑器给出
+  `Options Legend: Auto / Format: Time series / Step: auto / Type: Range`，
+  Prometheus 的 `Legend` 用 `{{label}}` 模板命名序列；
+  Explore 里则是 `Options Legend: Verbose`（`/tmp/b161-grafana-legend.log`）。
+- 改前本仓库 Dashboard 只有卡片内一个可折叠的 10 项快速设置区，
+  与 Metric Query 页的 Builder / Code / Options 完全分离；
+  没有 Grafana 的 `Display name`，序列名固定由
+  `formatMetricLabels` 生成（`go_goroutines{job="..."}`），
+  图例、Stat 小字、Table 首列都用这个长名。
+
+### 改动
+
+- 新增 `MetricPanelEditorDrawer`：`DetailDrawer` 承载的
+  `Edit panel` 右侧抽屉，`Queries / Options` 双标签、
+  `Cancel / Apply` 页脚（对应 Grafana 的 Discard / Save），
+  宽屏选项与可视化预览并排、窄屏顺延。
+  `DetailDrawer` 只新增两个**可选**属性
+  （`backdropClassName` / `dataSlot`），原有抽屉口径不变；
+  抽屉不做 portal，因此仍渲染在 `metric-panel` 卡片内，
+  既有按卡片作用域的断言与卡片内快速设置区都不受影响。
+- **真正复用 Metric Query 组件**：抽屉里直接挂
+  `MetricQueryPanel`（`FROM / SELECT / WHERE / 标签过滤 /
+  GROUP BY / FILL / Options / Examples / Builder-Code`），
+  并用 `useMetricQuery` 的第二个**独立实例**
+  （`onCommit` 缺省、`enabled=false`）驱动；
+  因此不写 URL 的 `q / step / svc / by / fill`、
+  不自动整页重查、不改 Metric Query 页的 FROM 与结果，
+  只在抽屉内点「预览查询」（`submitLabel` 可选属性，默认仍是
+  `Run Query`）时发它自己的 `query_range`。
+- 草稿口径：Title / Visualization / Graph style / Unit /
+  Legend placement / Legend values / Threshold / Aggregation
+  与查询条件都在抽屉本地 state，`Apply` 才一次性写回该面板；
+  `Cancel`、Escape、关闭按钮都丢弃草稿，
+  并在退出动画后把焦点还给打开抽屉的按钮。
+- **自定义 Legend**：`legendTemplate` 落进 `MetricPanelConfig`，
+  `applyLegendTemplate` 支持 `{{metric}}` / `{{name}}` /
+  `{{labels}}` / `{{<label key>}}`（未知标签留空、全空时保留原名）。
+  同一份改名后的序列同时供 `TimeSeriesChart` 图例、
+  `Stat` 小字与 `Table` 首列使用，避免一处改名一处原名；
+  抽屉内的 Preview 与 Options 预览也用同一口径并给实时
+  `data-legend-names`。
+- 面板配置补齐 `groupBy` / `step` / `fill`，让抽屉里复用的
+  Builder 高级条件不是摆设：`useMetricPanels.load` 与
+  `refreshPanel` 按配置传 `groupBy` / `fill` / `step`，
+  并纳入 `querySignature`；缺省时与 155 批请求完全一致。
+- 2 个新 Playwright 用例覆盖深浅 × 390/1600 的 dialog 语义、
+  Query 组件复用、URL/Query 页独立、Cancel/Escape/焦点归还、
+  三种视图同名与刷新持久化；自建护栏 `/tmp/b161-verify.mjs`
+  覆盖 4 视口/主题 × 14 项（语义/AA/几何/草稿/Apply/独立），
+  真实页面护栏 `/tmp/b161-verify-real.mjs` 用真实 API
+  名单与真实序列名比对模板结果。
+
+### 验证证据
+
+- 真实 Ingress 页面护栏 `/tmp/b161-verify-real.mjs` **28/28**
+  （4 视口/主题 × 7 项）：用真实
+  `names?app_id=...` 名单（`test003` 47 个 / `collector-self` 50–51 个）
+  与真实 `query_range` 序列逐项比对，抽屉 `FROM` 候选项全部属于当前应用；
+  点「预览查询」后序列名等于 `formatMetricLabels` 的真实结果；
+  设 `{{metric}} · {{service_name}}` 后预览与 Apply 的
+  `data-legend-names` 都等于
+  `connection_pool_active_size · springboot-jdk8u202-otel-demo`
+  等真实标签组合。截图 `grafana-shots/b161-real-editor-drawer.png`
+  （Options 与可视化预览并排）、`b161-real-panel-editor.png`
+  （Apply 后真实面板）、`b161-mobile-{queries,options}.png`
+  （390px 抽屉）肉眼复核。
+- 自建护栏 `/tmp/b161-verify.mjs` **72/72**
+  （深浅 × 390/1600 × 18 项）：dialog/aria-modal、tablist/tabpanel、
+  复用 Query 组件的 5 个 data-slot、提交语义与 AA/几何/语义令牌、
+  草稿实时预览与 4 种模板 token（`{{name}}` / `{{labels}}` /
+  未知标签留空 / 空模板回退）、Cancel/Escape/焦点归还、
+  Apply 落地与 localStorage 持久化、URL 与 Metric Query 页独立。
+- 定向 **2 passed**、干净全量 `npm run test:e2e`
+  **307 passed（0 failed，18.3m）**、自建护栏 `b161` **72/72**、
+  真实页面护栏 **28/28**；84 个护栏（83 个既有 + 本批）在正向构建上
+  无并发串行跑完 **0 RED / 9988 项检查全绿**；
+  Go 测试（`adminext` / `observabilitystorageext`）16 包 0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check`、
+  `src`/`tests` 关键词扫描 0 命中。
+- 最终正向部署字节：入口 HTML `6da4ce4f…`、入口
+  `index-BPsRgKbd.js` `2c0ee820…`、`index-BBmWVMBx.css`
+  `e5306fc4…`、懒块 `MetricsPage-RTaYUQ52.js` `5b9e78b0…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+### 负向验证
+
+备份 8 个产品文件（6 改 + 2 新增）后用 `git show HEAD:<path>`
+精确退回 155 批实现（保留新增的 2 个 Playwright 用例、更新后的护栏
+与 84 个护栏清单），严格重建 + 重新部署：
+
+- 扰动入口 HTML `666c00d2…`、入口 `index-CYY7IYY1.js`
+  `595b34d7…`、`index-hvsvmtdC.css` `ffb857b6…`、懒块
+  `MetricsPage-CitS7QO9.js` `a333cfca…` 与 155 批正向字节一致；
+  16 个 `dist/assets` 与 Ingress sha256 逐一相等；与本批正向入口
+  `6da4ce4f…` 及资源哈希均不同；Ingress 200、pod 就绪。
+- 本批护栏 `b161` 在扰动版 **0/72（72 FAIL，有完整 SUMMARY）**：
+  因没有 `metric-panel-open-editor` 入口，4 个视口/主题的基线
+  与 17 项抽屉能力逐项红；155/154/153/152/151/150 批护栏
+  `b160` **88/88**、`b159` **132/132**、`b158` **156/156**、
+  `b157` **132/132**、`b156` **84/84**、`b155` **80/80**
+  在扰动版复跑全绿，说明扰动版确实是 155 批实现，
+  没有混入本批抽屉。
+- 定向 2 例在扰动版 **2 failed**（`data-legend-names` 与
+  抽屉入口都不存在）；真实页面护栏在扰动版 **4/28**，
+  逐项记录 24 项能力缺失，不把超时伪装成通过。
+- 恢复后严格重建/重新部署，入口 HTML `6da4ce4f…` 与
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同；
+  恢复后干净全量 e2e 首轮 **306 passed / 1 failed**
+  （既有夹具 flake 的根因与复跑见「如实记录的工具自查」，
+  修正夹具后干净全量 **307 passed**）、定向 2 例 **2 passed**、
+  84 个护栏无并发整轮 **0 RED / 9988 项检查全绿**、
+  `b161` **72/72**、`b160` **88/88**、`b159` **132/132**、
+  `b158` **156/156**、`b157` **132/132**、`b156` **84/84**、
+  真实页面护栏 **28/28**、Go 测试 16 包 0 FAIL、
+  `go build ./...` / `tsc` / `git diff --check` /
+  关键词扫描全通过（`/tmp/b161-final-check.log`）。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 本批有 **3 次正向构建/部署**：第一版 `3d3054f5…` 打通抽屉、
+  复用 Query 组件与自定义 Legend；第二版补上 Options 页的
+  可视化预览（首版 Options 页下半屏空白，与 Grafana
+  「编辑时始终看到可视化」的口径不一致）；第三版
+  `6da4ce4f…` 按 390px 真实截图收紧了 tab 条与页脚的副提示
+  （窄屏换行挤压标签），产品断言未放宽。
+- 首个自建护栏 44/56：三处口径问题都是夹具而非产品——
+  Table 首列是 `tbody tr td:first-child`（写成 `th`）、
+  默认 localStorage 还没写 `otel_admin_metric_panels`
+  （`null?.includes` 得 `undefined`）；修正后 56/56，
+  再加 4 种模板 token 复验到 72/72。
+- 首个真实页面护栏 24/28：断言 Query 页默认 FROM 写死
+  `go_goroutines`，而真实默认 App 的首个指标是
+  `active_requests`（URL 也会写 `q=active_requests`）；
+  改为「默认 FROM 属于真实该 App 名单且不等于抽屉里预览的指标」
+  后 28/28。
+- 首个定向 e2e 1 passed / 1 failed：新增「三种视图同名」用例
+  用 `addInitScript(removeItem('otel_admin_metric_panels'))`，
+  reload 时又清掉了 localStorage，掩盖真实持久化；改为只在
+  开头清一次后 2 passed，属于夹具口径修正，没有改失败断言。
+- Options 预览加入后护栏首次 52/56：预览用的是抽屉里刚查过的
+  `other_metric` 序列，夹具却期待默认 `go_goroutines` 序列名；
+  按真实数据流修正期望后 56/56（再扩充到 72/72）。
+- 首个恢复后干净全量 e2e 是 **306 passed / 1 failed**：
+  `Format=Table 与图表呈现的卡片高度一致` 断言
+  `[data-slot="panel-card"] canvas` 恰好 1 个，先单独复跑
+  3 次得 2 passed / 1 failed；把等待放宽到 15s 再连跑 8 次
+  仍 5 passed / 3 failed，说明不是简单超时。用诊断脚本
+  `/tmp/b161-flake-diag.mjs` 抓到失败态的卡面是
+  `http_server_request_body_size_bucket` 的**直方图热力图**（无
+  canvas）：真实 `/api/v2/apps` 返回顺序不稳定，默认 FROM 会落到
+  该 `_bucket` 指标，产品按既定口径正确显示热力图，是用例夹具
+  依赖了真实候选。按 155 批的新语义给该用例固定
+  `apps` / `names` 夹具后连跑 8 次 **8 passed**，断言没有放宽，
+  随后干净全量 e2e 复跑 **307 passed**。
+- 护栏/真实页面护栏用 `data-legend-names`、`data-slot`、
+  `query_range` 查询串、`localStorage` 与截图复核一起判定，
+  不靠截图猜交互状态。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存始终 0B；
+minikube 镜像 0B，正向（3 次）、扰动、恢复构建后的 5 次 prune
+各回收构建缓存 3.357GB。Ingress 200、pod Ready；
+没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 抽屉只做 `Queries` 与 `Options` 两个分区，没有 Grafana 的
+  `Transformations` / `Alert` 标签、`Panel links` / `Description` /
+  `Value mappings` / field override；`Code` 模式改表达式后仍需点
+  「预览查询」才算提交该表达式（与 Query 页的显式提交语义一致）。
+- 自定义 Legend 是「`{{metric}}` / `{{name}}` / `{{labels}}` /
+  `{{<label key>}}` 模板」，不是 Grafana Prometheus 的完整
+  `{{label}}` 解析器或 `Display name` 的正则/字段覆盖体系；
+  模板作用于本面板的图例、Stat 小字与 Table 首列，不改后端序列名，
+  也不影响 Tooltip / 数据导出（本仓库没有导出）。
+- 卡片内原来的 10 项快速设置区保留（抽屉是完整的 Edit panel 通道），
+  两套入口分工不同：快速设置即时生效，抽屉是草稿 + Apply。
+- 默认 `Outlying series`、`Feedback`、`ctrl+k` 命令面板、查询历史、
+  Split、`GROUP BY`/label-values 的 app 隔离、
+  Dashboard 视图的 bucket 热力图语义、trace 抽屉的 `Span Filters` /
+  trace 级 `Prev` / `Next` 仍明确未做。

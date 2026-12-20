@@ -11,9 +11,13 @@ import TimeSeriesChart from '@/components/TimeSeriesChart';
 import EmptyState from '@/components/EmptyState';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
+import MetricPanelEditorDrawer from './MetricPanelEditorDrawer';
 import { formatYAxisValue } from '@/utils/metric';
 import { AGGREGATION_OPTIONS } from '@/types/metric';
+import type { ChartSeries } from '@/types/metric';
+import type { TimeParams } from '../hooks/useTimeRange';
 import type { MetricPanelConfig, MetricPanelState } from '../hooks/useMetricPanels';
+import { applyLegendTemplate } from '../utils/legend';
 
 const UNITS = ['none', 'percent', 'seconds', 'bytes', 'ops'];
 const inputClass = 'w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink focus-visible:outline-none focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40';
@@ -22,16 +26,27 @@ export interface MetricPanelCardProps {
   panel: MetricPanelConfig;
   state?: MetricPanelState;
   metricNames: string[];
+  labelNames?: string[];
   onChange: (changes: Partial<MetricPanelConfig>) => void;
   onRemove: () => void;
   onRetry?: () => void;
   onChartClick?: (params: { seriesName: string; time: number; value: number }) => void;
+  /** 抽屉式编辑器复用 Query 组件所需的整页上下文（不写 URL、不发全局请求） */
+  editorContext?: {
+    appId: string;
+    service: string;
+    filterKey: string;
+    refreshKey: string;
+    getTimeParams: () => TimeParams;
+    appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean };
+  };
 }
 
 export function MetricPanelCard({
-  panel, state, metricNames, onChange, onRemove, onRetry, onChartClick,
+  panel, state, metricNames, labelNames = [], onChange, onRemove, onRetry, onChartClick, editorContext,
 }: MetricPanelCardProps) {
   const [editing, setEditing] = useState(!panel.metric);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const editorId = useId();
   const editButtonId = useId();
   const titleId = useId();
@@ -45,7 +60,12 @@ export function MetricPanelCard({
   const legendPlacement = panel.legendPlacement ?? 'bottom';
   const showLegendStats = panel.showLegendStats ?? true;
   const series = state?.series ?? [];
-  const stats = useMemo(() => computeSeriesStats(series), [series]);
+  // 自定义 Display name 统一作用于图例、Stat 与 Table 首列，避免一处改名一处原名。
+  const legendSeries = useMemo<ChartSeries[]>(
+    () => applyLegendTemplate(series, panel.legendTemplate, panel.metric),
+    [series, panel.legendTemplate, panel.metric],
+  );
+  const stats = useMemo(() => computeSeriesStats(legendSeries), [legendSeries]);
   const fmt = (v: number) => formatYAxisValue(v, panel.unit);
 
   const renderView = () => {
@@ -99,7 +119,7 @@ export function MetricPanelCard({
     }
     return (
       <TimeSeriesChart
-        series={series}
+        series={legendSeries}
         chartType={panel.chartType}
         unit={panel.unit}
         loading={state?.loading ?? false}
@@ -116,6 +136,7 @@ export function MetricPanelCard({
 
   return (
     <section className="rounded-xl border border-line bg-surface shadow-sm" data-slot="metric-panel" data-panel-id={panel.id} data-view={view}
+      data-legend-names={legendSeries.map(s => s.name).join('|')}
       aria-labelledby={titleId}>
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-line">
         <div className="min-w-0">
@@ -126,6 +147,18 @@ export function MetricPanelCard({
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
           <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted" data-slot="metric-panel-view-label">{view}</span>
+          <button
+            type="button"
+            data-slot="metric-panel-open-editor"
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+            className="rounded px-2 py-1 text-xs text-ink-muted hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Edit panel（抽屉编辑）"
+            title="Edit panel · 查询与选项"
+          >
+            <i aria-hidden="true" className="fas fa-edit" />
+          </button>
           <button
             type="button"
             id={editButtonId}
@@ -257,6 +290,24 @@ export function MetricPanelCard({
           </div>
         )}
       </div>
+
+      {editorContext && (
+        <MetricPanelEditorDrawer
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          panel={panel}
+          onChange={onChange}
+          metricNames={metricNames}
+          labelNames={labelNames}
+          appScope={editorContext.appScope}
+          getTimeParams={editorContext.getTimeParams}
+          appId={editorContext.appId}
+          service={editorContext.service}
+          filterKey={editorContext.filterKey}
+          refreshKey={editorContext.refreshKey}
+          previewSeries={legendSeries}
+        />
+      )}
     </section>
   );
 }

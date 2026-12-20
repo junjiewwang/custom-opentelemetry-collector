@@ -482,6 +482,12 @@ export default function MetricsPage() {
             <MetricDashboard
               panelsState={metricPanels}
               metricNames={metricNames}
+              labelNames={labelNames}
+              editorContext={{
+                appId, service, filterKey, refreshKey: timeRange, getTimeParams: getParams,
+                appScope: { appId, appName: apps.find(a => a.id === appId)?.name ?? '',
+                  namesAppId: metricNamesAppId, loading: namesLoading },
+              }}
               onChartClick={({ time }) => handleTraceClick({ service, time })}
             />
           )}

@@ -26,6 +26,12 @@ export interface MetricPanelConfig {
   view?: 'timeseries' | 'stat' | 'table';
   legendPlacement?: 'bottom' | 'right';
   showLegendStats?: boolean;
+  /** 自定义图例名模板（{{metric}} / {{name}} / {{labels}} / {{<label key>}}） */
+  legendTemplate?: string;
+  /** 面板独立的 Builder 高级条件，缺省沿用整页时间窗与无填充口径 */
+  groupBy?: string;
+  step?: string;
+  fill?: string;
 }
 
 export interface MetricPanelState {
@@ -94,7 +100,8 @@ export function useMetricPanels(
   const panelsRef = useRef(panels);
   panelsRef.current = panels;
   const querySignature = useMemo(
-    () => panels.map(p => [p.id, p.metric, p.labels, p.aggregation].join(':')).join('|'),
+    () => panels.map(p => [p.id, p.metric, p.labels, p.aggregation,
+      p.groupBy ?? '', p.step ?? '', p.fill ?? ''].join(':')).join('|'),
     [panels],
   );
 
@@ -172,9 +179,11 @@ export function useMetricPanels(
           labels: scoped.labels,
           labelNot: scoped.labelNot,
           aggregation: panel.aggregation !== 'avg' ? panel.aggregation : undefined,
+          groupBy: panel.groupBy || undefined,
+          fill: panel.fill && panel.fill !== 'null' ? panel.fill : undefined,
           start,
           end,
-          step,
+          step: panel.step || step,
         });
         if (id !== seq.current) return;
         setStates(prev => ({ ...prev, [panel.id]: { series: seriesToChartSeries(resp), loading: false, error: '' } }));
@@ -201,7 +210,9 @@ export function useMetricPanels(
           metric: panel.metric.trim(), app_id: appId || undefined, service: service || undefined,
           labels: scoped.labels, labelNot: scoped.labelNot,
           aggregation: panel.aggregation !== 'avg' ? panel.aggregation : undefined,
-          start, end, step,
+          groupBy: panel.groupBy || undefined,
+          fill: panel.fill && panel.fill !== 'null' ? panel.fill : undefined,
+          start, end, step: panel.step || step,
         });
         if (seqId !== seq.current) return;
         setStates(prev => ({ ...prev, [id]: { series: seriesToChartSeries(resp), loading: false, error: '' } }));

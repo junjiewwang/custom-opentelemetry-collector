@@ -3443,6 +3443,12 @@ test('Format=Table 与图表呈现的卡片高度一致', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const now = Date.now();
+  // 默认 FROM 来自按 App 隔离的真实名单；真实 apps 顺序不稳定时会落到
+  // _bucket 指标而走热力图（无 canvas），所以本用例固定 App 与名单夹具。
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"}],"total":1}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
   await page.route('**/api/v2/observability/metrics/query_range**', route =>
     route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ data: [{ metric: 'go_goroutines', labels: {},
@@ -13783,4 +13789,155 @@ test('Metrics Query FROM 名单按 Application 隔离', async ({ page }) => {
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
   }
+});
+
+/** Grafana Edit panel 式抽屉：复用 Metric Query 组件，草稿与 URL / Query 页相互独立。 */
+test('Dashboard Edit panel 抽屉复用 Query 组件且状态独立', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const queries: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["collector"]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines","other_metric"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    queries.push(u.search);
+    const metric = u.searchParams.get('metric') || 'go_goroutines';
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric, labels: { __name__: metric, job: 'collector', service_name: 'svc-a' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 12 }, { timeUnixMilli: String(now), value: 18 }] },
+      { metric, labels: { __name__: metric, job: 'worker', service_name: 'svc-b' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 3 }, { timeUnixMilli: String(now), value: 7 }] },
+    ] }) });
+  });
+  const dialog = page.locator('[data-slot="metric-panel-editor-dialog"]');
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => {
+      localStorage.setItem('userTheme', d ? 'dark' : 'light');
+      localStorage.removeItem('otel_admin_metric_panels');
+    }, dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics');
+      await expect(page.locator('[data-slot="metric-panel"]')).toHaveCount(3, { timeout: 15_000 });
+      const url = page.url();
+      const open = page.locator('[data-slot="metric-panel-open-editor"]').first();
+      await expect(open).toHaveAttribute('aria-haspopup', 'dialog');
+      await open.click();
+      await expect(dialog).toHaveAttribute('role', 'dialog');
+      await expect(dialog).toHaveAttribute('aria-modal', 'true');
+      // 真正复用 MetricQueryPanel：FROM / SELECT / GROUP BY / Options 都在抽屉里。
+      await expect(dialog.locator('[data-slot="metric-query-from"]')).toBeVisible();
+      await expect(dialog.locator('[data-slot="metric-query-select"]')).toBeVisible();
+      await expect(dialog.locator('[data-slot="metric-query-groupby"]')).toBeVisible();
+      await expect(dialog.locator('[data-slot="metric-query-options"]')).toBeVisible();
+      await expect(dialog.locator('button:has-text("预览查询")')).toBeVisible();
+      await expect(page.locator('button:has-text("Run Query")')).toHaveCount(0);
+      await expect(dialog.locator('[data-slot="metric-query-app-scope"]')).toContainText('应用 A');
+
+      // 抽屉内预览查询用本地 hook 实例，不写 URL，也不改面板配置。
+      const before = queries.length;
+      await dialog.locator('[data-slot="metric-name-combobox"] input').fill('other_metric');
+      await dialog.locator('button:has-text("预览查询")').click();
+      await expect.poll(() => queries.slice(before).some(q => new URLSearchParams(q).get('metric') === 'other_metric'),
+        { timeout: 10_000 }).toBe(true);
+      await expect(page.locator('[data-slot="metric-panel-editor-preview"]'))
+        .toHaveAttribute('data-legend-names', /other_metric/);
+      expect(page.url()).toBe(url);
+
+      // Options 的草稿在 Cancel / Escape 后都不落地。
+      await page.locator('[data-slot="metric-panel-editor-tab-options"]').click();
+      await expect(page.locator('[data-slot="metric-panel-editor-options-preview"] canvas')).toBeVisible();
+      await page.locator('[data-slot="metric-panel-editor-title"]').fill('草稿标题');
+      await page.locator('[data-slot="metric-panel-editor-cancel"]').click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-panel"]').first()).not.toContainText('草稿标题');
+      await open.click();
+      await expect(page.locator('[data-slot="metric-panel-editor-dialog"] [data-slot="metric-name-combobox"] input'))
+        .toHaveValue('go_goroutines');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('data-slot')))
+        .toBe('metric-panel-open-editor');
+      expect(page.url()).toBe(url);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+
+      // 抽屉里查过 other_metric，Metric Query 页的 FROM 仍是自己的默认指标。
+      await page.goto('/ui/metrics?tab=query');
+      await expect(page.locator('[data-slot="metric-query-bar"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-query-bar"] [data-slot="metric-name-combobox"] input'))
+        .toHaveValue('go_goroutines');
+    }
+  }
+});
+
+/** 自定义 Display name / Legend 模板：三种视图同名，刷新后仍在，其它面板不受影响。 */
+test('Dashboard 自定义 Legend 模板按视图统一命名', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["job"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["collector"]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [
+      { metric: 'go_goroutines', labels: { __name__: 'go_goroutines', job: 'collector' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 12 }, { timeUnixMilli: String(now), value: 18 }] },
+      { metric: 'go_goroutines', labels: { __name__: 'go_goroutines', job: 'worker' },
+        values: [{ timeUnixMilli: String(now - 60000), value: 3 }, { timeUnixMilli: String(now), value: 7 }] },
+    ] }) });
+  });
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto('/ui/metrics');
+  // 只在开头清一次：addInitScript 会在 reload 时重复执行，掩盖真实的持久化结果。
+  await page.evaluate(() => localStorage.removeItem('otel_admin_metric_panels'));
+  await page.reload();
+  const first = page.locator('[data-slot="metric-panel"]').first();
+  await expect(first).toHaveAttribute('data-legend-names', /go_goroutines\{job="collector"\}/);
+  await page.locator('[data-slot="metric-panel-open-editor"]').first().click();
+  await page.locator('[data-slot="metric-panel-editor-tab-options"]').click();
+  await page.locator('[data-slot="metric-panel-editor-legend-template"]').fill('{{metric}} / {{job}}');
+  await expect(page.locator('[data-slot="metric-panel-editor-legend-preview"]'))
+    .toHaveAttribute('data-legend-names', 'go_goroutines / collector|go_goroutines / worker');
+  await page.locator('[data-slot="metric-panel-editor-apply"]').click();
+  await expect(first).toHaveAttribute('data-legend-names', 'go_goroutines / collector|go_goroutines / worker');
+  await expect(first.locator('canvas')).toBeVisible();
+  await expect(page.locator('[data-slot="metric-panel"]').nth(1)).toHaveAttribute('data-legend-names',
+    /go_goroutines\{job="collector"\}/);
+
+  // 同一模板在 Table 首列与 Stat 小字上生效，不再一处改名一处原名。
+  await page.locator('[data-slot="metric-panel-open-editor"]').first().click();
+  await page.locator('[data-slot="metric-panel-editor-tab-options"]').click();
+  await page.locator('[data-slot="metric-panel-editor-view"]').selectOption('table');
+  await page.locator('[data-slot="metric-panel-editor-apply"]').click();
+  await expect(first.locator('[data-slot="metric-table-view"] tbody td:first-child').first())
+    .toHaveText('go_goroutines / collector');
+  await page.locator('[data-slot="metric-panel-open-editor"]').first().click();
+  await page.locator('[data-slot="metric-panel-editor-tab-options"]').click();
+  await page.locator('[data-slot="metric-panel-editor-view"]').selectOption('stat');
+  await page.locator('[data-slot="metric-panel-editor-apply"]').click();
+  await expect(first.locator('[data-slot="metric-stat-view"] div[title]').first())
+    .toHaveText('go_goroutines / collector');
+
+  await page.reload();
+  await expect(first).toHaveAttribute('data-legend-names', 'go_goroutines / collector|go_goroutines / worker');
+  await expect(first.locator('[data-slot="metric-stat-view"] div[title]').first())
+    .toHaveText('go_goroutines / collector');
+  await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
 });

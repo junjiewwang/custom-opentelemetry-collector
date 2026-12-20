@@ -38,6 +38,8 @@ interface MetricQueryPanelProps {
   explore: ExploreOptions;
   /** 当前 FROM 名单所属 Application；缺省时保持旧行为，不显示隔离说明 */
   appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean };
+  /** 面板编辑抽屉复用同一组件时把提交语义换成「预览查询」 */
+  submitLabel?: string;
 }
 
 const EXAMPLE_METRICS = [
@@ -48,7 +50,7 @@ const EXAMPLE_METRICS = [
   { label: 'Goroutines', metric: 'go_goroutines' },
 ];
 
-export default function MetricQueryPanel({ query, metricNames, labelNames, explore, appScope }: MetricQueryPanelProps) {
+export default function MetricQueryPanel({ query, metricNames, labelNames, explore, appScope, submitLabel = 'Run Query' }: MetricQueryPanelProps) {
   const {
     metricInput, setMetricInput,
     serviceFilter, setServiceFilter,
@@ -224,7 +226,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           }`}
         >
           {loading ? <i aria-hidden="true" className="fas fa-spinner fa-spin" /> : <i aria-hidden="true" className="fas fa-play" />}
-          <span>Run Query</span>
+          <span>{submitLabel}</span>
         </button>
       </div>
 
@@ -370,7 +372,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
               className={`flex-shrink-0 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${
                 loading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-primary-700'
               }`}>
-              <i aria-hidden="true" className="fas fa-play text-xs mr-1.5" />Run Query
+              <i aria-hidden="true" className="fas fa-play text-xs mr-1.5" />{submitLabel}
             </button>
           </div>
           {codeError && <p className="mt-2 text-xs text-danger-700 dark:text-danger-300" data-slot="metric-query-code-error" role="alert">{codeError}</p>}

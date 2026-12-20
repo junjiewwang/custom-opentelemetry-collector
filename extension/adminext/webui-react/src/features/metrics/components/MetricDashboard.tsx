@@ -8,14 +8,25 @@
 import { useState } from 'react';
 import MetricPanelCard from './MetricPanelCard';
 import type { UseMetricPanelsReturn } from '../hooks/useMetricPanels';
+import type { TimeParams } from '../hooks/useTimeRange';
 
 export interface MetricDashboardProps {
   panelsState: UseMetricPanelsReturn;
   metricNames: string[];
+  labelNames?: string[];
   onChartClick?: (params: { seriesName: string; time: number; value: number }) => void;
+  /** 面板编辑抽屉的整页上下文；缺省时卡片保持原来的快速设置编辑器 */
+  editorContext?: {
+    appId: string;
+    service: string;
+    filterKey: string;
+    refreshKey: string;
+    getTimeParams: () => TimeParams;
+    appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean };
+  };
 }
 
-export function MetricDashboard({ panelsState, metricNames, onChartClick }: MetricDashboardProps) {
+export function MetricDashboard({ panelsState, metricNames, labelNames = [], onChartClick, editorContext }: MetricDashboardProps) {
   const {
     panels, states, columns, setColumns, addPanel, removePanel, updatePanel,
     resetPanels, refresh, refreshPanel,
@@ -89,6 +100,8 @@ export function MetricDashboard({ panelsState, metricNames, onChartClick }: Metr
               panel={panel}
               state={states[panel.id]}
               metricNames={metricNames}
+              labelNames={labelNames}
+              editorContext={editorContext}
               onChange={changes => updatePanel(panel.id, changes)}
               onRemove={() => removePanel(panel.id)}
               onRetry={() => refreshPanel(panel.id)}

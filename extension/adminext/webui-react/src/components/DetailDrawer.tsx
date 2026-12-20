@@ -46,6 +46,10 @@ export interface DetailDrawerProps {
   className?: string;
   /** 内容区域额外 className（用于 full-bleed / 全高场景） */
   bodyClassName?: string;
+  /** 遮罩层额外 className；语义黑透明覆盖层可由消费方指定 */
+  backdropClassName?: string;
+  /** 给 dialog 节点挂测试/无障碍探针用的稳定槽位 */
+  dataSlot?: string;
 }
 
 // ── 宽度映射 ──────────────────────────────────────────
@@ -75,6 +79,8 @@ export default function DetailDrawer({
   children,
   className = '',
   bodyClassName = '',
+  backdropClassName = 'bg-gray-900/40',
+  dataSlot,
 }: DetailDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -181,7 +187,7 @@ export default function DetailDrawer({
     <div className="fixed inset-0 z-[70] flex">
       {/* 遮罩层 */}
       <div
-        className={`fixed inset-0 bg-gray-900/40 backdrop-blur-[2px] transition-opacity ${backdropClass}`}
+        className={`fixed inset-0 ${backdropClassName} backdrop-blur-[2px] transition-opacity ${backdropClass}`}
         style={{ transitionDuration: `${DRAWER_ANIMATION_MS}ms` }}
         onClick={onClose}
       />
@@ -193,6 +199,7 @@ export default function DetailDrawer({
         aria-modal="true"
         aria-label={title || '详情面板'}
         tabIndex={-1}
+        data-slot={dataSlot}
         className={`fixed right-0 top-0 h-full w-full ${widthClass} bg-surface shadow-2xl flex flex-col z-10 outline-none ${panelAnimationClass} ${className}`}
         style={{ animationDuration: `${DRAWER_ANIMATION_MS}ms` }}
       >
