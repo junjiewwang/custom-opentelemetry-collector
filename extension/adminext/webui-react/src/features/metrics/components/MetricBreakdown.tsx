@@ -18,6 +18,7 @@ import { useMetricBreakdown, probeMetricApps, type BreakdownDimension } from '..
 import { decodeFilters, type AdHocFilter } from '../utils/filters';
 import { isBucketMetric } from '../utils/heatmap';
 import { buildPercentileSeries, percentileSummary } from '../utils/percentiles';
+import { sortByOutlying } from '../utils/outlying';
 import { BreakdownTabs, RelatedMetricsPanel, RelatedLogsPanel, type BreakdownTab } from './MetricRelatedPanels';
 import type { TimeParams } from '../hooks/useTimeRange';
 import type { ChartSeries } from '@/types/metric';
@@ -43,9 +44,9 @@ export interface MetricBreakdownProps {
   step: string;
   /** 分组取值面板的搜索词与排序口径（URL 即状态） */
   search: string;
-  sort: 'name' | 'name-desc';
+  sort: 'name' | 'name-desc' | 'outlying';
   onSearch: (value: string) => void;
-  onSort: (value: 'name' | 'name-desc') => void;
+  onSort: (value: 'name' | 'name-desc' | 'outlying') => void;
   onGroupBy: (value: string) => void;
   onLayout: (value: 'grid' | 'rows' | 'single') => void;
   onOp: (value: '=' | '!=') => void;
@@ -211,9 +212,9 @@ function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout,
   steps: AdHocFilter[];
   op: '=' | '!=';
   search: string;
-  sort: 'name' | 'name-desc';
+  sort: 'name' | 'name-desc' | 'outlying';
   onSearch: (value: string) => void;
-  onSort: (value: 'name' | 'name-desc') => void;
+  onSort: (value: 'name' | 'name-desc' | 'outlying') => void;
   onAddFilter: (key: string, value: string, op: '=' | '!=') => void;
   onTruncate: (depth: number) => void;
   onGroupBy: (value: string) => void;
@@ -247,10 +248,13 @@ function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout,
           </span>
           <label htmlFor={`${dim.key}-value-sort`} className="text-[11px] text-ink-muted">Sort by</label>
           <select id={`${dim.key}-value-sort`} value={sort}
-            onChange={e => onSort(e.target.value === 'name-desc' ? 'name-desc' : 'name')}
+            onChange={e => onSort(e.target.value === 'name-desc' ? 'name-desc'
+              : e.target.value === 'outlying' ? 'outlying' : 'name')}
             aria-label="Sort by" data-slot="metric-breakdown-value-sort"
-            title="按取值名称排序；不做 Grafana 的 Outlying series 智能排序"
+            data-sort-options="outlying,name,name-desc"
+            title="Outlying series 按时序偏离度近似排序；Name [A-Z] / [Z-A] 按取值名称排序"
             className={`rounded-lg border border-line bg-canvas px-2 py-1 text-xs text-ink-soft ${RING}`}>
+            <option value="outlying">Outlying series</option>
             <option value="name">Name [A-Z]</option>
             <option value="name-desc">Name [Z-A]</option>
           </select>
@@ -261,7 +265,8 @@ function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout,
         </div>
       </div>
       <p className="mb-3 text-[11px] text-ink-muted" role="status" data-slot="metric-breakdown-sort-hint">
-        排序仅按取值名称；不做 Grafana 的 Outlying series 智能排序
+        Outlying series 按时序偏离度近似排序（本地近似，不宣称复刻 Grafana 的 WASM DBSCAN）；
+        无离群区间时保持名称序
       </p>
       <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
         role="group" aria-label={`${dim.key} 取值面板`} data-slot="metric-breakdown-value-grid"
@@ -485,8 +490,10 @@ export function MetricBreakdown({
   const groupedValues = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const matched = needle ? allGroupValues.filter(s => s.name.toLowerCase().includes(needle)) : [...allGroupValues];
-    // buildBreakdown 已按取值名升序；倒序只是反转，不引入 Grafana 的智能排序。
-    return sort === 'name-desc' ? matched.reverse() : matched;
+    // buildBreakdown 已按取值名升序；倒序只是反转，Outlying 是本地时序偏离度近似。
+    return sort === 'name-desc' ? matched.reverse()
+      : sort === 'outlying' ? sortByOutlying(matched)
+      : matched;
   }, [dimensions, search, sort]);
   const byId = useId();
   const [otherApps, setOtherApps] = useState<{ id: string; name: string; count: number }[]>([]);

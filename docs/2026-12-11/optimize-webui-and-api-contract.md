@@ -14519,3 +14519,201 @@ Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
   都**没有**做，不伪装成已对标。
 - `ctrl+k` 命令面板、查询历史、Split、Dashboard 面板网格的
   bucket 口径与 percentiles 单选、原生 label 相关性排序仍明确未做。
+
+## 第一百五十四批：分组取值面板补齐 Grafana Outlying series
+
+### 起因
+
+153 批在「本批边界」里如实记了 `Outlying series` 智能排序没做。
+本批只打磨 Metrics Breakdown 分组视图的 **Sort by 第三选项**，
+先用真实浏览器 + Grafana 插件源码把同名交互与算法抓实：
+
+- `/tmp/b159-grafana-otel-sort.mjs`：Grafana 12.2 Metrics Drilldown
+  的 `Sort by` 组合框是 `#sort-by-criteria`，三个选项
+  `Outlying series`（说明 "Prioritizes values that show distinct
+  behavior from others within the same label"）、`Name [A-Z]`、
+  `Name [Z-A]`；默认选中 `Outlying series`，选择写在
+  localStorage 的 `BREAKDOWN_SORTBY`、不写 URL。对真实指标
+  `otelcol_processor_incoming_items` 按 `otel_signal` 分组，
+  默认与 `Name [A-Z]` 都是 `logs / metrics / traces` 顺序，
+  说明此时没有离群区间、稳定排序保留数据原序。
+- `/tmp/b159-grafana-outlying.mjs`：`active_requests` 按 `component`
+  分组时，默认 `Outlying series` 是
+  `tomcat / httpasyncclient / elasticsearch-rest`，切
+  `Name [A-Z]` 变成
+  `httpasyncclient / elasticsearch-rest / tomcat`，
+  证明离群排序确实会重排面板；截图
+  `grafana-shots/b159-outlier-component.png` 与
+  `b159-otel-outlier.png`。
+- 读 Grafana 插件自身 JS（`/proc/12316/root/var/lib/grafana/plugins/
+  grafana-metricsdrilldown-app/686.js`，只读）确认实现口径：
+  `sortSeries` 的 `outliers` 分支调用
+  `OutlierDetector.dbscan({sensitivity:.9}).detect(r)`，
+  按 `-outlierIntervals.length` 排序（离群区间多的在前），
+  WASM 不可用时退到 `stdDev` reducer；搜索过滤在排序之前执行，
+  `alphabetical` / `alphabetical-reversed` 走名称序。
+- 我们 152 批只做两个名称排序选项，并在提示里明确写
+  「不做 Grafana 的 Outlying series 智能排序」；本批把第三个选项补上，
+  同时把这句不再成立的提示改掉。
+
+### 改动
+
+只改 Breakdown 的两个前端文件并新增一个本地排序工具，
+不新增后端 API、不动 Tempo 兼容端点、不改 `query_range` 参数，
+也不改顶图口径、单面板与多面板栅格：
+
+- 新 `src/features/metrics/utils/outlying.ts` 的 `sortByOutlying`：
+  在同一 label 的取值之间比较相邻采样点增量，只有「某取值连续
+  ≥3 个区间既偏离其它取值、也偏离自己的常见增量，且此刻只有它
+  偏离」才算持续异常；自身离散度取绝对偏差较小一半的中位数
+  （避免少数尖峰把离散度撑大），多个取值同时偏离自身基线的
+  全局突增/重置不算单取值离群。按异常区间数、自身波动幅度、
+  取值名称依次排序；**不宣称复刻 Grafana 的 WASM DBSCAN**。
+  少于 3 条序列或没有持续离群区间时保持名称序，
+  与 Grafana 的稳定排序一致。
+- `src/pages/MetricsPage.tsx`：`bdSort` 增列 `outlying`；
+  `changeBreakdownSort` 按新联合类型写/删 URL 键。
+- `src/features/metrics/components/MetricBreakdown.tsx`：
+  `Sort by` 下拉补 `Outlying series`，`data-sort-options`
+  给护栏判定；`groupedValues` 在搜索过滤后按
+  `outlying` / `name-desc` / `name` 排序；
+  `metric-breakdown-sort-hint` 改写成
+  「Outlying series 按时序偏离度近似排序（本地近似，
+  不宣称复刻 Grafana 的 WASM DBSCAN）；无离群区间时保持名称序」，
+  select 的 `title` 同步说明，不再声称「不做」。
+- 1 个新 Playwright 用例覆盖三选项、深浅 × 390/1600 的
+  离群重排、刷新还原、搜索与排序叠加、Name [A-Z] 清键与 AA；
+  既有「分组取值搜索与排序」用例的提示断言按新文案更新；
+  自建护栏 `/tmp/b159-verify.mjs` 覆盖 6 模式 × 深浅 × 390/1600 =
+  24 态的控件语义、面板顺序、URL 即状态、Single / Rows 互斥、
+  顶图常驻、AA/几何与三次交互写回。
+
+### 验证证据
+
+- 真实 Ingress 用 `/tmp/b159-verify-real.mjs` **16/16**
+  （1458×903@2、1600×1000、390×844、深浅）：真实指标
+  `otelcol_processor_incoming_items` 按 `otel_signal` 分组、
+  `bdSort=outlying` 深链，3 张面板顺序为
+  `logs / metrics / traces`，与 Grafana 默认
+  `Outlying series` 和 `Name [A-Z]` 的真实顺序一致
+  （该数据没有持续离群区间，稳定排序保持名称序）；
+  切 `Name [A-Z]` 清键、再切回写 `bdSort=outlying`、
+  刷新还原，顶图常驻且无页面异常。
+  截图 `grafana-shots/b159-real-outlying.png` 肉眼复核：
+  `Sort by Outlying series` 选中态、说明文案、
+  `Search 3/3`、`3 个取值面板` 与三张面板排布协调。
+  另用 `/tmp/b159-verify.mjs` 的真实 Ingress 页面 + 路由夹具
+  验证「有明显离群取值」时确实重排（见下）。
+- 定向用例 **2 passed**、干净全量 `npm run test:e2e`
+  **304 passed（0 failed，17.8m）**。
+- 自建护栏 `/tmp/b159-verify.mjs` **132/132**：
+  6 模式（name / outlying / outlyingOne / outlyingRows /
+  outlyingSingle / nameDesc）× 深浅 × 390/1600 = 24 态，
+  每态断言 `hard=[]`、`faint=0`、常规 AA `bad=[]`、
+  图标 3:1 `iconBad=[]`、`wide=0`、页面异常 0、
+  `data-sort-options` 与三选项、排序结果与 URL 即状态、
+  Single/Rows 互斥、顶图常驻与计数；另有三次交互写回。
+  夹具里 `gamma` 有 3 个连续孤立偏离区间，
+  `alpha` / `beta` 平稳，选 `Outlying series` 后
+  确定性重排为 `gamma / alpha / beta`。
+- 既有护栏 `b157` **132/132**（按本批新语义更新了三选项与提示断言）、
+  `b158` **156/156**，说明 153 批 Single 与 152 批搜索/排序没被破坏。
+- - 82 个护栏（81 个既有 + 本批）在同一正向构建上串行跑完：
+  **82 个 0 RED、9826 项检查全绿**；恢复后又跑一轮无并发整轮护栏，
+  结果记在「负向验证」的恢复记录里。
+- Go 测试（`adminext` / `observabilitystorageext`）16 个包 0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check` 全通过，
+  `src`/`tests` 关键词扫描 0 命中。
+- 最终正向部署字节：入口 HTML `4d31b052…`、入口
+  `index-Z14SpKah.js` `13c506ba…`、`index-88A9quvC.css`
+  `91972606…`、懒块 `MetricsPage-ClFgawjZ.js` `6a2e23f5…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等，
+  Ingress 200、pod 就绪。
+
+
+### 负向验证
+
+备份 3 个产品文件（含本批新增的 `outlying.ts`）后用
+`git show HEAD:<path>` 精确退回 153 批实现、删掉新增工具
+（保留新用例与更新后的护栏口径），严格重建 + 重新部署：
+
+- 扰动入口 HTML `1064d970…`、入口 `index-BsCrxZUE.js`
+  `705a4a9e…`、懒块 `MetricsPage-D1Dol5j2.js` `801042df…`，
+  与 153 批正向字节一致；16 个 `dist/assets` 文件与 Ingress
+  sha256 逐一相等，Ingress 200；与本批正向入口 `4d31b052…`
+  及资源哈希均不同。
+- 153/151/150/149 批护栏 `b158` **156/156**、`b156` **84/84**、
+  `b155` **80/80**、`b154` **140/140** 在扰动版复跑全绿，
+  说明扰动版确实是 153 批实现，没有混入本批排序选项。
+- 本批护栏 `b159` 在扰动版 **88/132（44 FAIL，有完整 SUMMARY）**：
+  24 态的 `data-sort-options`、三选项与提示文案、
+  `data-sort=outlying`、`gamma / alpha / beta` 重排、
+  单次/多面板排序与交互写回全部红。
+  按本批新语义更新过的 `b157` 护栏在扰动版 **108/132** 也如实为红
+  （原本断言两选项与旧提示），不是悄悄放宽。
+- 定向 e2e **1 failed**：新增
+  「Metrics Breakdown 分组 Outlying series 本地偏离度排序」在
+  `toHaveAttribute('data-sort-options', 'outlying,name,name-desc')` 处失败。
+- 恢复后严格重建/重新部署，入口 HTML `4d31b052…`、
+  16 个资源 sha256 全部与本批正向一致，且与扰动版不同，
+  Ingress 200、pod Ready；恢复后干净全量 e2e **304 passed**、
+  定向 2 例 **2 passed**、本批护栏 `b159` **132/132**、
+  153/152/151/150/149 批护栏 **156/156 / 132/132 / 84/84 /
+  80/80 / 140/140**、真实页面护栏 **16/16**、Go 测试 16 包 0 FAIL、
+  `go build ./...` / `tsc` / `git diff --check` / 关键词扫描全通过。
+  恢复后首轮无并发整轮护栏 `81 green / 1 red、9825/9826`
+  （唯一红为 `b114` 的 Escape 抽屉动画抖动）；补元素等待后
+  `b114` 单独连跑 3 次均 53/53，最后一轮无并发整轮护栏
+  **82 个 0 RED、9826 项检查全绿**。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 本批有 **2 次正向构建/部署**：第一版 `e24357b1…`
+  （`index-BhFbhMLG.js`）的离群判定用普通 MAD，被少数尖峰把自己的
+  离散度撑大，夹具里 `gamma` 的尖峰没被识别；随后读真实数据
+  （`otelcol_processor_incoming_items` 的 61 个采样点）与
+  Grafana 的真实排序对照，改成「较小一半绝对偏差 + 连续 ≥3 个
+  孤立偏离区间 + 全局事件排除」的保守近似，第二版
+  `4d31b052…`（`index-Z14SpKah.js`）才同时满足
+  「夹具重排」与「真实数据保持 Grafana 名称序」。
+  第一版的失败定向用例（`expect(values()).toEqual(['gamma',...])`）
+  与护栏 116/132 如实记录，没有放宽断言蒙混过去。
+- 护栏首版把尖峰夹具写成只有 2 个偏离区间；按第二版算法的
+  ≥3 区间门槛，夹具与 e2e 同步改成 11 个采样点、3 个连续
+  孤立偏离区间，属于夹具口径校准，产品断言不改。
+- 既有护栏 `b157` 按新语义更新三选项与提示断言（其它 130 项
+  不变）；`b158` 及更早护栏一条未改。恢复后整轮护栏里
+  `b114` 的 Escape 关闭抽屉出现一次 250ms 固定等待抖动
+  （52/53），给该护栏补 `waitForFunction` 等抽屉消失
+  （断言数值不变），单独连跑与最终无并发整轮记录如实写进
+  「负向验证」的恢复记录里，不把抖动说成产品失败。护栏 `b159` 的交互写回
+  用「控件不存在即判 FAIL 并继续跑完」的 try/catch，
+  保证扰动版也能给出完整 SUMMARY。
+- 真实页面护栏用 `data-sort-options` / `data-sort` /
+  `data-value` / `data-count` 等状态属性判定，并配合截图复核，
+  不靠截图猜排序结果；真实数据与 Grafana 的顺序一致是
+  逐项比对面板标题得出的，不是凭印象。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`：host 镜像/构建缓存始终 0B；
+minikube 镜像 0B，正向（2 次）、扰动、恢复构建后的 4 次 prune
+分别回收构建缓存 5.678GB 与 3.354GB × 3。
+Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码。
+
+### 本批边界（如实记录）
+
+- 本批只做**分组视图 Sort by 的 Outlying series 选项**，
+  且是本地时序偏离度近似：Grafana 默认选中 `Outlying series`、
+  选择写 localStorage、WASM DBSCAN（sensitivity 0.9）、
+  搜索支持逗号分隔正则，这些**没有**逐项复刻，不伪装成已对标；
+  我们的默认仍是 `Name [A-Z]`、状态落在 URL。
+- `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
+  Dashboard 面板网格的 bucket 口径、原生 label 相关性排序、
+  trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next`
+  仍明确未做。

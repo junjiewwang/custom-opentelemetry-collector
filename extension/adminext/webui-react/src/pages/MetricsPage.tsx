@@ -88,7 +88,10 @@ export default function MetricsPage() {
   const breakdownStat: 'heatmap' | 'percentiles' = searchParams.get('bdStat') === 'percentiles' ? 'percentiles' : 'heatmap';
   /** 分组视图的取值搜索与排序（Grafana 的 Search label value / Sort by） */
   const breakdownSearch = searchParams.get('bdSearch') ?? '';
-  const breakdownSort: 'name' | 'name-desc' = searchParams.get('bdSort') === 'name-desc' ? 'name-desc' : 'name';
+  const breakdownSort: 'name' | 'name-desc' | 'outlying' = (() => {
+    const v = searchParams.get('bdSort');
+    return v === 'name-desc' || v === 'outlying' ? v : 'name';
+  })();
   /** Grafana 三段页签（Breakdown / Related metrics / Related logs）同样落在 URL */
   const breakdownTab: 'breakdown' | 'related' | 'logs' = (() => {
     const v = searchParams.get('bdTab');
@@ -195,7 +198,7 @@ export default function MetricsPage() {
   const changeBreakdownStat = useCallback((value: 'heatmap' | 'percentiles') =>
     patch({ bdStat: value === 'heatmap' ? null : value }), [patch]);
   const changeBreakdownSearch = useCallback((value: string) => patch({ bdSearch: value || null }), [patch]);
-  const changeBreakdownSort = useCallback((value: 'name' | 'name-desc') =>
+  const changeBreakdownSort = useCallback((value: 'name' | 'name-desc' | 'outlying') =>
     patch({ bdSort: value === 'name' ? null : value }), [patch]);
   const changeBreakdownTab = useCallback((value: 'breakdown' | 'related' | 'logs') =>
     patch({ bdTab: value === 'breakdown' ? null : value }), [patch]);

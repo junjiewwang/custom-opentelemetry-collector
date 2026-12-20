@@ -13527,7 +13527,7 @@ test('Metrics Breakdown 分组取值搜索与排序', async ({ page }) => {
       await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
       await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
       await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toHaveAttribute('aria-label', 'Search label value');
-      await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('不做 Grafana 的 Outlying series 智能排序');
+      await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('本地近似，不宣称复刻 Grafana 的 WASM DBSCAN');
       expect(await values()).toEqual(['elasticsearch-rest', 'httpasyncclient', 'tomcat']);
       await expect(page.locator('[data-slot="metric-breakdown-value-search-count"]')).toHaveText('Search 3/3');
 
@@ -13632,6 +13632,77 @@ test('Metrics Breakdown 分组 View Single 与多面板互斥', async ({ page })
       await expect(layout).toHaveAttribute('data-view-options', 'grid,rows');
       await expect(page.locator('[data-slot="metric-breakdown-single"]')).toHaveCount(0);
       await expect(page.locator('[data-slot="metric-breakdown-grid"]')).toHaveAttribute('data-layout', 'grid');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/**
+ * Grafana 的 Sort by 默认 Outlying series（WASM DBSCAN，按离群区间数排序）。
+ * 本批补上显式选项，用本地时序偏离度近似；无离群时保持名称序。
+ */
+test('Metrics Breakdown 分组 Outlying series 本地偏离度排序', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-2","name":"beta"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["active_requests"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["component"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["alpha"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const now = Date.now();
+    const times = Array.from({ length: 11 }, (_, i) => now - (10 - i) * 60000);
+    const shapes: Record<string, number[]> = {
+      alpha: Array.from({ length: 11 }, (_, i) => i + 1),
+      beta: Array.from({ length: 11 }, (_, i) => i + 1),
+      gamma: [1, 2, 9, 4, 11, 12, 13, 14, 15, 16, 17],
+    };
+    const data = Object.entries(shapes).map(([component, values]) => ({ metric: 'active_requests',
+      labels: { __name__: 'active_requests', component },
+      values: values.map((value, i) => ({ timeUnixMilli: String(times[i]), value })) }));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+  const values = () => page.locator('[data-slot="metric-breakdown-value-panel"]').evaluateAll(
+    els => els.map(e => e.getAttribute('data-value')));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
+      const sort = page.locator('[data-slot="metric-breakdown-value-sort"]');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
+      await expect(sort).toHaveAttribute('data-sort-options', 'outlying,name,name-desc');
+      await expect(sort.locator('option')).toHaveText(['Outlying series', 'Name [A-Z]', 'Name [Z-A]']);
+      await expect(sort).toHaveValue('name');
+      expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
+      await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('本地近似');
+
+      await sort.selectOption('outlying');
+      await expect(page).toHaveURL(/bdSort=outlying/);
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-sort', 'outlying');
+      expect(await values()).toEqual(['gamma', 'alpha', 'beta']);
+      await page.reload();
+      await expect(sort).toHaveValue('outlying', { timeout: 15_000 });
+      expect(await values()).toEqual(['gamma', 'alpha', 'beta']);
+
+      // 搜索在排序前过滤：3 条仍按离群重排；只剩 1 条时退化为名称序。
+      await page.locator('[data-slot="metric-breakdown-value-search"]').fill('a');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3');
+      expect(await values()).toEqual(['gamma', 'alpha', 'beta']);
+      await page.locator('[data-slot="metric-breakdown-value-search"]').fill('mm');
+      await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '1');
+      expect(await values()).toEqual(['gamma']);
+      await page.locator('[data-slot="metric-breakdown-value-search-clear"]').click();
+
+      await sort.selectOption('name');
+      await expect(page).not.toHaveURL(/bdSort=/);
+      expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
