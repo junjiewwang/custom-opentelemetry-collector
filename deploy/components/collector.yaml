@@ -1,0 +1,67 @@
+# 接收组件：OTLP/Jaeger 入口 + Kafka 生产者（不写存储、不提供 WebUI）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: default
+  labels:
+    app.kubernetes.io/name: otel-collector
+    app.kubernetes.io/part-of: otel-four-components
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-collector
+        app.kubernetes.io/part-of: otel-four-components
+    spec:
+      containers:
+        - name: collector
+          image: custom-otlp-collector:latest-amd64
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/services/custom-otlp-collector/bin/collector"]
+          args: ["--config", "/usr/local/services/custom-otlp-collector/config.yaml"]
+          env:
+            - { name: GO_ENV, value: production }
+            - { name: LOG_LEVEL, value: info }
+            - { name: OTLP_SELF_ENDPOINT, value: "http://localhost:4318" }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+          ports:
+            - { name: grpc, containerPort: 4317, protocol: TCP }
+            - { name: http-report, containerPort: 4318, protocol: TCP }
+            - { name: http-internal, containerPort: 8088, protocol: TCP }
+            - { name: jaeger-udp, containerPort: 6831, protocol: UDP }
+          readinessProbe:
+            httpGet: { path: /health, port: 8088 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          volumeMounts:
+            - { name: config, mountPath: /usr/local/services/custom-otlp-collector/config.yaml, subPath: config.yaml, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: otel-four-components
+spec:
+  selector:
+    app.kubernetes.io/name: otel-collector
+  ports:
+    - { name: grpc, port: 4317, targetPort: 4317, protocol: TCP }
+    - { name: http-report, port: 4318, targetPort: 4318, protocol: TCP }
+    - { name: http-internal, port: 8088, targetPort: 8088, protocol: TCP }
+    - { name: jaeger-udp, port: 6831, targetPort: 6831, protocol: UDP }

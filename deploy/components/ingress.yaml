@@ -1,0 +1,48 @@
+# 组件化拓扑专用 Ingress；collector.local（all-in-one）对象保持不变
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: otel-four-components
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: otel-four-components
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "32m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: split.local
+      http:
+        paths:
+          - path: /v1/
+            pathType: Prefix
+            backend:
+              service:
+                name: otel-collector
+                port: { number: 4318 }
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: query-api
+                port: { number: 8686 }
+          - path: /internal/
+            pathType: Prefix
+            backend:
+              service:
+                name: query-api
+                port: { number: 8088 }
+          - path: /ui/
+            pathType: Prefix
+            backend:
+              service:
+                name: console
+                port: { number: 8080 }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: console
+                port: { number: 8080 }

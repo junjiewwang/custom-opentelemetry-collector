@@ -1,0 +1,298 @@
+# 组件化部署角色配置（由 config/template/components/ 渲染到 config/build/components/）
+# 请勿在此文件写入凭据：所有值沿用主配置模板的同名占位符。
+
+receivers:
+  kafka/traces:
+    brokers: [kafka:9092]
+    topic: otel-traces
+    encoding: otlp_proto
+    group_id: otel-writer
+    client_id: otel-writer
+    initial_offset: earliest
+    message_marking:
+      after: true
+      on_error: false
+  kafka/metrics:
+    brokers: [kafka:9092]
+    topic: otel-metrics
+    encoding: otlp_proto
+    group_id: otel-writer
+    client_id: otel-writer
+    initial_offset: earliest
+    message_marking:
+      after: true
+      on_error: false
+  kafka/logs:
+    brokers: [kafka:9092]
+    topic: otel-logs
+    encoding: otlp_proto
+    group_id: otel-writer
+    client_id: otel-writer
+    initial_offset: earliest
+    message_marking:
+      after: true
+      on_error: false
+
+extensions:
+  observability_storage:
+    type: "hybrid"
+    # ── VictoriaMetrics metric backend (metric signal only) ──
+    # hybrid.metric routes the metric signal to victoriametrics; trace/log/admin
+    # stay on elasticsearch. Rollback = set hybrid.metric back to elasticsearch
+    # (historical ES data is untouched).
+    # vmsingle uses one endpoint; account_scope is only for vm-cluster.
+    # Values are injected from render metadata (.Service).
+    victoriametrics:
+      endpoint: "[[ .Service.victoriametrics.endpoint ]]"
+      account_scope: [[ .Service.victoriametrics.account_scope ]]
+      flush_interval: 3s
+      batch_size: 5000
+      write_timeout: 10s
+      read_timeout: 30s
+      max_retries: 3
+    hybrid:
+      trace: "elasticsearch"
+      metric: "victoriametrics"
+      log: "elasticsearch"
+      admin: "elasticsearch"
+    elasticsearch:
+      addresses:
+        - "http://[[.Service.elasticsearch.host]]:[[.Service.elasticsearch.port]]"
+      username: "[[.Service.elasticsearch.username]]"
+      password: "[[.Service.elasticsearch.password]]"
+      batch_size: 5000
+      flush_interval: 3s
+      max_retries: 3
+      traces:
+        index_prefix: "otel-traces"
+        index_date_format: "2006.01.02"
+        shards: 3
+        replicas: 1
+        refresh_interval: "5s"
+      metrics:
+        index_prefix: "otel-metrics"
+        index_date_format: "2006.01.02"
+        shards: 2
+        replicas: 1
+        refresh_interval: "10s"
+      logs:
+        index_prefix: "otel-logs"
+        index_date_format: "2006.01.02"
+        shards: 3
+        replicas: 1
+        refresh_interval: "5s"
+    retention:
+      default_trace: 168h
+      default_metric: 720h
+      default_log: 336h
+      max_trace: 720h
+      max_metric: 2160h
+      max_log: 720h
+    # Data lifecycle scheduler - automatic purge of expired data
+    # When enabled, periodically scans for expired data and deletes it.
+    # Supports both single-node and distributed (multi-node cooperative) purge modes.
+    scheduler:
+      enabled: false
+      # How often to check for expired data
+      interval: 1h
+      # Preview deletions without executing (set to true for initial verification)
+      dry_run: false
+      # Storage usage alert thresholds
+      usage_warning_ratio: 0.75
+      usage_critical_ratio: 0.90
+      # Number of usage snapshots to keep for trend analysis
+      trend_buffer_size: 168
+      # ─── Distributed Purge (multi-node cooperative mode) ───
+      # When enabled, multiple collector nodes cooperate to purge expired data
+      # using the unified Task Engine for distributed coordination.
+      # Engine resolution order:
+      #   1. Share from controlplane extension (if same process and type="engine")
+      #   2. Create a local engine instance (using Redis from storage extension)
+      # Falls back to single-node mode only if Redis is completely unavailable.
+      distributed: false
+      # (Optional) Reference to controlplane extension for engine sharing.
+      # When controlplaneext is in the same process with task_manager.type="engine",
+      # the scheduler reuses its engine instance (zero extra cost).
+      # If not set or not available, a local engine is created automatically.
+      controlplane_extension: controlplane
+      # Storage extension for Redis access (required for distributed mode)
+      storage_extension: storage
+      redis_name: default
+      # Only use distributed mode when expired index count exceeds this threshold
+      distributed_threshold: 50
+      # Max concurrent delete operations per node
+      worker_concurrency: 10
+      # Max time for a single delete task before timeout
+      task_timeout: 30s
+      # Max retry attempts for failed tasks
+      max_retries: 3
+      # Max time leader waits for verification
+      verify_timeout: 2m
+      # Polling interval during verification
+      verify_poll_interval: 2s
+      # Unique node ID (auto-generated from POD_NAME/hostname if empty)
+      node_id: ""
+
+      # ─── Metric 5m Rollup (downsampling) ───
+      # When enabled, raw 1m metric indices older than 24h are aggregated into
+      # 5m rollup tier indices (otel-metrics-rollup-5m-*) for faster long-range
+      # queries (>2h). Reads route to the rollup tier only when this is true;
+      # when false (default) all reads stay on the raw tier.
+      # Requires: storage_extension + redis_name (claim/watermark coordination).
+      rollup_enabled: false
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1024
+    spike_limit_mib: 256
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+processors:
+  batch:
+    send_batch_size: 1000
+    timeout: 10s
+    send_batch_max_size: 1500
+
+  # Memory limiter processor
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 800
+    spike_limit_mib: 200
+
+  # Peer service processor - enriches spans with peer.service attribute
+  # by pairing Client↔Server spans within the same trace.
+  # Must be placed AFTER tokenauth and BEFORE metricgen connector in the pipeline.
+  # Database spans (db.system attribute) get peer.service directly via fast path.
+  peer_service:
+    enabled: true
+    # Database fast path: extract peer.service from these span attributes
+    # Supports both new (db.system) and deprecated (db.type) conventions.
+    db_peer_priority:
+      - server.address
+      - network.peer.address
+      - net.peer.name
+      - db.name
+      - db.instance
+      - db.system
+      - db.type
+    # Messaging fast path: extract peer.service for Producer spans
+    messaging_peer_priority:
+      - messaging.destination.name
+      - messaging.destination
+      - messaging.system
+    # Pairing store configuration
+    store:
+      max_items: 10000   # max pending pair entries
+      ttl: 10s           # unpaired span release timeout
+
+  # Token auth processor - validates token from resource attributes
+  # Use this for protocols that don't support HTTP headers (e.g., SkyWalking, Jaeger)
+  # or when token is embedded in resource attributes
+  tokenauth:
+    # Resource attribute key to extract token from
+    attribute_key: "token"
+    # Action when token validation fails: "drop" or "pass"
+    action: drop
+    # Control plane extension name for token validation
+    control_plane_extension: controlplane
+    # Log dropped data due to invalid tokens
+    log_dropped: true
+    # Remove the token attribute after validation to prevent leaking to exporters
+    remove_token_attribute: true
+    # Token validation cache configuration
+    cache:
+      enabled: true
+      # TTL for valid token cache entries (seconds)
+      # Valid tokens are cached longer for performance
+      valid_ttl_seconds: 300  # 5 minutes
+      # TTL for invalid token cache entries (seconds)
+      # Shorter TTL allows quick recovery when tokens become valid
+      invalid_ttl_seconds: 30  # 30 seconds
+      # Maximum number of cache entries
+      max_size: 10000
+      # Background cleanup interval (seconds)
+      cleanup_interval_seconds: 60
+
+exporters:
+  observability_storage:
+    storage_extension: observability_storage
+service:
+  extensions: [observability_storage, memory_limiter, zpages]
+  pipelines:
+    traces:
+      receivers: [kafka/traces]
+      processors: [batch]
+      exporters: [observability_storage]
+    metrics:
+      receivers: [kafka/metrics]
+      processors: [batch]
+      exporters: [observability_storage]
+    logs:
+      receivers: [kafka/logs]
+      processors: [batch]
+      exporters: [observability_storage]
+
+  telemetry:
+    logs:
+      level: info
+      development: false  # Set to false to disable stack traces in warn logs
+      # Self-monitoring: export the collector's own logs back into the logs
+      # pipeline → observability_storage → ES. Mirrors telemetry.traces.processors.
+      # The self-monitoring token (resource.token below) lets these records pass
+      # the tokenauth processor on the logs pipeline.
+      processors:
+        - batch:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+    metrics:
+      level: detailed
+      readers:
+        # Pull endpoint for scrapers (Prometheus/Grafana) — keep for ad-hoc inspection.
+        # - pull:
+        #     exporter:
+        #       prometheus:
+        #         host: 0.0.0.0
+        #         port: 8888
+        # Self-monitoring: push collector internal metrics (otelcol_*) into the
+        # metrics pipeline → observability_storage → ES. The periodic reader
+        # exports every interval (ms). resource.token below covers tokenauth.
+        # NOTE: otelcol_* metrics are high-cardinality (per receiver/exporter);
+        # if ES load/storage is a concern, lower metrics.level to "basic" or add
+        # metric views to filter.
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+            interval: 60000  # ms (60s)
+    # Collector internal traces (OTel spans for adminext HTTP handlers, etc.).
+    # Uses seed_apps (see controlplane config) for the "collector-self" built-in token,
+    # so internal spans pass tokenauth and get stored to ES via the normal traces pipeline.
+    #
+    # For local debugging without ES storage:
+    # traces:
+    #   processors:
+    #     - batch:
+    #         exporter:
+    #           stdout: {}
+    #
+    # For production — uses the main agent_gateway with built-in self-monitoring token:
+    traces:
+      processors:
+        - batch:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+    resource:
+      # Inject the self-monitoring token so tokenauth processor allows self-telemetry
+      # (traces AND metrics AND logs) on all three pipelines. Must match the
+      # seed_apps token in the controlplane config.
+      token: "[[ .Service.telemetry.resource_token ]]"
+      # Physical host identifier so self-monitoring spans carry host.name. This
+      # lets operators distinguish multiple collector instances writing to the
+      # same backend (e.g. a stray `docker run` container vs the k8s pod) directly
+      # from the trace resource, instead of only seeing a random service.instance_id.
+      host.name: ${env:HOSTNAME}

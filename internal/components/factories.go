@@ -1,7 +1,10 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package main
+// Package components 是各部署角色共享的唯一 factory 注册点。
+// all-in-one 与 collector / writer / query-api 都使用同一套工厂，
+// 由各自的 config.yaml 决定实际装配哪些扩展与 pipeline。
+package components
 
 import (
 	"go.opentelemetry.io/collector/connector"
@@ -22,10 +25,12 @@ import (
 	"go.opentelemetry.io/collector/receiver/otlpreceiver"
 
 	// Contrib exporters
+	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/kafkaexporter"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter"
 
 	// Contrib receivers
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/jaegerreceiver"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/kafkareceiver"
 
 	// Contrib processors
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor"
@@ -38,7 +43,6 @@ import (
 	"go.opentelemetry.io/collector/custom/connector/metricgenconnector"
 
 	// Custom components
-	"go.opentelemetry.io/collector/custom/processor/peerserviceprocessor"
 	"go.opentelemetry.io/collector/custom/extension/adminext"
 	"go.opentelemetry.io/collector/custom/extension/arthastunnelext"
 	"go.opentelemetry.io/collector/custom/extension/controlplaneext"
@@ -50,12 +54,14 @@ import (
 	// cannot be imported from the extension package itself).
 	_ "go.opentelemetry.io/collector/custom/extension/observabilitystorageext/providerregistry"
 	"go.opentelemetry.io/collector/custom/extension/storageext"
+	"go.opentelemetry.io/collector/custom/processor/peerserviceprocessor"
 	"go.opentelemetry.io/collector/custom/processor/tokenauthprocessor"
 	"go.opentelemetry.io/collector/custom/receiver/agentgatewayreceiver"
 	"go.opentelemetry.io/collector/custom/receiver/testdatagenreceiver"
 )
 
-func components() (otelcol.Factories, error) {
+// New 返回全部已注册工厂；配置里未出现的工厂不会被启动。
+func New() (otelcol.Factories, error) {
 	var err error
 	factories := otelcol.Factories{}
 
@@ -75,12 +81,13 @@ func components() (otelcol.Factories, error) {
 		return otelcol.Factories{}, err
 	}
 
-	// Receivers - include both built-in and custom
+	// Receivers - include both built-in, contrib and custom
 	factories.Receivers, err = receiver.MakeFactoryMap(
 		nopreceiver.NewFactory(),
 		otlpreceiver.NewFactory(),
-		// Contrib receivers
 		jaegerreceiver.NewFactory(),
+		// Kafka 是 collector → writer 的传输边界（encoding: otlp_proto）
+		kafkareceiver.NewFactory(),
 		// Custom agent gateway receiver (unified OTLP + ControlPlane + Arthas)
 		agentgatewayreceiver.NewFactory(),
 		// Custom test data generator receiver
@@ -95,8 +102,9 @@ func components() (otelcol.Factories, error) {
 		debugexporter.NewFactory(),
 		otlpexporter.NewFactory(),
 		otlphttpexporter.NewFactory(),
-		// Prometheus Remote Write exporter for metrics
 		prometheusremotewriteexporter.NewFactory(),
+		// Kafka 是 collector → writer 的传输边界（encoding: otlp_proto）
+		kafkaexporter.NewFactory(),
 		// Custom observability storage exporter (bridges pipeline → storage extension)
 		observabilitystorageexporter.NewFactory(),
 	)
@@ -108,10 +116,8 @@ func components() (otelcol.Factories, error) {
 	factories.Processors, err = processor.MakeFactoryMap(
 		batchprocessor.NewFactory(),
 		memorylimiterprocessor.NewFactory(),
-		// Contrib processors
 		attributesprocessor.NewFactory(),
 		resourceprocessor.NewFactory(),
-		// Custom token auth processor
 		tokenauthprocessor.NewFactory(),
 		// Custom peer service processor – enriches spans with peer.service
 		peerserviceprocessor.NewFactory(),

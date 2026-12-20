@@ -115,3 +115,35 @@ type readSeeker interface {
 	Read(p []byte) (n int, err error)
 	Seek(offset int64, whence int) (int64, error)
 }
+
+// NewWebUIHandler 返回与 admin 扩展内 /ui/ 完全一致的静态前端 handler。
+// console 组件复用它来单独提供 WebUI，其余请求转发给 query-api；
+// //go:embed 仍留在 adminext 包内，避免重复嵌入 dist。
+func NewWebUIHandler() (http.Handler, error) {
+	reactUI, err := newReactUIHandler()
+	if err != nil {
+		return nil, err
+	}
+	redirect := func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "/ui/", http.StatusMovedPermanently)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		p := req.URL.Path
+		if strings.HasPrefix(p, "/ui/") {
+			// /ui/assets/x.js → /assets/x.js（与 admin 路由的剥前缀口径一致）
+			req.URL.Path = strings.TrimPrefix(p, "/ui")
+			reactUI.ServeHTTP(w, req)
+			return
+		}
+		switch p {
+		case "/", "/ui", "/legacy":
+			redirect(w, req)
+		default:
+			if strings.HasPrefix(p, "/legacy/") {
+				redirect(w, req)
+				return
+			}
+			http.NotFound(w, req)
+		}
+	}), nil
+}

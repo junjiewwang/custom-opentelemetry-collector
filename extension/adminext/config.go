@@ -57,6 +57,11 @@ type Config struct {
 	// Configure Jaeger and Prometheus endpoints to enable Trace/Metric query features.
 	Observability ObservabilityConfig `mapstructure:"observability"`
 
+	// WebUI controls whether this admin instance serves the embedded React console.
+	// all-in-one keeps it enabled; the split topology serves it from the console
+	// component and disables it on collector / query-api.
+	WebUI WebUIConfig `mapstructure:"webui"`
+
 	// ConfigManager configuration.
 	ConfigManager configmanager.Config `mapstructure:"config_manager"`
 
@@ -71,6 +76,11 @@ type Config struct {
 
 	// InstrumentationManager configuration.
 	InstrumentationManager instrumentationmanager.Config `mapstructure:"instrumentation_manager"`
+}
+
+// WebUIConfig controls the embedded React console.
+type WebUIConfig struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 // HTTPConfig defines HTTP server settings.
@@ -237,6 +247,7 @@ func (cfg *Config) Validate() error {
 func createDefaultConfig() *Config {
 	return &Config{
 		StorageExtension: "",
+		WebUI:            WebUIConfig{Enabled: true},
 		HTTP: HTTPConfig{
 			Endpoint:     "0.0.0.0:8080",
 			ReadTimeout:  30 * time.Second,

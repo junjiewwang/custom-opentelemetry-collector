@@ -1,0 +1,32 @@
+# 显式创建三信号 topic 并列出结果，便于验证 Kafka 边界确实承载数据
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: otel-four-components
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: otel-four-components
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: topics
+          image: ghcr.io/open-telemetry/demo:2.2.0-kafka
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KAFKA_OPTS
+              value: ""
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              for t in otel-traces otel-metrics otel-logs; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+                  --topic "$t" --partitions 3 --replication-factor 1 --config retention.ms=86400000
+              done
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list

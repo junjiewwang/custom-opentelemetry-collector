@@ -88,9 +88,9 @@ func (e *Extension) newRouter() http.Handler {
 	// WebUI - React 前端 (/ui/) — 唯一前端入口
 	// ============================================================================
 
-	// React 前端 - 挂载在 /ui/
+	// React 前端 - 挂载在 /ui/；拆分部署时由 console 组件提供，本实例关闭。
 	reactUI, reactErr := newReactUIHandler()
-	if reactErr == nil {
+	if e.config.WebUI.Enabled && reactErr == nil {
 		serveReactIndex := func(w http.ResponseWriter, req *http.Request) {
 			req.URL.Path = "/index.html"
 			reactUI.ServeHTTP(w, req)
