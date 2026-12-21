@@ -36,6 +36,8 @@ import { useThemeContext } from '@/hooks/useTheme';
 import { decodeFilters, encodeFilters, type AdHocFilter } from '@/features/metrics/utils/filters';
 import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
+import { useQueryHistory, type QueryHistoryEntry } from '@/features/metrics/hooks/useQueryHistory';
+import QueryHistoryDrawer from '@/features/metrics/components/QueryHistoryDrawer';
 import { apiClient } from '@/api/client';
 import { encodeCustomRange } from '@/utils/metric';
 import { Tabs } from '@/components/ui/tabs';
@@ -174,10 +176,14 @@ export default function MetricsPage() {
     error: availabilityError, retry: retryAvailability } =
     useMetricAvailability(appId, params);
 
+  // -- Grafana Explore 式 Query history：只记当前 App 的显式查询 ---------
+  const history = useQueryHistory(appId);
+  const [historyOpen, setHistoryOpen] = useState(false);
   // -- Metric Query ------------------------------------------------------
   const commitQuery = useCallback((query: CommittedQuery) => {
-    const q = queryMode === 'code' && query.raw
-      ? query.raw : buildExpr(query.metric, query.labels ?? '', query.aggregation ?? 'avg');
+    // raw 存在即 Code 口径：历史重跑时不必依赖尚未落地的 queryMode state。
+    const mode: 'builder' | 'code' = query.raw ? 'code' : 'builder';
+    const q = mode === 'code' ? query.raw! : buildExpr(query.metric, query.labels ?? '', query.aggregation ?? 'avg');
     patch({
       q: q || null,
       step: query.step || null,
@@ -185,12 +191,18 @@ export default function MetricsPage() {
       by: query.groupBy || null,
       fill: query.fill && query.fill !== 'null' ? query.fill : null,
     });
-  }, [patch, queryMode]);
+    history.record({
+      metric: query.metric, labels: query.labels ?? '', aggregation: query.aggregation ?? 'avg',
+      step: query.step ?? '', service: query.service ?? '', groupBy: query.groupBy ?? '',
+      fill: query.fill ?? 'null', mode, raw: mode === 'code' ? query.raw! : '',
+    });
+  }, [patch, history.record]);
   const metricQuery = useMetricQuery(getParams, appId, filterKey, timeRange,
     activeTab === 'query' && available === true, initialMetric, commitQuery,
     initialLabels, initialAggregation, initialStep, initialScope);
   /** 直方图桶指标在 Query 结果区也走热力图，与 Browser 预览 / Breakdown 同一口径。 */
   const isBucketQuery = isBucketMetric(metricQuery.metricInput);
+
 
   // -- Grafana 风格可配置面板网格（只在 Dashboard 视图发请求） ---------------
   const metricPanels = useMetricPanels(getParams, appId, service,
@@ -338,6 +350,17 @@ export default function MetricsPage() {
     { value: 'points', label: 'Points' }, { value: 'stacked-area', label: 'Stacked area' },
     { value: 'bar', label: 'Bars' }, { value: 'stacked-bar', label: 'Stacked bars' },
   ];
+
+  /** 从历史重跑：编辑器模式、URL 与请求口径一次对齐，避免 setState/请求竞态。 */
+  const runHistoryEntry = useCallback((e: QueryHistoryEntry) => {
+    const raw = e.mode === 'code' ? e.raw : '';
+    setQueryModeState(e.mode);
+    setQueryExpr(raw);
+    patch({ queryMode: e.mode === 'code' ? 'code' : null });
+    void metricQuery.applyQuery({ metric: e.metric, raw: raw || undefined,
+      labels: e.labels, aggregation: e.aggregation, step: e.step, service: e.service,
+      groupBy: e.groupBy, fill: e.fill });
+  }, [patch, metricQuery]);
 
   // ======================================================================
   // Render
@@ -515,8 +538,27 @@ export default function MetricsPage() {
             <div className="mb-6 [@media(max-height:940px)]:mb-4" data-slot="metric-query-bar">
               <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore}
                 appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '', namesAppId: metricNamesAppId,
-                  loading: namesLoading, labelsAppId: labelNamesAppId, labelsLoading, labelCount: labelNames.length }} />
+                  loading: namesLoading, labelsAppId: labelNamesAppId, labelsLoading, labelCount: labelNames.length }}
+                headerActions={
+                  <button type="button" data-slot="query-history-toggle" aria-label="Query history"
+                    aria-haspopup="dialog" aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}
+                    title="Query history（当前应用的查询记录）"
+                    className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-soft hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                    <i aria-hidden="true" className="fas fa-history text-[11px]" />
+                    <span className="hidden sm:inline">Query history</span>
+                    <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] tabular-nums text-ink-muted"
+                      data-slot="query-history-count">{history.entries.length}</span>
+                  </button>
+                } />
             </div>
+          )}
+
+          {/* Grafana Explore 式查询历史抽屉：只在 Metric Query 视图出现 */}
+          {activeTab === 'query' && (
+            <QueryHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)}
+              entries={history.entries} appName={apps.find(a => a.id === appId)?.name ?? ''}
+              onRun={runHistoryEntry} onToggleStar={history.toggleStar}
+              onRemove={history.remove} onClear={history.clear} />
           )}
 
           {/* Query 结果区整宽：指标名只由 FROM 输入，不再叠一层重复的左栏候选列表 */}

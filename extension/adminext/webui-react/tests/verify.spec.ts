@@ -14344,3 +14344,125 @@ test('Trace 详情 Span Filters 与 Prev/Next 共用结构化结果集', async (
     }
   }
 });
+
+/**
+ * 第一百六十二批：Metrics Query 补齐 Grafana Explore 式 Query history。
+ * 真实 Grafana 12.2 的 explore.bf3d9a70cdfcc91fa967.js 有
+ * `Query history` / `Starred` / `Filter history` / `Search queries` /
+ * `Newest first` / `Star query` / `Unstar query` / `Run query` /
+ * `Delete query` / `Close query history` 口径；这里按同一组控件与语义实现。
+ */
+test('Metrics Query 的 Query history 记录、检索、星标与重跑', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"},{"id":"app-b","name":"应用 B"}],"total":2}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines","otelcol_exporter_queue_size"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["collector"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: JSON.stringify({ data: [{ metric: 'go_goroutines',
+      labels: { __name__: 'go_goroutines' }, values: [{ timeUnixMilli: String(Date.now()), value: 7 }] }] }) }));
+
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines');
+      const toggle = page.locator('[data-slot="query-history-toggle"]');
+      const count = page.locator('[data-slot="query-history-count"]');
+      const dialog = page.locator('[data-slot="query-history-dialog"]');
+      const items = page.locator('[data-slot="query-history-item"]');
+      const summary = page.locator('[data-slot="query-history-summary"]');
+      await expect(toggle).toBeVisible({ timeout: 15_000 });
+      // 深链恢复的 silent 重查不写历史
+      await expect(count).toHaveText('0');
+      await toggle.click();
+      await expect(dialog).toHaveAttribute('role', 'dialog');
+      await expect(page.locator('[data-slot="query-history-search"]')).toHaveAttribute('placeholder', 'Search queries');
+      await expect(page.locator('[data-slot="query-history-sort"]')).toHaveValue('newest');
+      await expect(page.locator('[data-slot="query-history-filters"]')).toContainText('Filter history');
+      await expect(page.locator('[data-slot="query-history-app"]')).toContainText('应用');
+      await expect(page.locator('[data-slot="query-history-empty"]')).toContainText('运行一次查询');
+      await expect(page.locator('[data-slot="query-history-clear"]')).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+
+      const run = page.locator('[data-slot="metric-query-bar"] button').filter({ hasText: 'Run Query' }).first();
+      await run.click();
+      await expect(count).toHaveText('1');
+      await page.locator('input[aria-label="指标名称"]').fill('otelcol_exporter_queue_size');
+      await run.click();
+      await expect(count).toHaveText('2');
+      await toggle.click();
+      await expect(items).toHaveCount(2);
+      await expect(summary).toHaveAttribute('data-count', '2');
+      await expect(page.locator('[data-slot="query-history-group"]').first()).toHaveAttribute('data-group', 'today');
+      await expect(items.first().locator('code')).toContainText('otelcol_exporter_queue_size');
+      await expect(items.first().locator('[data-slot="query-history-star"]')).toHaveAttribute('aria-label', 'Star query');
+      await expect(items.first().locator('[data-slot="query-history-run"]')).toHaveAttribute('aria-label', 'Run query');
+      await expect(items.first().locator('[data-slot="query-history-delete"]')).toHaveAttribute('aria-label', 'Delete query');
+
+      await page.locator('[data-slot="query-history-search"]').fill('queue');
+      await expect(items).toHaveCount(1);
+      await expect(summary).toHaveAttribute('data-count', '1');
+      await page.locator('[data-slot="query-history-search"]').fill('nomatch');
+      await expect(page.locator('[data-slot="query-history-empty"]')).toContainText('没有匹配');
+      await page.locator('[data-slot="query-history-search"]').fill('');
+      await page.locator('[data-slot="query-history-star"]').first().click();
+      await expect(items.first()).toHaveAttribute('data-starred', 'true');
+      await expect(items.first().locator('[data-slot="query-history-star"]')).toHaveAttribute('aria-label', 'Unstar query');
+      await page.locator('[aria-label="Query history views"] [role="tab"]').nth(1).click();
+      await expect(items).toHaveCount(1);
+      await expect(summary).toHaveAttribute('data-tab', 'starred');
+      await page.locator('[aria-label="Query history views"] [role="tab"]').first().click();
+      await page.locator('[data-slot="query-history-sort"]').selectOption('oldest');
+      await expect(items.first().locator('code')).toContainText('go_goroutines');
+      await page.locator('[data-slot="query-history-sort"]').selectOption('newest');
+
+      // 重跑一条历史：抽屉关闭、URL 与编辑器口径一致，同口径不重复入历史。
+      await page.locator('[data-slot="query-history-run"]').first().click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page).toHaveURL(/q=otelcol_exporter_queue_size/);
+      await expect(page.locator('input[aria-label="指标名称"]')).toHaveValue('otelcol_exporter_queue_size');
+      await expect(count).toHaveText('2');
+      await page.reload();
+      await expect(toggle).toBeVisible({ timeout: 15_000 });
+      await expect(count).toHaveText('2');
+
+      // Code 模式的历史记录带 mode=code，重跑后回到 Code 编辑器。
+      await page.locator('[data-slot="metric-query-mode"] [data-mode="code"]').click();
+      await page.locator('[data-slot="metric-query-expr"]').fill('max(go_goroutines)');
+      await page.locator('[data-slot="metric-query-code-run"]').click();
+      await expect(count).toHaveText('3');
+      await toggle.click();
+      await expect(items.first()).toHaveAttribute('data-mode', 'code');
+      await expect(items.first().locator('code')).toHaveText('max(go_goroutines)');
+      await page.locator('[data-slot="query-history-run"]').first().click();
+      await expect(page.locator('[data-slot="metric-query-expr"]')).toHaveValue('max(go_goroutines)');
+      await expect(page).toHaveURL(/queryMode=code/);
+      await expect(count).toHaveText('3');
+
+      // 按 Application 隔离：切到另一个 App 后不显示原 App 的记录。
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-b');
+      await expect(count).toHaveText('0');
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-a');
+      await expect(count).toHaveText('3');
+      await toggle.click();
+      await expect(page.locator('[data-slot="query-history-app"]')).toHaveText('应用 A');
+      await page.locator('[data-slot="query-history-delete"]').first().click();
+      await expect(items).toHaveCount(2);
+      await page.locator('[data-slot="query-history-clear"]').click();
+      await expect(items).toHaveCount(0);
+      await expect(summary).toHaveAttribute('data-count', '0');
+      await expect(page.locator('[data-slot="query-history-empty"]')).toContainText('运行一次查询');
+      await expect(page.locator('[data-slot="query-history-clear"]')).toBeDisabled();
+      await page.locator('[data-slot="query-history-dialog"] button[aria-label="Close"]').click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

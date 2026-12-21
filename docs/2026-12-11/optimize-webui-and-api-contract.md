@@ -15942,3 +15942,133 @@ min/max/avg/last。
   Split、`GROUP BY` 之外的口径仍明确未做；分层拓扑的 remote retention
   store 内存态、双 scheduler 属主、Kafka 单副本 emptyDir、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十二批：Metrics Query 补齐 Grafana Explore 式 Query history
+
+### 起因
+
+`ctrl+k` 命令面板、查询历史、Split 在 130~161 批的边界里反复出现 20 多次。
+本批按「一个功能精细设计到极致」先关闭**查询历史**，不摊薄成三个半成品。
+
+真实 Grafana 12.2.0 对照（`/tmp/b170-grafana-explore.mjs`，只读登录，
+未改任何 Grafana 配置、没重置 admin 密码）：
+`/explore` 顶部有 `Query history` 按钮
+（`data-testid query-history-button`、`aria-label="Query history"`），
+展开后是底部抽屉 `Query history` / `Starred` / `Settings` 页签、
+`Filter history` + 数据源 chip、`Search queries`、`Newest first`、
+`today` / `two weeks ago` 时间分组、`Close query history`
+（`/tmp/b170-grafana-explore.log`、截图
+`grafana-shots/b170-grafana-query-history.png`）。
+`/tmp/b170-corejs.sh` 在 Grafana core JS 中确认
+`explore.bf3d9a70cdfcc91fa967.js` 与
+`9521.0b7d2037804c7b7e60d3.js` 同时含
+`Close query history` / `Delete query` / `Filter history` / `Load more` /
+`Newest first` / `Query history` / `Run query` / `Search queries` /
+`Star query` / `Unstar query`，即每行的星标、重跑、删除也是真实口径。
+
+### 改动
+
+- 新增 `useQueryHistory.ts`：`otel_admin_metric_query_history` 本地记录，
+  按 Application 隔离；同一口径重复提交只更新时间（保留星标），
+  星标条目不受 100 条上限裁剪；`Clear` 只清当前 App；
+  损坏 JSON / 隐私模式下退到空历史。
+- 新增 `QueryHistoryDrawer.tsx`：复用 `DetailDrawer` 的焦点陷阱与 Esc，
+  `Query history` / `Starred` 页签（含计数徽标）、`Filter history` +
+  当前 App chip、`Search queries`、`Newest first` / `Oldest first`、
+  `Today` / `Earlier` 分组，以及每行的 `Star query` / `Unstar query` /
+  `Run query` / `Delete query`、空态、`Clear history` 与结果计数播报。
+- `MetricQueryPanel.tsx` 增 `headerActions` 插槽，把 `Query history`
+  按钮挂在 Builder/Code 工具条右侧；不新增一整行工具栏，窄屏只留图标+计数。
+- `useMetricQuery.ts`：`QueryOverrides` 增 `groupBy` / `fill`，
+  新增 `applyQuery` 一次同步编辑器状态、URL 与请求口径，
+  避免历史重跑时 setState 未落地导致用旧的 `GROUP BY` / `FILL` 发请求；
+  首屏/切 App 的自动默认查询 `selectMetric` 改为 silent，
+  不写 URL、不进历史（与深链恢复、自动刷新同一口径）。
+- `MetricsPage.tsx`：`commitQuery` 在写 URL 的同时记一条历史，
+  口径含 `raw` / `mode`，因此 Code 模式也能还原；`runHistoryEntry`
+  把编辑器模式、`queryMode` URL 与 `applyQuery` 一次对齐。
+- 新增 `tests/verify.spec.ts` 定向用例：深浅色 × 390/1600，
+  静默深链不入历史、两次显式提交、检索/排序/星标/Starred、
+  Code 口径重跑、刷新持久化、按 App 隔离、Delete/Clear、Esc、
+  无横向溢出与 `STATE_CONTRAST`。
+
+### 验证证据
+
+- 真实浏览器护栏 `/tmp/b170-verify.mjs` **132/132**：
+  `collector.local` 与 `split.local` × 浅色/深色/390px，无 route mock、
+  无 port-forward，真实 `/api/v2/*` 全 2xx；断言深链静默、显式提交、
+  Grafana 控件集合与 aria-label、Search/Sort/Star/Starred、重跑去重、
+  刷新持久化、按 App 隔离、Delete/Clear、Esc、AA 对比度与不横向溢出。
+- 逐张目视复核的改后截图
+  `grafana-shots/b170-query-history-settled-light.png` /
+  `-dark.png` / `-mobile.png`：抽屉 512px（390px 时全宽）、
+  深浅色语义令牌、窄屏 `Search queries` 独占一行且 `Newest first`
+  右对齐、行内星标与 Run/Delete 排布无重叠。
+- 正向 HTML `e35901a464e78177`（两个 Ingress 一致）；
+  `/tmp/b168-assets.sh` **34/34**：16 个 `dist/assets` 在两个 host 上
+  sha256 全等；主 CSS `index-BroYCI7i.css` `a2e91258…`、
+  入口 `index-CNB1C3-p.js` `6ec09143…`、
+  lazy `MetricsPage-zR3sfMdR.js` `ef53319d…`。
+- 干净全量 e2e **`311 passed (19.7m)`**，零回归；定向 e2e `1 passed`；
+  `npm run build`（`✓ built`）、
+  `npx tsc --noEmit`、`go test ./...`、`go build ./...`、
+  `git diff --check`、禁用前端关键字 0 命中、
+  `VERIFY_SUMMARY pass=27 fail=0`（分层拓扑）。
+- 严格构建/部署：本批 5 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；`kubectl delete pod` 重建
+  all-in-one 并 `rollout restart` 5 个分层角色，`kubectl rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b170-negative.sh` 精确 `git show HEAD:<path>` 退回 3 个已跟踪产品文件
+（保留新用例、护栏与两个新组件文件，此时它们不再被引用），
+严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `25c18320abe49c63`，与本批正向
+  `e35901a464e78177` 不同。
+- 护栏 **0/6（6 FAIL，完整 SUMMARY）**：6 个 host/主题/视口组合全部在
+  `[data-slot="query-history-toggle"]` 25s 等待超时。
+- 定向 e2e **1 failed**（`query-history-toggle` 15s 不可见）。
+- `/tmp/b170-restore.sh` 恢复正向文件后严格重建/重部署：正向 HTML 回到
+  `e35901a464e78177`、护栏 132/132、资源 34/34、分层 verify 27/27、
+  定向 1 passed，并跑出干净全量 e2e `311 passed`。
+
+### 如实记录的工具自查
+
+- 护栏首轮 **114/132**：切 App 后新 App 多出 1 条历史、切回后 3 条。
+  根因不是测试写错，而是 `selectMetric` 被首屏/切 App 的自动默认查询
+  使用却调用 `onCommit`，把非用户动作记成了历史。把它改成 silent
+  后 132/132；这也让「只记显式查询」的口径真正成立。
+- 首张浅色截图抽屉只有 240px、控件挤成一团：截图拍在 250ms 入场动画
+  中间。用 `/tmp/b170-shots.mjs` 等动画落定补拍，实测抽屉 512px；
+  窄屏截图又发现 `Search queries` 被挤到 67px，改成
+  `w-full sm:w-auto sm:flex-1` + 排序控件 `ml-auto sm:ml-0`，
+  复看 `b170-query-history-settled-mobile.png` 已独占一行且无溢出。
+- Grafana 对照时 `input[placeholder="Enter a Trace ID..."]` 命中 0，
+  改查 `[placeholder]` 后发现是 Grafana 自绘输入；
+  改由 core JS 的 i18n 字符串确认行级控件口径，没有把探针失败
+  写成「Grafana 不支持」。`/tmp/b170-grafana-history-entry.mjs` 的
+  第二次抽屉探针显示 `open:false` 也如实记录，不拿它当正向证据。
+- 定向 e2e 首轮即通过；`npx tsc --noEmit` 在开发期先报过
+  `useQueryHistory` 的 `mode: string` 推断过宽与 `history` 声明顺序
+  两处错误，分别用返回类型标注、调整 hook 声明位置解决。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 历史是本地（localStorage）的、按 Application 隔离的客户端记录，
+  不新增后端接口、不跨浏览器同步；Grafana 的 `Settings` 页签、
+  `Load more` 分页、数据源多选 chip、跨设备查询历史未复刻。
+  `Filter history` 的 chip 对应当前 App（自有查询层按 App 隔离），
+  底部抽屉改成复用本仓库的右侧 `DetailDrawer`，不宣称是同样的布局。
+- 查询历史本批已补齐（不再列为遗留项）；`ctrl+k` 命令面板、
+  `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
+  分层拓扑的 remote retention store 内存态、双 scheduler 属主、
+  Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。

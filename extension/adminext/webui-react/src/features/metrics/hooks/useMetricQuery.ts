@@ -24,6 +24,9 @@ export interface QueryOverrides {
   raw?: string;
   /** 从 URL 恢复后自动重查：条件已在 URL 上，不要再写回覆盖它 */
   silent?: boolean;
+  /** 从 Query history 重跑：一次带齐全部口径，避免 setState 与请求竞态 */
+  groupBy?: string;
+  fill?: string;
 }
 
 /** 一次显式提交的完整查询口径，供页面写回 URL 做深链/刷新还原。 */
@@ -68,6 +71,8 @@ export interface UseMetricQueryReturn {
   executeQuery: (overrides?: QueryOverrides) => Promise<void>;
   /** 从左栏 facet 选中指标：写入输入框并用该名称立即查询，避免 setState 时序竞态 */
   selectMetric: (name: string) => Promise<void>;
+  /** 从 Query history 重跑一条完整口径（同时写回编辑器与 URL） */
+  applyQuery: (query: CommittedQuery) => Promise<void>;
   /** 切换 Applications 时清掉本页查询条件与结果 */
   reset: () => void;
 }
@@ -120,6 +125,8 @@ export function useMetricQuery(
     const effAgg = overrides?.aggregation ?? aggregation;
     const effStep = overrides?.step ?? step;
     const effService = overrides?.service ?? serviceFilter;
+    const effGroupBy = overrides?.groupBy ?? groupBy;
+    const effFill = overrides?.fill ?? fill;
     if (!effMetric.trim()) {
       setError('Please enter a metric name');
       return;
@@ -141,8 +148,8 @@ export function useMetricQuery(
         end,
         step: effStep || defaultStep,
         aggregation: effAgg !== 'avg' ? effAgg : undefined,
-        groupBy: groupBy || undefined,
-        fill: fill !== 'null' ? fill : undefined,
+        groupBy: effGroupBy || undefined,
+        fill: effFill !== 'null' ? effFill : undefined,
       });
 
       const series = seriesToChartSeries(resp);
@@ -185,8 +192,8 @@ export function useMetricQuery(
     aggregation: overrides?.aggregation ?? aggregation,
     step: overrides?.step ?? step,
     service: overrides?.service ?? serviceFilter,
-    groupBy,
-    fill,
+    groupBy: overrides?.groupBy ?? groupBy,
+    fill: overrides?.fill ?? fill,
   }), [labels, aggregation, step, serviceFilter, groupBy, fill]);
 
   const executeQuery = useCallback((overrides?: QueryOverrides) => {
@@ -195,9 +202,29 @@ export function useMetricQuery(
   }, [run, metricInput, onCommit, committed]);
   const selectMetric = useCallback((name: string) => {
     setMetricInput(name);
-    onCommit?.(committed(name));
+    // 首屏 / 切 App 自动选默认指标不是用户显式提交：不写 URL、不进 Query history。
     return run(name);
-  }, [run, onCommit, committed]);
+  }, [run]);
+  /** 历史重跑：先同步编辑器状态，再用同一份显式 overrides 发请求，
+   *  这样 groupBy / fill 不会因为 setState 尚未落地而用旧值。 */
+  const applyQuery = useCallback((query: CommittedQuery) => {
+    const metric = query.metric.trim();
+    if (!metric) return Promise.resolve();
+    const next: QueryOverrides = {
+      metric, labels: query.labels ?? '', aggregation: query.aggregation ?? 'avg',
+      step: query.step ?? '', service: query.service ?? '',
+      groupBy: query.groupBy ?? '', fill: query.fill ?? 'null', raw: query.raw,
+    };
+    setMetricInput(metric);
+    setLabels(next.labels!);
+    setAggregation(next.aggregation!);
+    setStep(next.step!);
+    setServiceFilter(next.service!);
+    setGroupBy(next.groupBy!);
+    setFill(next.fill!);
+    onCommit?.({ ...query, metric });
+    return run(metric, next);
+  }, [run, onCommit]);
   const reset = useCallback(() => {
     seqRef.current += 1;
     setMetricInput('');
@@ -233,6 +260,7 @@ export function useMetricQuery(
     requestId,
     executeQuery,
     selectMetric,
+    applyQuery,
     reset,
   };
 }
