@@ -15760,3 +15760,185 @@ min/max/avg/last。
   trace 级 `Prev` / `Next` 仍明确未做；
   分层拓扑的 remote retention store 内存态、双 scheduler 属主、
   Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十一批：Trace 详情补齐 Grafana 口径的 Span Filters 与结果集导航
+
+### 起因
+
+150~160 批反复把「trace 抽屉的 `Span Filters` / trace 级 `Prev` / `Next`」
+写进本批边界。真实浏览器复核：本仓库 Trace 详情只有一条自由文本
+`Search service, operation, attributes...` 与顶部两个箭头
+`Previous match` / `Next match`，无法按 service、operation、时长或 tag
+结构化收窄，也没有 `Clear` / `Show matches only`。
+
+真实 Grafana 12.2.0 对照（`/tmp/b169-grafana-spanfilters.mjs`、
+`/tmp/b169-grafana-drawer.mjs`、`/tmp/b169-grafana-nav.mjs`，只读登录，
+未改任何 Grafana 配置）：打开 Traces Drilldown 中真实 trace
+`7839d733a5379e20535631d8a0ec4bb1` 的抽屉，折叠态是
+`Span Filters | 2 spans | Prev | Next`；展开态是
+`Service name = All service names`、`Span name = All span names`、
+`Duration >`、`Duration <`、`Tags Select tag = Select value`、
+`Clear`、`Show matches only`（`/tmp/b169-grafana.log`、
+截图 `grafana-shots/b169-grafana-span-filters.png`）。用
+`/tmp/b169-find-plugin.sh` 定位到 Grafana core JS
+`9521.0b7d2037804c7b7e60d3.js`，其中 `next-prev-result`、
+`trace-page-search-bar`、`Prev result button`、`Next result button`、
+`Clear filters button`、`Show matches only` 均为 1/1/1/1/1/3 次命中
+（`/tmp/b169-corejs.sh`），确认控件与导航口径，而不是照着印象设计。
+
+### 改动
+
+- `TraceDetail.tsx` 新增 `SpanFilterCriteria` 与 `spanMatchesFilters`：
+  自由文本、service、operation、`Duration >/<`（ms）、tag key/value
+  之间是 AND；时长优先取 `durationNano`，缺失时用 `end-start`；
+  未设置任何条件时返回 false，不把「无过滤」误判成「全部命中」。
+- 条件选项全部来自已加载 trace 的 spans（`serviceOptions` /
+  `operationOptions` / `tagKeyOptions` / `tagValueOptions`，排序去重、上限 60），
+  tag value 随 key 级联、无 key 时禁用。
+- 新增 `visibleSpans`：`Show matches only` 只改变可见集合，Prev/Next 的
+  索引始终相对可见集合；virtualizer、鸟瞰图、birdseye、高亮集合、
+  聚焦 span、搜索摘要与 `spans=` 全部统一改用可见集合，
+  避免「过滤后列表与导航指向不同下标」。
+- Timeline 下新增 `trace-span-filters` 折叠区：1/2/4 列响应式网格，
+  `Service name` / `Span name` / `Duration > (ms)` / `Duration < (ms)` /
+  `Tags · key` / `Tags · value` / `Clear` / `Show matches only` / 结果计数 /
+  `Prev` / `Next`。`aria-label` 沿用 Grafana 的
+  `Clear filters button` / `Show matches only switch` /
+  `Prev result button` / `Next result button`；两处 Prev/Next 复用既有
+  `navigateMatch`，结构化条件和自由文本共用同一结果集。
+- 窄屏布局修正（真实截图发现）：头部外层在 390px 改 `flex-col`、
+  h3 两段标题 `basis-full` + `truncate`、小屏隐藏 `/` 分隔符；
+  实测标题容器宽度 6px → 267px，不再竖排成单字。新增折叠条用
+  `flex-shrink-0` + `pb-2` + 紧凑 `py-1`（38px，按钮 30px），
+  390px 底部分栏的虚拟列表实测 199.5px → 207.5px，不被新控件挤到
+  既有 200px 契约之下。
+- `tests/verify.spec.ts` 新增定向用例（深浅色 × 390/1600）：控件集合与
+  Grafana aria-label、级联禁用、AND 语义、结果集导航索引、
+  `Show matches only` 的可见行数、不可能的时长下限、Clear 后仍受
+  自由文本约束、无横向溢出与可见文本对比度。鸟瞰图 `sr-only` 时长文本
+  被 clip 到 1px，用例内单独用 `VISIBLE_STATE_CONTRAST` 排除它，
+  **不改**全站 `STATE_CONTRAST` 口径。
+
+### 验证证据
+
+- 真实浏览器护栏 `/tmp/b169-verify.mjs` **54/54**：`collector.local` 与
+  `split.local` × 1458 浅色/深色/390px，无 route mock、无 port-forward，
+  真实 trace `63e038575a7a9c6471b531f0af899c94`（4 spans、3 个 operation、
+  23 个 tag key，含 `http.response_status_code`）；展开面板的候选集、
+  Operation 过滤、Prev/Next 聚焦、不可能的 `Duration >`、tag key/value、
+  Clear、真实 API 全 2xx、无横向溢出均断言通过。
+- 真实改后截图 `grafana-shots/b169-span-filters.png`（桌面浅色）、
+  `b169-span-filters-dark.png`（深色）、`b169-span-filters-mobile.png`
+  （390px）、`b169-mobile-probe.png`：4 列/1 列布局、深浅色语义令牌、
+  窄屏标题两行截断与面板顺序已逐张目视复核。
+- 正向 HTML `f8b6241ebb4a58be`（布局密度收敛后最终构建）；
+  `/tmp/b168-assets.sh` **34/34**：`dist/index.html` 与两个 Ingress 的
+  `/ui/` 字节相等，16 个 `dist/assets` 在两个 host 上 sha256 全等；
+  主 CSS `index-BD_7QHfe.css` `de162e62…`、
+  入口 `index-DyTfSb0g.js` `6c0a8bf3…`、
+  lazy `TracesPage-BgSGlvAw.js` `80251208…`。
+- 干净全量 e2e **`310 passed (19.2m)`**，零回归；定向 e2e `1 passed`，
+  4 个回归用例定向复跑 `5 passed`；`npm run build`（`✓ built`）、`npx tsc --noEmit`、
+  `go test ./...`、`go build ./...`、`git diff --check`、
+  禁用前端关键字 0 命中、`VERIFY_SUMMARY pass=27 fail=0`（分层拓扑）。
+- 严格构建/部署：本批 8 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；`kubectl delete pod` 重建
+  all-in-one 并 `rollout restart` 5 个分层角色，`kubectl rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b169-negative.sh` 精确 `git show HEAD:extension/adminext/webui-react/src/components/TraceDetail.tsx`
+退回产品文件（sha256 `ea752367…`，与改动前备份
+`/tmp/b169-tracedetail.before.tsx` 完全一致），保留全部新增用例与护栏，
+严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `83d1dafc9930c9f3`（即 160 批已提交的前端产物），与本批
+  正向 `f8b6241ebb4a58be` 不同。
+- 护栏 **0/6（6 FAIL，完整 SUMMARY）**：6 个视口/主题组合全部在
+  `[data-slot="trace-span-filters-toggle"]` 20s 等待超时，证明新控件确实
+  来自本批产品文件，而不是测试或护栏自造的 DOM。
+- 定向 e2e **1 failed**（`[data-slot="trace-span-filters"]` 5s 不可见）。
+- `/tmp/b169-restore.sh` 恢复正向文件（最终 sha256 `d886d473…`），
+  严格重建/重部署后：正向 HTML 回到 `f8b6241ebb4a58be`、
+  护栏 54/54、资源 34/34、分层 verify 27/27、定向 1 passed，
+  并跑出干净全量 e2e `310 passed`。
+
+### 如实记录的工具自查
+
+- Grafana 对照时 `getByRole('button',{name:/^Next$/})` 命中 0；改查
+  `div[role=button][aria-label]` 与 core JS i18n 字符串才定位到
+  `Prev result button` / `Next result button`，并把同名 aria-label
+  落在本仓库控件上，方便用 Grafana 的真实口径做断言。
+- 首次使用的 Grafana trace ID 已过期；用 `/tmp/b169-traces.sh` 拉当前
+  Tempo 搜索结果，改用 `7839d733…`（抽屉对照）与 `63e0385…`（本仓库
+  真实数据护栏）。
+- 开发期 `npx tsc --noEmit` 曾报 TS6133（新增 state/选项先于 UI 落地），
+  UI 完整插入后归零。
+- 护栏首轮 52/54：390px 下虚拟列表位于首屏折叠之下、渲染 0 行，
+  把行数断言限定在宽视口、保留「无横向溢出/无 pageerror」后 54/54。
+- 窄屏截图暴露头部标题被挤成单字竖排；`/tmp/b169-header-geo.mjs`
+  量到 h3 宽 6px，修布局后 267px 并复测护栏 54/54。
+- 新定向 e2e 首轮把 `evaluateAll(...)` 的 Promise 直接交给 `expect`
+  （报 `Received: Promise {}`）；改为 `expect(await ...)` 后通过。
+  次轮 `STATE_CONTRAST` 报 2.04~2.40 的低对比元素：
+  `/tmp/b169-contrast-probe.mjs` 定位到既有的 `sr-only` 鸟瞰图时长文本
+  （clip 到 1px，不是可见文本）。只在**新用例**引入排除 `sr-only` 的
+  `VISIBLE_STATE_CONTRAST`；一次全局替换误改了 36 处既有断言，
+  已全部还原为共享 `STATE_CONTRAST`，不削弱原有 120+ 处对比度口径。
+- 首次干净全量 e2e **306 passed / 4 failed**（19.3m），逐项复核而非放过：
+  `图表 tooltip 转义后端序列名` 单独复跑 `1 passed`，是整套件负载下的
+  真实后端数据时序抖动；`底部分栏窄屏自适应` 从 200px 契约跌到
+  199.5px，属于新折叠条挤占列表高度的真实布局回归，用
+  `/tmp/b169-geometry.mjs` 量到折叠条 46px，收敛为 38px 后回到 207.5px；
+  `Timeline 折叠区与键值表键盘边界` 的 `TIMELINE_STATE` 把
+  `button[aria-expanded][aria-controls]` 全量当 SpanDetail 折叠区，
+  新披露按钮默认 `false` 且无 `id` 导致口径误命中，探针与两处 `.first()`
+  交互限定为 `[id]`；`搜索行语义色与页签回归` 的摘要正则仍是旧
+  `^\d+/\d+$`，改为 Grafana 式 `^\d+/\d+ matches$`。修正后 5 个
+  定向用例 `5 passed`，并再跑一次干净全量 e2e。
+- 第二次干净全量 e2e **309 passed / 1 failed**（19.0m）：
+  `Metrics Breakdown 取值下钻、返回与状态播报` 在 `返回` 后
+  `BREAKDOWN_STATE.none` 为 `undefined`——URL 已清掉 `breakdown=` 但
+  breakdown 根节点尚未被 React 卸载，属于既有夹具的时序竞态（本批未改
+  Metrics 代码）。把该断言改为 `expect.poll(...).none` 等 DOM 收敛，
+  定向连续 3 次 `1 passed` 后再跑干净全量 e2e；这不是放宽断言，仍要求
+  `none === true` 与后续 `metrics-browser` 可见。
+- 第三次干净全量 e2e **309 passed / 1 failed**（19.2m）：
+  `图表 tooltip 转义后端序列名且主题可当场切换` 的 canvas 不可见，
+  `error-context.md` 显示页面落到 `http_server_request_body_size_bucket`
+  的 0 桶热力图——夹具没 mock 真实 `metrics/names`，默认指标随真实后端
+  1h 内的指标排序变化；首次全量里同一用例也曾失败、定向单跑通过。
+  按既有夹具惯例固定 `metrics/names` 为 `["go_goroutines","other"]`
+  并在 URL 上写 `q=go_goroutines`，定向连续 3 次 `1 passed`，
+  XSS 转义与主题切换断言一条未删；随后干净全量 e2e
+  **`310 passed (19.2m)`**，零回归。
+- 布局密度修正改变了前端产物（HTML `c3d6ef50…` → `f8b6241e…`），
+  因此负向/恢复链在最终构建上又完整跑了一遍：护栏仍 0/6、定向仍 1 failed，
+  恢复后 54/54、34/34、27/27、定向 1 passed。
+- `curl` 被环境 hook 重定向到 context-mode，哈希/入口探针统一放进
+  `/tmp/b169-*.sh` 脚本；Grafana 只读登录**没有重置 admin 密码**，
+  也没有写入任何 Grafana 对象。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 过滤只在前端对**已加载的整条 trace** 的 spans 做客户端匹配；不新增
+  后端/TraceQL 接口，条件不进 URL、不跨页面持久化，`Duration >/<`
+  用 `durationNano` 与 `end-start` 回退的毫秒值；tag 候选只取本 trace
+  中出现过且排序去重的前 60 个 key/value，不宣称复刻 Grafana 的
+  远程 tag 值检索。
+- `Show matches only` 直接在扁平列表上保留命中项，该模式下父子树层级
+  不再完整保留（这是「只显示命中」的取舍，如实记录）；禁用态用
+  `opacity-40`，computed-style 对比度口径不量化 opacity。
+- trace 抽屉的 `Span Filters` 与 trace 级 `Prev` / `Next` 本批已补齐
+  （不再列为遗留项）；默认 `Feedback`、`ctrl+k` 命令面板、查询历史、
+  Split、`GROUP BY` 之外的口径仍明确未做；分层拓扑的 remote retention
+  store 内存态、双 scheduler 属主、Kafka 单副本 emptyDir、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项。

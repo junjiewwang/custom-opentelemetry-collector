@@ -3120,6 +3120,9 @@ test('图表 tooltip 转义后端序列名且主题可当场切换', async ({ pa
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript(() => { (window as unknown as { __xss: string[] }).__xss = []; });
   const payload = '<img src=x onerror="window.__xss.push(\'XSS-FIRED\')">';
+  // 固定指标名单与 URL 指标，避免真实 names 端点排序变化把页面落到 _bucket 热力图。
+  await page.route('**/api/v2/observability/metrics/names**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":["go_goroutines","other"]}' }));
   await page.route('**/api/v2/observability/metrics/query_range**', route => {
     const now = Date.now();
     return route.fulfill({ status: 200, contentType: 'application/json',
@@ -3130,7 +3133,7 @@ test('图表 tooltip 转义后端序列名且主题可当场切换', async ({ pa
           values: [{ timeUnixMilli: String(now - 60000), value: 5 }, { timeUnixMilli: String(now), value: 6 }] },
       ] }) });
   });
-  await page.goto('/ui/metrics?tab=query');
+  await page.goto('/ui/metrics?tab=query&q=go_goroutines');
   const canvas = page.locator('[data-slot="panel-card"] canvas').first();
   await expect(canvas).toBeVisible({ timeout: 10_000 });
   const box = await canvas.boundingBox();
@@ -8108,7 +8111,7 @@ const TIMELINE_STATE = () => {
     aria: e.getAttribute('aria-label'), expanded: e.getAttribute('aria-expanded'),
     bg: getComputedStyle(e).backgroundColor, ring: e.className.includes('focus-visible:ring-primary-500'),
   }));
-  const accordions = [...d.querySelectorAll('button[aria-expanded][aria-controls]')].map(e => {
+  const accordions = [...d.querySelectorAll('button[aria-expanded][aria-controls][id]')].map(e => {
     const panel = document.getElementById(e.getAttribute('aria-controls') || '');
     return { t: (e.textContent || '').trim().slice(0, 20), expanded: e.getAttribute('aria-expanded'),
       id: e.id, controls: e.getAttribute('aria-controls'),
@@ -8138,7 +8141,7 @@ const TIMELINE_STATE = () => {
     rows, accordions, copies, pills, values,
     table: d.querySelector('table')?.getAttribute('aria-label') ?? null,
     search: { input: !!d.querySelector('input[placeholder*="Search service"]'),
-      summary: [...d.querySelectorAll('span')].map(e => (e.textContent || '').trim()).find(t => /^\d+\/\d+$/.test(t)) || null },
+      summary: [...d.querySelectorAll('span')].map(e => (e.textContent || '').trim()).find(t => /^\d+\/\d+ matches$/.test(t)) || null },
     active: { tag: document.activeElement?.tagName, aria: document.activeElement?.getAttribute('aria-label') },
   };
 };
@@ -8173,7 +8176,7 @@ test('Trace 详情 Timeline 折叠区与键值表键盘边界', async ({ page })
       await openDetailTrace(page);
       await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
       await page.locator('[role="dialog"] div[role="button"][aria-expanded]').first().click();
-      await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first()).toBeVisible();
+      await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls][id]').first()).toBeVisible();
       let s = await page.evaluate(TIMELINE_STATE);
       expect(s, `state dark=${dark} width=${width}`).not.toBeNull();
       expect(s!.sw).toBeLessThanOrEqual(width);
@@ -8195,7 +8198,7 @@ test('Trace 详情 Timeline 折叠区与键值表键盘边界', async ({ page })
       // 程序式 focus 不触发 :focus-visible；补一次键盘操作建立键盘模态，再等 opacity 过渡落定。
       await page.keyboard.press('Shift');
       await expect.poll(() => copy.evaluate(e => getComputedStyle(e).opacity), { timeout: 5_000 }).toBe('1');
-      const acc = page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first();
+      const acc = page.locator('[role="dialog"] button[aria-expanded][aria-controls][id]').first();
       await acc.focus();
       await page.keyboard.press('Enter');
       s = await page.evaluate(TIMELINE_STATE);
@@ -8267,7 +8270,7 @@ test('Trace 详情属性值与状态胶囊语义色回归', async ({ page }) => 
     await openDetailTrace(page);
     await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
     await page.locator('[role="dialog"] div[role="button"][aria-expanded]').first().click();
-    await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls]').first()).toBeVisible();
+    await expect(page.locator('[role="dialog"] button[aria-expanded][aria-controls][id]').first()).toBeVisible();
     const s = await page.evaluate(TIMELINE_STATE);
     expect(s!.hard, `hard dark=${dark}`).toEqual([]);
     expect(s!.faint).toBe(0);
@@ -12435,6 +12438,9 @@ test('Metrics Breakdown 取值下钻、返回与状态播报', async ({ page }) 
       expect(s.cards.find(c => c.label === 'http_response_status_code')?.values.map(v => v.value)).toEqual(['200']);
       await page.locator('[data-slot="metric-breakdown-back"]').click();
       await expect(page).not.toHaveURL(/breakdown=/);
+      // URL 先于 React 卸载 breakdown 根节点，等 DOM 收敛再取状态。
+      await expect.poll(async () => (await page.evaluate(BREAKDOWN_STATE)).none,
+        { timeout: 10_000 }).toBe(true);
       s = await page.evaluate(BREAKDOWN_STATE);
       expect(s.none).toBe(true);
       await expect(page.locator('[data-slot="metrics-browser"]')).toBeVisible();
@@ -14152,6 +14158,189 @@ test('Dashboard _bucket 面板与 Edit panel 抽屉统一热力图语义', async
       await page.locator('[data-slot="metric-panel-editor-cancel"]').click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
+
+/**
+ * Trace 鸟瞰图用 `sr-only` 承载窄条上放不下的时长文本；它被 clip 到 1px，
+ * 不是可见文本，因此不纳入全站 STATE_CONTRAST 的可见对比度口径。
+ */
+const VISIBLE_STATE_CONTRAST = () => {
+  const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+  const lum = (c: number[]) => {
+    const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+  };
+  const bg = (e: Element): number[] => { let n: Element | null = e;
+    while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+      if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+    return [255, 255, 255]; };
+  return [...document.querySelectorAll('h1,h2,h3,p,span,div,button,summary,pre')]
+    .filter(e => !e.classList.contains('sr-only') && (e.textContent || '').trim()
+      && e.children.length === 0 && e.getBoundingClientRect().width > 0)
+    .map(e => { const fg = parse(getComputedStyle(e).color); if (!fg) return 10;
+      const [x, y] = [lum(fg), lum(bg(e))].sort((a, b) => b - a); return (x + 0.05) / (y + 0.05); })
+    .filter(r => r < 4.5);
+};
+
+/**
+ * 第一百六十一批：Trace 详情补齐 Grafana TraceView 的 Span Filters 口径。
+ * Grafana 12.2 的 trace 抽屉展开后给出 Service name / Span name /
+ * Duration > / Duration < / Tags / Clear / Show matches only，以及
+ * "Prev result button" / "Next result button" 的结果集导航；本批让结构化
+ * 条件与已有自由文本搜索共用同一个匹配集合与 Prev/Next。
+ */
+test('Trace 详情 Span Filters 与 Prev/Next 共用结构化结果集', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const tid = 'fedcba0987654321fedcba0987654322';
+  const now = Date.now() * 1_000_000;
+  const rows = [
+    { service: 'collector', name: 'GET /es/items/{id}', ms: 2.29, status: '200', method: 'GET' },
+    { service: 'collector', name: 'ES /_search', ms: 40, status: '500', method: 'POST' },
+    { service: 'writer', name: 'ES /_bulk', ms: 120, status: '200', method: 'POST' },
+    { service: 'writer', name: 'ES /_search', ms: 8, status: '200', method: 'GET' },
+  ];
+  const spans = rows.map((r, i) => ({
+    traceId: tid, spanId: 'span-' + i, parentSpanId: i === 0 ? '' : 'span-' + (i - 1),
+    name: r.name, kind: 'SPAN_KIND_INTERNAL', serviceName: r.service,
+    startTimeUnixNano: String(now + i * 1e8), endTimeUnixNano: String(now + i * 1e8 + r.ms * 1e6),
+    durationNano: String(r.ms * 1e6),
+    status: { code: r.status === '500' ? 'STATUS_CODE_ERROR' : 'STATUS_CODE_UNSET' },
+    attributes: [
+      { key: 'http.response_status_code', value: { stringValue: r.status } },
+      { key: 'http.method', value: { stringValue: r.method } },
+      { key: 'service.name', value: { stringValue: r.service } },
+    ],
+  }));
+  const fixture = { traceId: tid, durationNano: '400000000', spanCount: 4, serviceCount: 2,
+    rootServiceName: 'collector', rootSpanName: 'GET /es/items/{id}', spans };
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [fixture], total: 1 }) });
+    }
+    if (u.pathname === '/api/v2/observability/traces/' + tid) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto(`/ui/traces?traceID=${tid}`);
+      await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 15_000 });
+
+      const root = page.locator('[data-slot="trace-span-filters"]');
+      const toggle = page.locator('[data-slot="trace-span-filters-toggle"]');
+      const active = page.locator('[data-slot="trace-span-filters-active"]');
+      const panel = page.locator('[data-slot="trace-span-filters-panel"]');
+      const summary = page.locator('[data-slot="span-filter-summary"]');
+      const clear = page.locator('[data-slot="span-filter-clear"]');
+      const prev = page.locator('[data-slot="span-filter-prev"]');
+      const next = page.locator('[data-slot="span-filter-next"]');
+      const toolbar = page.locator('[role="dialog"] span.tabular-nums').filter({ hasText: /spans|matches/ }).first();
+      await expect(root).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(active).toHaveAttribute('data-active', 'false');
+      await expect(active).toHaveText('4 spans');
+      await expect(panel).toHaveCount(0);
+
+      // 展开后控件集合与 Grafana 口径一致，初始不可用状态明确。
+      await toggle.click();
+      await expect(panel).toHaveAttribute('role', 'group');
+      await expect(panel).toHaveAttribute('aria-label', 'Span Filters');
+      expect(await page.locator('[data-slot="span-filter-service"] option').evaluateAll(es => es.map(e => (e as HTMLOptionElement).value)))
+        .toEqual(['', 'collector', 'writer']);
+      expect(await page.locator('[data-slot="span-filter-operation"] option').evaluateAll(es => es.map(e => (e as HTMLOptionElement).value)))
+        .toEqual(['', 'ES /_bulk', 'ES /_search', 'GET /es/items/{id}']);
+      await expect(page.locator('[data-slot="span-filter-min-duration"]')).toHaveAttribute('placeholder', 'e.g. 0.1');
+      await expect(page.locator('[data-slot="span-filter-max-duration"]')).toHaveAttribute('placeholder', 'e.g. 100');
+      await expect(page.locator('[data-slot="span-filter-tag-value"]')).toBeDisabled();
+      await expect(clear).toHaveAttribute('aria-label', 'Clear filters button');
+      await expect(page.locator('[data-slot="span-filter-matches-only"]')).toHaveAttribute('aria-label', 'Show matches only switch');
+      await expect(prev).toHaveAttribute('aria-label', 'Prev result button');
+      await expect(next).toHaveAttribute('aria-label', 'Next result button');
+      await expect(clear).toBeDisabled();
+      await expect(prev).toBeDisabled();
+      await expect(next).toBeDisabled();
+      await expect(summary).toHaveText('4 spans');
+      await expect(summary).toHaveAttribute('data-matches', '0');
+
+      // Service 过滤产生结果集，两处 Prev/Next 与顶部工具栏共用匹配索引。
+      await page.locator('[data-slot="span-filter-service"]').selectOption('collector');
+      await expect(active).toHaveAttribute('data-active', 'true');
+      await expect(active).toHaveText('已设置');
+      await expect(summary).toHaveText('2 matches');
+      await expect(summary).toHaveAttribute('data-matches', '2');
+      await expect(prev).toBeEnabled();
+      await expect(next).toBeEnabled();
+      await expect(toolbar).toHaveText('1/2 matches');
+      await next.click();
+      await expect(toolbar).toHaveText('2/2 matches');
+      await prev.click();
+      await expect(toolbar).toHaveText('1/2 matches');
+
+      // Show matches only 收窄可见集合，导航索引仍相对可见集合。
+      await page.locator('[data-slot="span-filter-matches-only"]').check();
+      await expect(summary).toHaveText('2 matches');
+      if (width === 1600) {
+        await expect.poll(async () => page.locator('[role="dialog"] [data-index]').evaluateAll(
+          es => es.filter(e => getComputedStyle(e).display !== 'none').length), { timeout: 5_000 })
+          .toBeGreaterThan(0);
+        await expect.poll(async () => page.locator('[role="dialog"] [data-index]').count(),
+          { timeout: 5_000 }).toBe(2);
+      }
+      await page.locator('[data-slot="span-filter-matches-only"]').uncheck();
+
+      // 条件之间是 AND：collector + ES /_search 只剩一个 span。
+      await page.locator('[data-slot="span-filter-operation"]').selectOption('ES /_search');
+      await expect(summary).toHaveText('1 matches');
+      await expect(toolbar).toHaveText('1/1 matches');
+      await clear.click();
+      await expect(active).toHaveAttribute('data-active', 'false');
+      await expect(summary).toHaveText('4 spans');
+      await expect(clear).toBeDisabled();
+      await expect(prev).toBeDisabled();
+
+      // 不可能的 Duration 下限给 0 results，按钮不误导用户。
+      await page.locator('[data-slot="span-filter-min-duration"]').fill('999999');
+      await expect(summary).toHaveText('0 matches');
+      await expect(summary).toHaveAttribute('data-matches', '0');
+      await expect(prev).toBeDisabled();
+      await expect(next).toBeDisabled();
+      await clear.click();
+      await page.locator('[data-slot="span-filter-max-duration"]').fill('10');
+      await expect(summary).toHaveText('2 matches'); // 2.29ms 与 8ms
+      await clear.click();
+
+      // Tags key/value 级联，且与自由文本搜索共用 AND 语义。
+      await page.locator('[data-slot="span-filter-tag-key"]').selectOption('http.response_status_code');
+      await expect(page.locator('[data-slot="span-filter-tag-value"]')).toBeEnabled();
+      expect(await page.locator('[data-slot="span-filter-tag-value"] option').evaluateAll(es => es.map(e => (e as HTMLOptionElement).value)))
+        .toEqual(['', '200', '500']);
+      await page.locator('[data-slot="span-filter-tag-value"]').selectOption('500');
+      await expect(summary).toHaveText('1 matches');
+      const search = page.getByPlaceholder('Search service, operation, attributes...');
+      await search.fill('writer');
+      await expect(summary).toHaveText('0 matches');
+      await clear.click();
+      await expect(summary).toHaveText('2 matches'); // 仍受自由文本搜索约束
+      await page.locator('[aria-label="Clear search"]').click();
+      await expect(summary).toHaveText('4 spans');
+      await expect(active).toHaveAttribute('data-active', 'false');
+
+      // 窄屏标题不再被挤成 6px 单字竖排；两视口都不横向溢出。
+      if (width === 390) {
+        expect(await page.locator('[role="dialog"] h3').first().evaluate(e => e.getBoundingClientRect().width))
+          .toBeGreaterThan(200);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(VISIBLE_STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
   }
 });

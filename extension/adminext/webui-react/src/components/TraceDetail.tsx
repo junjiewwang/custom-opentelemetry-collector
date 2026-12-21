@@ -96,6 +96,37 @@ function spanMatchesSearch(node: SpanTreeNode, query: string): boolean {
   return false;
 }
 
+/** Grafana TraceView 的 Span Filters 口径：service / operation / duration / tag 的结构化匹配。 */
+interface SpanFilterCriteria {
+  query: string;
+  service: string;
+  operation: string;
+  minMs: number | null;
+  maxMs: number | null;
+  tagKey: string;
+  tagValue: string;
+}
+
+function spanMatchesFilters(node: SpanTreeNode, f: SpanFilterCriteria): boolean {
+  if (!f.query && !f.service && !f.operation && f.minMs === null && f.maxMs === null && !(f.tagKey && f.tagValue)) {
+    return false;
+  }
+  const span = node.span;
+  if (f.query && !spanMatchesSearch(node, f.query)) return false;
+  if (f.service && (span.serviceName || 'unknown') !== f.service) return false;
+  if (f.operation && span.name !== f.operation) return false;
+  if (f.minMs !== null || f.maxMs !== null) {
+    const ms = (Number(span.durationNano) || (Number(span.endTimeUnixNano) - Number(span.startTimeUnixNano))) / 1e6;
+    if (f.minMs !== null && ms < f.minMs) return false;
+    if (f.maxMs !== null && ms > f.maxMs) return false;
+  }
+  if (f.tagKey && f.tagValue) {
+    const attr = (span.attributes ?? []).find(a => a.key === f.tagKey);
+    if (!attr || String(anyValueToDisplay(attr.value)) !== f.tagValue) return false;
+  }
+  return true;
+}
+
 /** 判断 span 是否有错误 */
 function isSpanError(span: OTelSpan): boolean {
   return span.status?.code === 'STATUS_CODE_ERROR';
@@ -142,6 +173,15 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
   // 搜索状态
   const [searchQuery, setSearchQuery] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+  // Grafana 抽屉的 Span Filters：结构化条件与自由文本共用同一套匹配/Prev/Next 口径。
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [serviceFilter, setServiceFilter] = useState('');
+  const [operationFilter, setOperationFilter] = useState('');
+  const [minDuration, setMinDuration] = useState('');
+  const [maxDuration, setMaxDuration] = useState('');
+  const [tagKey, setTagKey] = useState('');
+  const [tagValue, setTagValue] = useState('');
+  const [matchesOnly, setMatchesOnly] = useState(false);
 
   // 虚拟滚动容器 ref
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -199,20 +239,45 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
     [spanTree, collapsedSpanIDs],
   );
 
-  // 搜索匹配的 span 索引列表
-  const matchedIndices = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    return flattenedSpans
-      .map((node, index) => (spanMatchesSearch(node, searchQuery.trim()) ? index : -1))
-      .filter(i => i >= 0);
-  }, [flattenedSpans, searchQuery]);
+  const serviceOptions = useMemo(
+    () => [...new Set(trace.spans.map(s => s.serviceName || 'unknown'))].sort(), [trace]);
+  const operationOptions = useMemo(
+    () => [...new Set(trace.spans.map(s => s.name))].sort(), [trace]);
+  const tagKeyOptions = useMemo(
+    () => [...new Set(trace.spans.flatMap(s => (s.attributes ?? []).map(a => a.key)))].sort().slice(0, 60), [trace]);
+  const tagValueOptions = useMemo(() => tagKey
+    ? [...new Set(trace.spans.flatMap(s => (s.attributes ?? [])
+      .filter(a => a.key === tagKey).map(a => String(anyValueToDisplay(a.value)))))].sort().slice(0, 60)
+    : [], [trace, tagKey]);
+  const minMs = minDuration.trim() !== '' && Number.isFinite(Number(minDuration)) ? Number(minDuration) : null;
+  const maxMs = maxDuration.trim() !== '' && Number.isFinite(Number(maxDuration)) ? Number(maxDuration) : null;
+  const hasFilters = !!(serviceFilter || operationFilter || minMs !== null || maxMs !== null || (tagKey && tagValue));
+  const filterActive = !!(searchQuery.trim() || hasFilters);
+  const criteria: SpanFilterCriteria = { query: searchQuery.trim(), service: serviceFilter,
+    operation: operationFilter, minMs, maxMs, tagKey, tagValue };
+  const matchesSpan = useCallback((node: SpanTreeNode) => spanMatchesFilters(node, criteria),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [criteria.query, criteria.service, criteria.operation, criteria.minMs, criteria.maxMs, criteria.tagKey, criteria.tagValue]);
+  const allMatchedIndices = useMemo(() => filterActive
+    ? flattenedSpans.map((node, index) => (matchesSpan(node) ? index : -1)).filter(i => i >= 0)
+    : [], [flattenedSpans, matchesSpan, filterActive]);
+  /** Show matches only 只改变可见集合；Prev/Next 的索引始终相对可见集合。 */
+  const visibleSpans = useMemo(() => {
+    if (!matchesOnly || !filterActive) return flattenedSpans;
+    const keep = new Set(allMatchedIndices);
+    return flattenedSpans.filter((_, i) => keep.has(i));
+  }, [flattenedSpans, allMatchedIndices, matchesOnly, filterActive]);
+  // 搜索 / 过滤匹配的 span 索引列表（相对 visibleSpans）
+  const matchedIndices = useMemo(() => filterActive
+    ? visibleSpans.map((node, index) => (matchesSpan(node) ? index : -1)).filter(i => i >= 0)
+    : [], [visibleSpans, matchesSpan, filterActive]);
 
   // 虚拟滚动器
   const virtualizer = useVirtualizer({
-    count: flattenedSpans.length,
+    count: visibleSpans.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: (index) => {
-      const node = flattenedSpans[index];
+      const node = visibleSpans[index];
       if (node && expandedSpanIDs.has(node.span.spanId)) {
         return 336; // SpanRow(36) + SpanDetail(~300)
       }
@@ -275,38 +340,38 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
   const matchedSpanIDs = useMemo(() => {
     const set = new Set<string>();
     for (const idx of matchedIndices) {
-      const node = flattenedSpans[idx];
+      const node = visibleSpans[idx];
       if (node) set.add(node.span.spanId);
     }
     return set;
-  }, [matchedIndices, flattenedSpans]);
+  }, [matchedIndices, visibleSpans]);
 
   // 当前聚焦的匹配 span ID
   const currentFocusedSpanID = useMemo(() => {
     if (matchedIndices.length === 0) return null;
     const idx = matchedIndices[currentMatchIndex];
-    return idx !== undefined ? flattenedSpans[idx]?.span.spanId ?? null : null;
-  }, [matchedIndices, currentMatchIndex, flattenedSpans]);
+    return idx !== undefined ? visibleSpans[idx]?.span.spanId ?? null : null;
+  }, [matchedIndices, currentMatchIndex, visibleSpans]);
 
-  const searchSummary = searchQuery.trim()
-    ? `${matchedIndices.length > 0 ? currentMatchIndex + 1 : 0}/${matchedIndices.length}`
-    : `${flattenedSpans.length} spans`;
+  const searchSummary = filterActive
+    ? `${matchedIndices.length > 0 ? currentMatchIndex + 1 : 0}/${matchedIndices.length} matches`
+    : `${visibleSpans.length} spans`;
 
   return (
     <div className="h-full flex flex-col bg-canvas text-ink">
       {/* 顶部摘要 + 操作 */}
       <div className="flex-shrink-0 border-b border-line bg-surface/95 backdrop-blur-sm shadow-sm">
-        <div className="px-5 lg:px-6 pt-5 pb-4 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 max-h-[160px] overflow-y-auto pr-1">
+        <div className="px-5 lg:px-6 pt-5 pb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+          <div className="min-w-0 w-full max-h-[160px] overflow-y-auto pr-1 sm:w-auto sm:flex-1">
             <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
               <i className="fas fa-wave-square text-primary-500" />
               Trace Detail
             </div>
             <div className="mt-2 flex items-center gap-2 flex-wrap min-w-0">
               <h3 className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 text-lg lg:text-xl font-semibold text-ink">
-                <span className="min-w-0 truncate" title={rootServiceName}>{rootServiceName}</span>
-                <span className="flex-shrink-0 text-ink-muted">/</span>
-                <span className="min-w-0 truncate text-ink-soft" title={rootOperationName}>{rootOperationName}</span>
+                <span className="min-w-0 max-w-full basis-full truncate sm:basis-auto" title={rootServiceName}>{rootServiceName}</span>
+                <span className="hidden flex-shrink-0 text-ink-muted sm:inline">/</span>
+                <span className="min-w-0 max-w-full basis-full truncate text-ink-soft sm:basis-auto" title={rootOperationName}>{rootOperationName}</span>
               </h3>
               <span className="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-700">
                 {formatDuration(traceDurationNano)}
@@ -531,6 +596,99 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
         </div>
       </div>
 
+      {/* Grafana TraceView 的 Span Filters：结构化条件与自由文本搜索共用 Prev/Next 结果集 */}
+      {activeTab === 'timeline' && (
+        <div className="flex-shrink-0 px-5 lg:px-6 pb-2" data-slot="trace-span-filters">
+          <button type="button" data-slot="trace-span-filters-toggle" aria-expanded={filtersOpen}
+            aria-controls="trace-span-filters-panel" onClick={() => setFiltersOpen(v => !v)}
+            className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+            <i aria-hidden="true" className={`fas fa-filter text-[11px] ${hasFilters ? 'text-primary-600' : 'text-ink-muted'}`} />
+            Span Filters
+            <span className="rounded-md bg-canvas px-1.5 py-0.5 text-[10px] tabular-nums text-ink-muted"
+              data-slot="trace-span-filters-active" data-active={hasFilters ? 'true' : 'false'}>
+              {hasFilters ? '已设置' : `${visibleSpans.length} spans`}
+            </span>
+            <i aria-hidden="true" className={`fas fa-chevron-${filtersOpen ? 'up' : 'down'} text-[10px] text-ink-muted`} />
+          </button>
+          {filtersOpen && (
+            <div id="trace-span-filters-panel" role="group" aria-label="Span Filters"
+              data-slot="trace-span-filters-panel"
+              className="mt-2 grid grid-cols-1 gap-2 rounded-xl border border-line bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="text-[11px] text-ink-muted">Service name
+                <select value={serviceFilter} data-slot="span-filter-service"
+                  onChange={e => { setServiceFilter(e.target.value); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink">
+                  <option value="">All service names</option>
+                  {serviceOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-[11px] text-ink-muted">Span name
+                <select value={operationFilter} data-slot="span-filter-operation"
+                  onChange={e => { setOperationFilter(e.target.value); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink">
+                  <option value="">All span names</option>
+                  {operationOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-[11px] text-ink-muted">Duration &gt; (ms)
+                <input type="number" min="0" step="0.001" value={minDuration} placeholder="e.g. 0.1"
+                  data-slot="span-filter-min-duration"
+                  onChange={e => { setMinDuration(e.target.value); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink" />
+              </label>
+              <label className="text-[11px] text-ink-muted">Duration &lt; (ms)
+                <input type="number" min="0" step="0.001" value={maxDuration} placeholder="e.g. 100"
+                  data-slot="span-filter-max-duration"
+                  onChange={e => { setMaxDuration(e.target.value); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink" />
+              </label>
+              <label className="text-[11px] text-ink-muted">Tags · key
+                <select value={tagKey} data-slot="span-filter-tag-key"
+                  onChange={e => { setTagKey(e.target.value); setTagValue(''); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink">
+                  <option value="">Select tag</option>
+                  {tagKeyOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-[11px] text-ink-muted">Tags · value
+                <select value={tagValue} data-slot="span-filter-tag-value" disabled={!tagKey}
+                  onChange={e => { setTagValue(e.target.value); setCurrentMatchIndex(0); }}
+                  className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink disabled:opacity-50">
+                  <option value="">Select value</option>
+                  {tagValueOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-2" data-slot="span-filter-actions">
+                <button type="button" data-slot="span-filter-clear" aria-label="Clear filters button"
+                  disabled={!hasFilters}
+                  onClick={() => { setServiceFilter(''); setOperationFilter(''); setMinDuration(''); setMaxDuration(''); setTagKey(''); setTagValue(''); setMatchesOnly(false); setCurrentMatchIndex(0); }}
+                  className="rounded-md border border-line bg-canvas px-2 py-1.5 text-[11px] text-ink-soft hover:bg-line disabled:opacity-40">
+                  Clear
+                </button>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+                  <input type="checkbox" checked={matchesOnly} data-slot="span-filter-matches-only"
+                    aria-label="Show matches only switch"
+                    onChange={e => { setMatchesOnly(e.target.checked); setCurrentMatchIndex(0); }} />
+                  Show matches only
+                </label>
+                <span className="text-[11px] tabular-nums text-ink-muted" role="status"
+                  data-slot="span-filter-summary" data-matches={matchedIndices.length}>
+                  {filterActive ? `${matchedIndices.length} matches` : `${visibleSpans.length} spans`}
+                </span>
+                <div className="ml-auto inline-flex items-center gap-1">
+                  <button type="button" data-slot="span-filter-prev" aria-label="Prev result button"
+                    disabled={matchedIndices.length === 0} onClick={() => navigateMatch('prev')}
+                    className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line disabled:opacity-40">Prev</button>
+                  <button type="button" data-slot="span-filter-next" aria-label="Next result button"
+                    disabled={matchedIndices.length === 0} onClick={() => navigateMatch('next')}
+                    className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line disabled:opacity-40">Next</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tab 内容区 */}
       {activeTab === 'timeline' ? (
         <div className="flex-1 min-h-0 p-4 lg:p-5" role="tabpanel" id="trace-view-panel" aria-labelledby={`trace-view-tab-${activeTab}`}>
@@ -538,11 +696,11 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
             {/* 鸟瞰图：点击条目定位到虚拟列表对应 span 并展开详情；窄屏让位给列表本身 */}
             <div className="hidden lg:block">
               <TraceMinimap
-                spans={flattenedSpans}
+                spans={visibleSpans}
                 traceDurationNano={traceDurationNano}
                 onPick={(index) => {
                   virtualizer.scrollToIndex(index, { align: 'start' });
-                  const node = flattenedSpans[index];
+                  const node = visibleSpans[index];
                   if (node) setExpandedSpanIDs(prev => new Set(prev).add(node.span.spanId));
                 }}
               />
@@ -570,7 +728,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                 }}
               >
                 {virtualizer.getVirtualItems().map(virtualRow => {
-                  const node = flattenedSpans[virtualRow.index];
+                  const node = visibleSpans[virtualRow.index];
                   if (!node) return null;
                   const isDetailExpanded = expandedSpanIDs.has(node.span.spanId);
                   const isCollapsed = collapsedSpanIDs.has(node.span.spanId);
