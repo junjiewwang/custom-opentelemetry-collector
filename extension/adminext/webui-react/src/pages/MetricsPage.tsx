@@ -137,12 +137,13 @@ export default function MetricsPage() {
     return (['line','area','points','stacked-area','bar','stacked-bar'] as const).includes(v as ChartViz) ? v as ChartViz : 'line';
   });
   useEffect(() => {
+    if (!appId) return; // 应用未解析出来时不取全局候选
     let cancelled = false;
-    void apiClient.getMetricLabelValues('service_name')
+    void apiClient.getMetricLabelValues('service_name', params.start, params.end, appId)
       .then(resp => { if (!cancelled) setServiceOptions(resp.data ?? []); })
       .catch(() => { if (!cancelled) setServiceOptions([]); });
     return () => { cancelled = true; };
-  }, []);
+  }, [appId, params.start, params.end]);
   const changeService = useCallback((value: string) => {
     setService(value);
     patch({ service: value || null });
@@ -156,8 +157,8 @@ export default function MetricsPage() {
     patch({ browserLayout: value === 'grid' ? null : value });
   }, [patch]);
   // -- Backend Availability ----------------------------------------------
-  // FROM 名单按当前 Application + 时间范围取，切 App 时竞态由 hook 内部序号保护。
-  const { available, metricNames, metricNamesAppId, namesLoading, labelNames,
+  // FROM 名单与 GROUP BY 标签候选按当前 Application + 时间范围取，切 App 时竞态由 hook 内部序号保护。
+  const { available, metricNames, metricNamesAppId, namesLoading, labelNames, labelNamesAppId, labelsLoading,
     error: availabilityError, retry: retryAvailability } =
     useMetricAvailability(appId, params);
 
@@ -331,13 +332,15 @@ export default function MetricsPage() {
   return (
     <div className="fade-in">
       {/* Page Header + 统一操作区（时间范围 / 自动刷新） */}
+      {/* 应用列表失败与指标后端可用性是两件事：此时也要露出内联重试，
+          否则可用性探测在等 app_id 时会一直停在「Checking metric backend...」。 */}
       <PageHeader
         title="Metrics"
         icon="fas fa-chart-line"
         description="查询和可视化 OTel 指标数据"
         leading={<RefererBackLink />}
         className="flex-wrap"
-        actions={available === true && (
+        actions={(available === true || !!appsError) && (
           <PageTimeControls
             leading={
               <>
@@ -365,7 +368,8 @@ export default function MetricsPage() {
 
       {/* Grafana 式变量栏：ad hoc filters 作用于整页 */}
       {available === true && (
-        <MetricVariableBar filters={adhocFilters} onChange={changeFilters} labelNames={labelNames} />
+        <MetricVariableBar filters={adhocFilters} onChange={changeFilters} labelNames={labelNames}
+          appId={appId} start={params.start} end={params.end} />
       )}
 
       {/* -- Backend unavailable -- */}
@@ -496,7 +500,8 @@ export default function MetricsPage() {
           {activeTab === 'query' && (
             <div className="mb-6 [@media(max-height:940px)]:mb-4" data-slot="metric-query-bar">
               <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore}
-                appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '', namesAppId: metricNamesAppId, loading: namesLoading }} />
+                appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '', namesAppId: metricNamesAppId,
+                  loading: namesLoading, labelsAppId: labelNamesAppId, labelsLoading, labelCount: labelNames.length }} />
             </div>
           )}
 

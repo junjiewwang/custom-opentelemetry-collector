@@ -9603,6 +9603,9 @@ test('Logs Severity 选中态语义色与无结果播报', async ({ page }) => {
       await page.setViewportSize({ width, height: 950 });
       await page.goto('/ui/logs?severity=ERROR,WARN');
       await expect(page.locator('[data-slot="log-severity-option"][aria-pressed="true"]')).toHaveCount(2);
+      // 候选计数来自 /logs/stats 异步响应，先等计数徽标出现再取状态快照，
+      // 否则 pressed 已经由 URL 还原而 countCls 还是空串。
+      await expect(page.locator('[data-slot="log-severity-count"] span.w-8')).not.toHaveCount(0, { timeout: 5_000 });
       let s = await page.evaluate(LOGS_SURFACE_STATE);
       expect(s.hard, `hard dark=${dark} width=${width}`).toEqual([]);
       expect(s.facet?.selected).toBe('已选：ERROR, WARN');
@@ -13940,4 +13943,96 @@ test('Dashboard 自定义 Legend 模板按视图统一命名', async ({ page }) 
   await expect(first.locator('[data-slot="metric-stat-view"] div[title]').first())
     .toHaveText('go_goroutines / collector');
   await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+});
+
+/** GROUP BY 标签与候选值按 Application 隔离（与 FROM 名单同一口径）。 */
+test('Metrics Query GROUP BY 标签与取值按 Application 隔离', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const labelsByApp: Record<string, string[]> = {
+    'app-a': ['job', 'service_name'],
+    'app-b': ['pool_name', 'service_name'],
+    'app-empty': [],
+  };
+  const valuesByApp: Record<string, string[]> = {
+    'app-a': ['demo'], 'app-b': ['customcol', 'collector'], 'app-empty': [],
+  };
+  const labelReqs: string[] = [];
+  const valueReqs: string[] = [];
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"},{"id":"app-b","name":"应用 B"},{"id":"app-empty","name":"空应用"}],"total":3}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => {
+    const app = new URL(route.request().url()).searchParams.get('app_id') ?? '';
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: app === 'app-empty' ? [] : app ? ['a_metric'] : ['global_metric'] }) });
+  });
+  await page.route('**/api/v2/observability/metrics/labels**', route => {
+    const u = new URL(route.request().url());
+    labelReqs.push(u.search);
+    const app = u.searchParams.get('app_id') ?? '';
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: app ? (labelsByApp[app] ?? []) : ['global_label'] }) });
+  });
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => {
+    const u = new URL(route.request().url());
+    valueReqs.push(u.search);
+    const app = u.searchParams.get('app_id') ?? '';
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data: app ? (valuesByApp[app] ?? []) : ['global_value'] }) });
+  });
+  await page.route('**/api/v2/observability/metrics/query_range**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":[]}' }));
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.addInitScript(() => localStorage.setItem('otel_admin_selected_app_id', 'app-a'));
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      labelReqs.length = 0; valueReqs.length = 0;
+      await page.goto('/ui/metrics?tab=query');
+      const scope = page.locator('[data-slot="metric-query-app-scope"]');
+      await expect(scope).toHaveAttribute('data-app-id', 'app-a', { timeout: 15_000 });
+      await expect(scope).toHaveAttribute('data-labels-app-id', 'app-a');
+      await expect(scope).toHaveAttribute('data-label-count', '2');
+      await expect(scope).toContainText('FROM 名单按应用「应用 A」隔离 · 1 个指标');
+      await expect(scope).toContainText('GROUP BY 标签同应用（2 个）');
+      expect(labelReqs.some(q => q.includes('app_id=app-a') && q.includes('start=') && q.includes('end='))).toBe(true);
+      expect(labelReqs.some(q => !q.includes('app_id='))).toBe(false);
+      expect(valueReqs.every(q => q.includes('app_id=app-a'))).toBe(true);
+      await expect(page.locator('[data-slot="metric-service-variable"] option').nth(1)).toHaveText('demo');
+
+      // GROUP BY 下拉候选只来自当前应用
+      await page.locator('[data-slot="metric-query-groupby"] [role="combobox"]').click();
+      const opts = await page.locator('[data-slot="metric-query-option"]').allTextContents();
+      expect(opts.every(o => labelsByApp['app-a']!.includes(o.trim()))).toBe(true);
+      await page.keyboard.press('Escape');
+
+      // ad hoc filter 的 key 与 value 候选都用同一应用的候选集
+      await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+      const keys = await page.locator('[data-slot="metric-adhoc-key"] option').evaluateAll(es => es.map(e => e.value).filter(Boolean));
+      expect(keys).toEqual(labelsByApp['app-a']);
+      await page.locator('[data-slot="metric-adhoc-key"]').selectOption('service_name');
+      await expect.poll(async () => await page.locator('[data-slot="metric-adhoc-value"] option').evaluateAll(es => es.map(e => e.value).filter(Boolean)),
+        { timeout: 5_000 }).toEqual(valuesByApp['app-a']);
+      await page.locator('[data-slot="metric-adhoc-toggle"]').click();
+
+      const valuesBeforeSwitch = valueReqs.length;
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-b');
+      await expect(scope).toHaveAttribute('data-labels-app-id', 'app-b');
+      await expect(scope).toContainText('GROUP BY 标签同应用（2 个）');
+      expect(labelReqs.filter(q => q.includes('app_id=app-b')).length).toBeGreaterThanOrEqual(1);
+      expect(valueReqs.slice(valuesBeforeSwitch).length).toBeGreaterThanOrEqual(1);
+      expect(valueReqs.slice(valuesBeforeSwitch).every(q => q.includes('app_id=app-b'))).toBe(true);
+      await expect(page.locator('[data-slot="metric-service-variable"] option').nth(1)).toHaveText('customcol');
+
+      await page.locator('[data-slot="app-filter-select"]').selectOption('app-empty');
+      await expect(scope).toHaveAttribute('data-label-count', '0');
+      await expect(scope).toContainText('在当前时间范围没有指标数据');
+      await page.reload();
+      await expect(scope).toHaveAttribute('data-labels-app-id', 'app-empty', { timeout: 15_000 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
 });

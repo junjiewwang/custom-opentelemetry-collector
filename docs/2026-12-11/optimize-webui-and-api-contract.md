@@ -15094,3 +15094,244 @@ minikube 镜像 0B，正向（3 次）、扰动、恢复构建后的 5 次 prune
   Split、`GROUP BY`/label-values 的 app 隔离、
   Dashboard 视图的 bucket 热力图语义、trace 抽屉的 `Span Filters` /
   trace 级 `Prev` / `Next` 仍明确未做。
+## 第一百五十七批：GROUP BY 标签与取值按 Application 隔离
+
+### 起因
+
+上一批（155 批）把 `FROM` 指标名单按 Application 隔离了，并在
+「本批边界」里如实记下 `GROUP BY`/label-values 的 app 隔离未做。
+本轮先按严苛用户的口径在**真实 Ingress** 上复核这个缺口，而不是凭代码推断：
+
+- 改前 `GET /api/v2/observability/metrics/labels?app_id=...` 三个应用
+  都返回同一份全站标签：75 个，响应体 sha256 前缀 `1fc262e68b`；
+  `labels/service_name/values` 也都返回 14 个全站服务，
+  `d3d1e0e7fb`。也就是说 FROM 已经按应用，GROUP BY 候选、
+  ad hoc filter 的 key/value、Service 变量却仍混用全站口径。
+- 先证明后端有可用原生能力：VictoriaMetrics 的
+  `/api/v1/labels?match[]={app_id="..."}` 在最近 1h 给出
+  `test003` 37 / `collector-self` 31 / 全局 75 个标签；
+  `/api/v1/label/service_name/values?match[]={app_id="..."}` 给出
+  2 / 12 / 全局 14 个取值，与 155 批 `ListMetricNamesForApp`
+  同一个 selector 思路一致（`/api/v1/label/__name__/values`
+  为 47 / 66 / 398）。因此不需要在前端过滤或新增索引。
+- Grafana 的 ad hoc 变量与 Group by 候选都受当前数据源/查询范围约束；
+  一个应用里出现另一应用的标签或 service 值会给出「选了却查不到数据」
+  的选项。本批只把这条口径补齐，不改 Tempo/PromQL/LogQL
+  兼容端点和响应形状。
+
+### 改动
+
+- 后端沿用 155 批的**可选能力**模式，新增
+  `appScopedMetricLabelsReader`
+  （`ListLabelNamesForApp` / `ListLabelValuesForApp`）；
+  `handleMetricLabelsV2` 与 `handleMetricLabelValuesV2` 在
+  `app_id` 非空且 reader 实现该能力时走按应用版本，否则保持原来的
+  `ListLabelNames` / `ListLabelValues` 全局结果；响应仍是 `{"data":[...]}`。
+- `victoriametrics.MetricReader` 用 VM 原生
+  `match[]={app_id="...",tenant_id="..."}` 调用 `LabelNames` /
+  `LabelValues`，租户条件仍在同一 selector；`app_id` 本身作为内部
+  隔离标签不返回取值（与既有全局路径一致）；结果排序、
+  空 `Start` 回退 24h、错误包装与现有方法同口径。
+- 前端 `apiClient.getMetricLabels` / `getMetricLabelValues` 增可选
+  `appId`（以及原有 `start`/`end`），`useMetricAvailability` 把原先
+  「只探活、再单独全局取 labels」的两段逻辑合成一次
+  `getMetricLabels(start, end, appId)`：既是可用性探测，也是该应用 +
+  时间窗下的 GROUP BY / ad hoc key 候选；返回 `labelNamesAppId` 与
+  `labelsLoading`，切 App 竞态仍由序号保护，应用未解析出来时
+  **不发全局请求**。
+- `MetricsPage` 的 Service 变量、`MetricVariableBar` 的 ad hoc value
+  候选都带上 `app_id` 与时间窗，并随 App/时间窗变化重取；
+  `appScope` 增加 `labelsAppId` / `labelsLoading` / `labelCount`，
+  `MetricQueryPanel` 在既有 `metric-query-app-scope` 状态行里追加
+  「GROUP BY 标签同应用（N 个）」，不新增 `[role="status"]`、
+  不改卡片高度或布局语义。
+- Go 单测：新增 `metric_app_labels_test.go` 覆盖不同 app 的
+  标签/取值互不相同、无 `app_id` 走全局、reader 无能力时保守回退、
+  app-scoped 报错如实 500 且不偷回全局；VM provider 新增 3 个用例
+  验证 selector 带 `app_id` 与隐藏 `app_id` 取值。
+- 1 个新 Playwright 用例「Metrics Query GROUP BY 标签与取值按
+  Application 隔离」覆盖深浅 × 390/1600 的请求参数、GROUP BY 候选、
+  Service/ad hoc key/value 候选、切 App 与空应用不回退全局、刷新还原与
+  AA/几何；自建护栏 `/tmp/b163-verify.mjs`（48 项）与真实页面护栏
+  `/tmp/b163-verify-real.mjs`（28 项）分别用确定性夹具和真实 API
+  名单交叉判定。
+
+### 验证证据
+
+- 真实 Ingress API（最近 1h，`collector.local` 与 `split.local`
+  两个拓扑逐一相同，响应体 sha256 前缀）：
+  `test003` labels 37 `b275bfec26` / service_name 2 `d050d4467e`，
+  `collector-self` 31 `ac66222f2d` / 12 `91cdce03ed`，
+  `test102` 1 `e2f1f40eda` / 0 `25ac29823e`，
+  不带 `app_id` 仍是全局 75 `1fc262e68b` / 14 `d3d1e0e7fb`。
+  改前所有应用拿到的正是后两份全局响应，改后各应用互不相同。
+- 真实页面护栏 `/tmp/b163-verify-real.mjs` **28/28**
+  （4 视口/主题 × 7 项）：用真实 `labels` / `names` /
+  `labels/service_name/values` 响应逐项比对隔离状态、
+  请求参数、GROUP BY 候选、Service 变量与默认 FROM，
+  并切到另一个有数据的 App 复验标签刷新；截图
+  `grafana-shots/b163-real-label-scope.png` 肉眼复核。
+- 自建护栏 `/tmp/b163-verify.mjs` **48/48**（深浅 × 390/1600 × 12 项）：
+  语义令牌/AA/几何、`labels` 带 `app_id` + 时间窗、隔离状态文案、
+  GROUP BY 候选互不混用、ad hoc key/value、Service 变量、
+  切 App 重新取标签、空应用空态且不回退全局、刷新还原 App。
+- 修复后串行重跑 85 个护栏（84 个既有 + 本批）
+  **0 RED / 10036 项检查全绿**；干净全量
+  `npm run test:e2e` **308 passed（0 failed，18.4m）**；
+  真实页面护栏复跑 **28/28**。负向/恢复复跑结果见下文。
+- 定向 **1 passed（12.3s）**；`go test ./extension/adminext/...
+  ./extension/observabilitystorageext/...` 16 包 0 FAIL、
+  `go build ./...`、`npx tsc --noEmit`、`git diff --check`、
+  `src`/`tests` 关键词扫描 0 命中。
+- 最终正向部署字节（含下述失败降级修复后的第二次部署）：
+  入口 HTML `6092176a…`、入口 `index-BlwXjgt9.js` `2c786549…`、
+  `index-BBmWVMBx.css` `e5306fc4…`、懒块
+  `MetricsPage-CiVanTgp.js` `414178f8…`；
+  16 个 `dist/assets` 文件与 Ingress sha256 逐一相等（0 mismatch）。
+
+### 负向验证
+
+备份 8 个产品文件后用 `git show HEAD:<path>` 精确退回 156 批实现
+（保留新增 Playwright 用例、更新后的护栏与 85 个护栏清单），
+严格重建 + 重新部署两套拓扑：
+
+- 扰动入口 HTML `6da4ce4f…`，与 156 批正向入口字节一致，
+  与本批正向 `6092176a…` 不同；`✓ built`、`Built`、
+  两个 daemon 的 prune、`deployment ... successfully rolled out`、
+  Ingress 200、pod 就绪。
+- 本批护栏 `b163` 在扰动版先逐项报出
+  `labels 请求按 App + 时间范围`、隔离状态缺 `data-labels-*`、
+  Service 变量与 ad hoc key 回落 `global_value` / `global_label`
+  共 4 类 FAIL，随后因 156 批没有 `service_name` 候选，
+  `selectOption` 30s 超时抛错（**没有 SUMMARY，绝不记作通过**）。
+  之后把该护栏改成「候选存在才选择」的负向友好写法
+  （正向断言一字未改，恢复版复跑 48/48）。
+  定向用例在扰动版 **1 failed**（缺
+  `GROUP BY 标签同应用（2 个）`），真实页面护栏 **16/28**
+  （`labelReqs`/`valueReqs` 均无 `app_id`、切 App 后无隔离状态），
+  不是超时伪装成通过。
+  156/155/154/153/152/151 批护栏 `b161` **72/72**、
+  `b160` **88/88**、`b159` **132/132**、`b158` **156/156**、
+  `b157` **132/132**、`b156` **84/84** 在扰动版复跑全绿，
+  说明扰动版确实是 156 批实现，没有混入本批隔离。
+- 恢复后严格重建/重新部署，入口 HTML `6092176a…`
+  与本批正向一致、与扰动版不同；恢复后定向
+  **1 passed（10.5s）**、`b163` **48/48**、
+  `b161` **72/72**、`b160` **88/88**、`b159` **132/132**、
+  `b158` **156/156**、`b157` **132/132**、真实页面护栏
+  **28/28**、Go 16 包 0 FAIL、`go build ./...` / `tsc` /
+  `git diff --check` / 关键词扫描全通过
+  （`/tmp/b163-final-check.log`）；85 护栏整轮与干净全量 e2e
+  的恢复版最终复跑见「如实记录的工具自查」。
+- 扰动版与恢复版镜像构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`；没有把失败构建写成成功，也没有在 `Built` 之前删 pod。
+
+### 如实记录的工具自查
+
+- 修复后干净全量 e2e 第二轮 **307 passed / 1 failed**：
+  `Logs Severity 选中态语义色与无结果播报` 单跑 3 次 2 红 1 绿，
+  与本批指标隔离无关。诊断脚本抓到候选计数徽标
+  `[data-slot="log-severity-count"] span.w-8` 来自
+  `/logs/stats` 异步响应，URL 还原的 `aria-pressed` 先到，
+  `countCls` 还可能是空串，旧用例在等 2 个 pressed 后立即取快照。
+  给该用例补一行等计数徽标出现（5s 上限，样式断言一字未改），
+  连跑 5 次 **1 passed**；产品代码与 `dist` 字节没动，
+  85 护栏证据仍对应同一正向构建，随后重跑干净全量 e2e。
+- 恢复版护栏重跑里 `b137` 出现 **154/164**（10 项深色
+  `预览图坐标轴与身份色`）：像素统计 `bottomText` 24–38 低于既有
+  阈值 60，而单跑 3 次均 164/164；是并发负载下 canvas 重绘晚于
+  1600ms 固定 sleep，与本批指标隔离无关。给 `b137` 的 `snap()`
+  加 8s 上限的重绘等待（只等 `bottomText>=60`、
+  `colorMatch>=100` 这两个原有阈值，超时仍交最后一帧给原断言），
+  `loading` / `error` / `empty` 等无 canvas 模式不进入等待；
+  连跑 3 次 **164/164** 后再整轮复跑 85 护栏，
+  恢复版最终整轮 **0 RED / 10036 项全绿**，与正向整轮一致
+  （`/tmp/b163-guard-loop-restored-final2.log`）。
+- 恢复后 85 护栏整轮里 `b77` 又出现一次 Y3 红（444/222）：
+  仅靠 `settle()` 仍会在整轮并发负载下等真实
+  `/apps` / `names` / `labels` 超过 10s。按 156 批同样的做法
+  给 `b77` 的 `mk()` 补确定性 `apps` / `names` / `labels` /
+  `disk-usage` 夹具（各用例自己的 `query_range` 仍 LIFO 优先），
+  不再依赖真实接口顺序与耗时；连跑 5 次 **4/4** 后在恢复版
+  重跑 85 护栏整轮。
+- 恢复后干净全量 e2e 首轮 **307 passed / 1 failed**：
+  `已认证会话遇到 401 会登出并回到登录表单` 断言
+  `otel_admin_api_key` 已清空时仍读到 key；该用例单跑 5 次
+  **1 passed**，与本批改动无关（`signIn` 的 `addInitScript`
+  在每次导航都重设 key，是既有夹具时序 flake）。
+  如实记录首轮红；恢复版重跑干净全量 e2e
+  **308 passed（0 failed，18.5m）**。
+- 修复后重跑 85 护栏整轮时旧护栏 `b77` 出现 `3/4`（先是
+  Y2 图表空结果未出 `No data`，复跑又出现 Y3 卡片高度 444/222）：
+  用诊断脚本在 4 轮 × 2 呈现里抓到稳态是 444/466 且 canvas=1，
+  说明是它 2600ms 固定 sleep 在 app 级名单/标签请求变慢时抢跑，
+  不是本批产品回归。给 `b77` 加 `settle()` 轮询结果态
+  （10s 上限、超时仍返回最后一帧交原断言判定），
+  Y2 等 `No data`、Y3 等卡片高度 >300，原有断言一字未改；
+  修正后连跑 4 次 **4/4**，再重启完整链。
+- 干净全量 e2e 首轮 **307 passed / 1 failed**，不是夹具 flake：
+  `失败降级：应用列表与面板都给准确原因和就地重试` 连跑 3 次都红，
+  DOM 快照停在 `Checking metric backend...`。根因是本批把可用性探测
+  改成等 `app_id` 才发，应用列表 500 时 `available` 一直是 `null`，
+  而 `AppFilterSelect`（含内联重试）只在 `available === true` 的
+  页头操作区里渲染，于是真实错误态被探测态盖住。这是**产品回归**，
+  不是断言问题：把页头操作区条件改成
+  `available === true || !!appsError`，应用列表失败与指标后端可用性
+  解耦，仍不发全局候选请求。修复后定向
+  **2 passed（11.3s）**、`b163` 48/48、`b160` 88/88、
+  `b161` 72/72、真实页面护栏 28/28，并严格重建/部署
+  （入口 HTML 由 `ebce28b6…` 变为 `6092176a…`）后重跑
+  85 护栏整轮与干净全量 e2e，不拿旧字节冒充新证据。
+- 首个 85 护栏整轮是 **84 green / 1 red（10024/10036）**：
+  155 批护栏 `b160` 断言隔离状态文案 `===` 完全相等，而本批在
+  同一个 `role="status"` 元素末尾追加了「GROUP BY 标签同应用（2 个）」，
+  12 个视口/主题/模式因此变红。这是产品文案有意的增量，
+  把该护栏改为 `startsWith('FROM 名单按应用「X」隔离 · N 个指标')`
+  （核心文案仍须逐字命中，空态、appId、loading、AA 断言不动），
+  单跑 **88/88** 后重跑 85 护栏整轮；没有改产品或放宽其它断言，
+  也没有把 RED 写成通过。
+- 首个自建护栏 28/44：三处都是夹具口径而非产品——
+  Playwright 路由按 LIFO 匹配（`labels**` 注册在
+  `labels/*/values` 之后会截走取值请求）、ad hoc key 的实际
+  `data-slot` 是 `metric-adhoc-key` 且需先打开编辑器、
+  空应用正确行为是发一次 `app_id=app-empty` 请求而不是零请求；
+  按真实数据流修正后 48/48，断言没有放宽。
+- 新 e2e 用例首次从仓库根跑 `npx playwright test` 报
+  「Playwright Test did not expect test() to be called here」，
+  改在 `extension/adminext/webui-react` 下执行；
+  随后夹具里 `metric-adhoc-key` / `metric-adhoc-value`
+  的占位 option、空应用 id 写成 `empty`、切 App 断言用了
+  全量请求数组而非切换后的切片，逐项按真实 DOM 与请求修正，
+  最终定向 1 passed，没有删除失败断言。
+- 护栏/真实页面护栏用 `data-labels-app-id`、`data-label-count`、
+  请求查询串、`data-slot`、computed-style 对比度与截图一起判定，
+  不靠截图猜交互状态。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（扰动与恢复构建的两次
+prune 写进 `/tmp/b163-deploy.sh`，日志见
+`/tmp/b163-negative-deploy.log` 与 `/tmp/b163-forward-restore.log`）。
+Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码；`collector.local` all-in-one 与
+`split.local` 四组件拓扑的 API 隔离结果逐一相同，
+Tempo 兼容端点未改。
+
+### 本批边界（如实记录）
+
+- 隔离只作用于 SELECT 侧候选（GROUP BY 标签名、ad hoc key/value、
+  Service 变量）与 `/api/v2/observability/metrics/labels*` 两个端点；
+  `query_range` 的 app 过滤、Tempo/Prometheus/Loki 兼容层、
+  `MetricReader` 接口形状都没动。
+- 只有实现可选能力 `appScopedMetricLabelsReader` 的 provider
+  （本批为 VictoriaMetrics hybrid）能按应用返回；其它 provider
+  在传 `app_id` 时保守沿用全局候选，不假装已隔离。
+- `app_id` 仍作为内部隔离标签出现在标签名列表里，但取值接口
+  按既有口径返回空，避免把应用 id 当 Grafana 变量值。
+- 默认 `Outlying series`、`Feedback`、`ctrl+k` 命令面板、查询历史、
+  Split、Dashboard 视图的 bucket 热力图语义、trace 抽屉的
+  `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
+  四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项。

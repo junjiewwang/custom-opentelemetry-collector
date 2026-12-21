@@ -683,6 +683,52 @@ func (r *MetricReader) ListLabelValuesForMetric(ctx context.Context, label, metr
 	return values, nil
 }
 
+// ListLabelNamesForApp narrows the label-name query to one app via VM's native
+// match[] selector, so GROUP BY only offers labels that application has.
+// Tenant isolation is kept in the same selector (same pattern as
+// ListMetricNamesForApp); the global ListLabelNames path is unchanged.
+func (r *MetricReader) ListLabelNamesForApp(ctx context.Context, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error) {
+	tenantID := tenantctx.TenantIDFromContext(ctx)
+	client, err := r.clientForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	match := []string{buildSelector("", strings.TrimSpace(appID), tenantID, "", nil, nil, nil, nil)}
+	if timeRange.Start.IsZero() {
+		timeRange.Start = time.Now().Add(-24 * time.Hour)
+	}
+	names, err := client.LabelNames(ctx, match, timeRange.Start, timeRange.End)
+	if err != nil {
+		return nil, fmt.Errorf("vm label names failed: %w", err)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// ListLabelValuesForApp is the app-scoped counterpart of ListLabelValues:
+// values are taken from the application's own series only.
+func (r *MetricReader) ListLabelValuesForApp(ctx context.Context, label string, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error) {
+	tenantID := tenantctx.TenantIDFromContext(ctx)
+	client, err := r.clientForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	// app_id is an internal isolation label; never surface it to Grafana.
+	if label == "app_id" {
+		return []string{}, nil
+	}
+	match := []string{buildSelector("", strings.TrimSpace(appID), tenantID, "", nil, nil, nil, nil)}
+	if timeRange.Start.IsZero() {
+		timeRange.Start = time.Now().Add(-24 * time.Hour)
+	}
+	values, err := client.LabelValues(ctx, label, match, timeRange.Start, timeRange.End)
+	if err != nil {
+		return nil, fmt.Errorf("vm label values failed: %w", err)
+	}
+	sort.Strings(values)
+	return values, nil
+}
+
 // parseSamplePair decodes a Prometheus result pair [ts, "value"] where ts is
 // a float unix-seconds and value is a JSON number or string.
 func parseSamplePair(pair [2]any) (tsMs int64, v float64, ok bool) {

@@ -29,3 +29,13 @@ type appScopedTraceReader interface {
 type appScopedMetricNamesReader interface {
 	ListMetricNamesForApp(ctx context.Context, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error)
 }
+
+// appScopedMetricLabelsReader is the same optional-capability pattern for the
+// GROUP BY label-name and label-value endpoints. With app_id present the
+// readers that can scope by app return only that application's candidates;
+// readers without the capability keep their global results. MetricReader and
+// the Tempo compatibility layer stay untouched.
+type appScopedMetricLabelsReader interface {
+	ListLabelNamesForApp(ctx context.Context, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error)
+	ListLabelValuesForApp(ctx context.Context, label string, timeRange observabilitystorageext.TimeRange, appID string) ([]string, error)
+}

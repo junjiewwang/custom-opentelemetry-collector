@@ -36,8 +36,9 @@ interface MetricQueryPanelProps {
   metricNames: string[];
   labelNames: string[];
   explore: ExploreOptions;
-  /** 当前 FROM 名单所属 Application；缺省时保持旧行为，不显示隔离说明 */
-  appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean };
+  /** 当前 FROM 名单与 GROUP BY 标签候选所属 Application；缺省时保持旧行为 */
+  appScope?: { appId: string; appName: string; namesAppId: string; loading: boolean;
+    labelsAppId?: string; labelsLoading?: boolean; labelCount?: number };
   /** 面板编辑抽屉复用同一组件时把提交语义换成「预览查询」 */
   submitLabel?: string;
 }
@@ -193,11 +194,16 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
           {appScope && (
             <p className="mt-1 text-[11px] leading-4 text-ink-muted [@media(max-height:940px)]:mt-0 [@media(max-height:940px)]:leading-[13px]"
               role="status" data-slot="metric-query-app-scope"
-              data-app-id={appScope.namesAppId} data-loading={appScope.loading ? 'true' : 'false'}>
+              data-app-id={appScope.namesAppId} data-loading={appScope.loading ? 'true' : 'false'}
+              data-labels-app-id={appScope.labelsAppId ?? ''}
+              data-labels-loading={appScope.labelsLoading ? 'true' : 'false'}
+              data-label-count={appScope.labelCount ?? 0}>
               {appScope.loading || !appScope.appId || appScope.namesAppId !== appScope.appId
                 ? '正在按当前应用加载指标名单…'
                 : metricNames.length > 0
                   ? `FROM 名单按应用「${appScope.appName || appScope.appId}」隔离 · ${metricNames.length} 个指标`
+                    + (appScope.labelsAppId === appScope.appId && !appScope.labelsLoading && (appScope.labelCount ?? 0) > 0
+                      ? ` · GROUP BY 标签同应用（${appScope.labelCount} 个）` : '')
                   : `应用「${appScope.appName || appScope.appId}」在当前时间范围没有指标数据，可切换时间范围或应用`}
             </p>
           )}

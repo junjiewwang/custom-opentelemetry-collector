@@ -606,19 +606,21 @@ class ApiClient {
   }
 
   /** 获取所有 label 名称（支持时间范围） */
-  getMetricLabels(start?: number, end?: number): Promise<{ data: string[] }> {
+  getMetricLabels(start?: number, end?: number, appId?: string): Promise<{ data: string[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', String(start));
     if (end) params.set('end', String(end));
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: string[] }>('GET', `/observability/metrics/labels${qs ? '?' + qs : ''}`);
   }
 
   /** 获取指定 label 的值（支持时间范围） */
-  getMetricLabelValues(labelName: string, start?: number, end?: number): Promise<{ data: string[] }> {
+  getMetricLabelValues(labelName: string, start?: number, end?: number, appId?: string): Promise<{ data: string[] }> {
     const params = new URLSearchParams();
     if (start) params.set('start', String(start));
     if (end) params.set('end', String(end));
+    if (appId) params.set('app_id', appId);
     const qs = params.toString();
     return this.request<{ data: string[] }>(
       'GET',

@@ -14,11 +14,15 @@ export interface MetricVariableBarProps {
   filters: AdHocFilter[];
   onChange: (filters: AdHocFilter[]) => void;
   labelNames: string[];
+  /** 候选值按当前 Application + 时间窗隔离（可选，缺省保持旧口径） */
+  appId?: string;
+  start?: number;
+  end?: number;
 }
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
 
-export function MetricVariableBar({ filters, onChange, labelNames }: MetricVariableBarProps) {
+export function MetricVariableBar({ filters, onChange, labelNames, appId, start, end }: MetricVariableBarProps) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
   const [op, setOp] = useState<'=' | '!='>('=');
@@ -32,12 +36,12 @@ export function MetricVariableBar({ filters, onChange, labelNames }: MetricVaria
     if (!key) { setValues([]); setValue(''); setValuesLoading(false); return; }
     let cancelled = false;
     setValuesLoading(true);
-    void apiClient.getMetricLabelValues(key)
+    void apiClient.getMetricLabelValues(key, start, end, appId)
       .then(resp => { if (!cancelled) setValues(resp.data ?? []); })
       .catch(() => { if (!cancelled) setValues([]); })
       .finally(() => { if (!cancelled) setValuesLoading(false); });
     return () => { cancelled = true; };
-  }, [key]);
+  }, [key, appId, start, end]);
 
   // 关闭编辑器/删除 chip 后把焦点放回触发按钮，键盘用户不必从头 Tab。
   const closeEditor = (returnFocus = false) => {

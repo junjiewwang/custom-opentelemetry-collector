@@ -327,3 +327,48 @@ func TestQueryHeatmapRange_NativeDelegation(t *testing.T) {
 		return ""
 	}())
 }
+
+// ── app-scoped label candidates (GROUP BY / ad hoc filters) ─────────────────
+
+func TestListLabelNamesForApp_UsesAppSelector(t *testing.T) {
+	c, calls := newFakeVM(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"status":"success","data":["service_name","job","__name__"]}`)
+	})
+	rd := newTestReader(c)
+	names, err := rd.ListLabelNamesForApp(context.Background(), observabilitystorageext.TimeRange{
+		Start: time.Now().Add(-time.Hour), End: time.Now(),
+	}, "app-a")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"__name__", "job", "service_name"}, names)
+	require.Len(t, *calls, 1)
+	assert.Contains(t, (*calls)[0], "/api/v1/labels")
+	assert.Contains(t, (*calls)[0], "app_id")
+	assert.Contains(t, (*calls)[0], "app-a")
+}
+
+func TestListLabelValuesForApp_UsesAppSelector(t *testing.T) {
+	c, calls := newFakeVM(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"status":"success","data":["demo","worker"]}`)
+	})
+	rd := newTestReader(c)
+	values, err := rd.ListLabelValuesForApp(context.Background(), "service_name",
+		observabilitystorageext.TimeRange{Start: time.Now().Add(-time.Hour), End: time.Now()}, "app-b")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"demo", "worker"}, values)
+	require.Len(t, *calls, 1)
+	assert.Contains(t, (*calls)[0], "/api/v1/label/service_name/values")
+	assert.Contains(t, (*calls)[0], "app_id")
+	assert.Contains(t, (*calls)[0], "app-b")
+}
+
+func TestListLabelValuesForApp_HidesInternalAppID(t *testing.T) {
+	c, calls := newFakeVM(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"status":"success","data":["app-a"]}`)
+	})
+	rd := newTestReader(c)
+	values, err := rd.ListLabelValuesForApp(context.Background(), "app_id",
+		observabilitystorageext.TimeRange{}, "app-a")
+	require.NoError(t, err)
+	assert.Empty(t, values)
+	assert.Empty(t, *calls, "内部隔离标签不应向页面透露取值")
+}

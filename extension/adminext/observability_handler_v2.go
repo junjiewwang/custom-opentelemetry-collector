@@ -311,8 +311,9 @@ func (h *obsV2Handlers) handleMetricNamesV2(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// handleMetricLabelsV2 returns all available label names.
-// GET /api/v2/observability/metrics/labels?start=xxx&end=xxx
+// handleMetricLabelsV2 returns label names. With app_id present and a reader
+// that supports scoping, the GROUP BY candidates belong to that application.
+// GET /api/v2/observability/metrics/labels?start=xxx&end=xxx&app_id=xxx
 func (h *obsV2Handlers) handleMetricLabelsV2(w http.ResponseWriter, r *http.Request) {
 	if h.metricReader == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Metric reader not available")
@@ -320,7 +321,15 @@ func (h *obsV2Handlers) handleMetricLabelsV2(w http.ResponseWriter, r *http.Requ
 	}
 
 	timeRange := parseTimeRange(r)
-	names, err := h.metricReader.ListLabelNames(r.Context(), timeRange, "")
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	scoped, appScoped := h.metricReader.(appScopedMetricLabelsReader)
+	var names []string
+	var err error
+	if appScoped && appID != "" {
+		names, err = scoped.ListLabelNamesForApp(r.Context(), timeRange, appID)
+	} else {
+		names, err = h.metricReader.ListLabelNames(r.Context(), timeRange, "")
+	}
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -332,7 +341,7 @@ func (h *obsV2Handlers) handleMetricLabelsV2(w http.ResponseWriter, r *http.Requ
 }
 
 // handleMetricLabelValuesV2 returns all values for the specified label name.
-// GET /api/v2/observability/metrics/labels/{labelName}/values?start=xxx&end=xxx
+// GET /api/v2/observability/metrics/labels/{labelName}/values?start=xxx&end=xxx&app_id=xxx
 func (h *obsV2Handlers) handleMetricLabelValuesV2(w http.ResponseWriter, r *http.Request) {
 	if h.metricReader == nil {
 		h.writeError(w, http.StatusServiceUnavailable, "Metric reader not available")
@@ -346,7 +355,15 @@ func (h *obsV2Handlers) handleMetricLabelValuesV2(w http.ResponseWriter, r *http
 	}
 
 	timeRange := parseTimeRange(r)
-	values, err := h.metricReader.ListLabelValues(r.Context(), labelName, timeRange)
+	appID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	scoped, appScoped := h.metricReader.(appScopedMetricLabelsReader)
+	var values []string
+	var err error
+	if appScoped && appID != "" {
+		values, err = scoped.ListLabelValuesForApp(r.Context(), labelName, timeRange, appID)
+	} else {
+		values, err = h.metricReader.ListLabelValues(r.Context(), labelName, timeRange)
+	}
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return

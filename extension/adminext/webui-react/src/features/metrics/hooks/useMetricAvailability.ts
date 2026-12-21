@@ -3,7 +3,8 @@
  *
  * 职责：
  * - 检测 metric storage backend 是否可用
- * - 按 Application + 时间范围加载 metric names 列表（FROM autocomplete）
+ * - 按 Application + 时间范围加载 metric names（FROM autocomplete）
+ *   与 label names（GROUP BY / ad hoc filters）候选
  * - 返回 null/true/false 三态，并暴露失败原因与重试入口
  *
  * 重试与竞态：attempt 递增触发重查，序号保证只有最后一次检测结果能写入 state；
@@ -22,7 +23,10 @@ export interface UseMetricAvailabilityReturn {
   labelNames: string[];      // available label keys for GROUP BY dropdown
   /** 当前 FROM 名单所属 app_id；切 App 期间可据此避免展示上一个 App 的名单 */
   metricNamesAppId: string;
+  /** 当前 GROUP BY 标签候选所属 app_id */
+  labelNamesAppId: string;
   namesLoading: boolean;
+  labelsLoading: boolean;
   error: ApiError | null;
   retry: () => void;
 }
@@ -36,6 +40,8 @@ export function useMetricAvailability(
   const [metricNamesAppId, setMetricNamesAppId] = useState('');
   const [namesLoading, setNamesLoading] = useState(false);
   const [labelNames, setLabelNames] = useState<string[]>([]);
+  const [labelNamesAppId, setLabelNamesAppId] = useState('');
+  const [labelsLoading, setLabelsLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
   const seq = useRef(0);
@@ -44,24 +50,33 @@ export function useMetricAvailability(
   const end = timeParams?.end;
 
   useEffect(() => {
+    // 传了 timeParams 表示按 App 隔离：应用还没解析出来时不发全局请求，
+    // 避免切 App 或首屏短暂把全站指标/标签塞进候选列表。
+    if (timeParams !== undefined && !appId) return;
     const id = ++seq.current;
-    void apiClient.getMetricLabels()
-      .then(() => {
+    setLabelsLoading(true);
+    // 同一请求既是可用性探测，也是该应用 + 时间窗下的 GROUP BY 标签候选。
+    void apiClient.getMetricLabels(start, end, appId || undefined)
+      .then(resp => {
         if (id !== seq.current) return;
         setAvailable(true);
         setError(null);
+        setLabelNames(resp.data ?? []);
+        setLabelNamesAppId(appId);
+        setLabelsLoading(false);
       })
       .catch((e: unknown) => {
         if (id !== seq.current) return;
         setAvailable(false);
         setError(normalizeError(e));
+        setLabelNames([]);
+        setLabelNamesAppId(appId);
+        setLabelsLoading(false);
       });
     return () => { seq.current += 1; };
-  }, [attempt]);
+  }, [attempt, appId, start, end]);
 
   useEffect(() => {
-    // 传了 timeParams 表示按 App 隔离：应用还没解析出来时不发全局名单请求，
-    // 避免切 App 或首屏短暂把全站指标塞进 FROM。
     if (!available || (timeParams !== undefined && !appId)) return;
     const id = ++namesSeq.current;
     setNamesLoading(true);
@@ -82,15 +97,6 @@ export function useMetricAvailability(
     return () => { namesSeq.current += 1; };
   }, [available, appId, start, end, attempt]);
 
-  useEffect(() => {
-    if (!available) return;
-    let cancelled = false;
-    void apiClient.getMetricLabels()
-      .then(resp => { if (!cancelled) setLabelNames(resp.data ?? []); })
-      .catch(() => { if (!cancelled) setLabelNames([]); });
-    return () => { cancelled = true; };
-  }, [available, attempt]);
-
   const retry = useCallback(() => {
     setAvailable(null);
     setError(null);
@@ -98,10 +104,13 @@ export function useMetricAvailability(
     setMetricNamesAppId('');
     setNamesLoading(false);
     setLabelNames([]);
+    setLabelNamesAppId('');
+    setLabelsLoading(false);
     setAttempt(a => a + 1);
   }, []);
 
-  return { available, metricNames, labelNames, metricNamesAppId, namesLoading, error, retry };
+  return { available, metricNames, labelNames, metricNamesAppId, labelNamesAppId,
+    namesLoading, labelsLoading, error, retry };
 }
 
 export default useMetricAvailability;
