@@ -15642,3 +15642,121 @@ Tempo/Prometheus/Loki 兼容端点与响应形状未改。
   `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
   四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十批：Dashboard 视图的 _bucket 指标统一热力图语义
+
+### 起因
+
+150~159 批反复把「Dashboard 视图的 bucket 热力图语义」写进本批边界。
+真实浏览器复核（`collector.local`、面板
+`http_server_request_body_size_bucket`、`app_id=z1l8pFk0vpogGHVL`、1h）：
+Dashboard 卡片把 80 条累计 `_bucket` 序列画成 1 张折线图 + 8 条
+min/max/avg/last 图例（截图 `grafana-shots/b168-before-dashboard-bucket.png`），
+而同一指标在 Metrics Query / Browser / Breakdown 早就是「le 桶 × 时间」的
+热力图。同类型指标混用图表语义，是已识别的核心交互缺口。
+
+真实 Grafana 12.2.0 对照（`/tmp/b168-grafana-heatmap.mjs`，只读登录
+`admin:adminadmin`，未改任何 Grafana 配置）：打开
+`grafana-metricsdrilldown-app` 的同一指标 Drilldown，顶部明确是
+**percentiles heatmap**，Y 轴 `0.0 / 5 / 25 / 75 / 250 / 750 / 2500 / 7500 / +Inf`、
+X 轴时间、色阶 `5.56e-7 → 0.383`（每秒速率），截图
+`grafana-shots/b168-grafana-bucket.png`。不是折线，也不展示每条累计序列的
+min/max/avg/last。
+
+### 改动
+
+- `MetricPanelCard.tsx`：与 Query 页共用 `isBucketMetric` 判定；
+  `timeseries` 视图的 `_bucket` 面板改渲染既有 `BucketHeatmap`
+  （`panel.step || 整页 step`、深浅色从 `useThemeContext` 取）。
+  `Stat` / `Table` 仍是原视图，不被热力图劫持。
+- 快速设置里对热力图无效的 `图表类型 / 图例位置 / 图例统计 / 单位 / 阈值线`
+  控件隐藏，改给一条明确口径提示 `metric-panel-bucket-hint`；
+  `面板视图` 选择保留，方便在 Table / Stat 间切换。
+- `MetricPanelEditorDrawer.tsx`：Queries 预览与 Options 的
+  `Visualization preview` 共用同一个 `previewVisualization`，桶指标在
+  `timeseries` 下都走热力图；Options 隐藏同样的无效控件、显示
+  `metric-panel-editor-bucket-hint` 与每秒速率说明
+  `metric-panel-editor-heatmap-caption`。切到 Stat / Table 时预览给出
+  `metric-panel-editor-alt-view-hint`，不把桶序列退回折线。
+- 新增 `tests/verify.spec.ts` 定向用例，覆盖深浅色 × 390/1600 两个视口、
+  卡片/快速设置/抽屉两个预览、Table/Stat 视图、无效控件隐藏与对比度口径。
+
+### 验证证据
+
+- 真实浏览器护栏 `/tmp/b168-verify.mjs` **43/43**：`collector.local` 与
+  `split.local` × 浅色/深色/390px，无 pageerror、API 全 2xx、不横向溢出；
+  非桶指标 `go_goroutines` 仍走折线且保留图例控件（无回归）。
+  无 route mock，全部打到真实后端。
+- 真实数据下的改后截图
+  `grafana-shots/b168-before-dashboard-bucket.png`（文件名沿用 before 探针）：
+  `16 个 le 桶 · 80 个时间窗 · 532/1280 个有色格子 · 每秒速率`，
+  色阶 `0.022 → 0.489 /s`，与 Grafana percentiles heatmap 的桶轴/时间轴/
+  速率色阶口径一致；抽屉截图 `b168-after-drawer.png`、窄屏
+  `b168-after-mobile.png`。
+- `npm run build`（`✓ built`）、`npx tsc --noEmit`、
+  `VERIFY_SUMMARY pass=27 fail=0`（分层拓扑）、
+  `/tmp/b168-assets.sh` **34/34**：`dist/index.html` 与两个 Ingress 的
+  `/ui/` 字节相等，16 个 `dist/assets` 在两个 host 上 sha256 全等；
+  正向 HTML `83d1dafc9930…`、入口 `index-CEs8yVG0.js`
+  `3b552317…`、CSS `index-BBmWVMBx.css` `e5306fc4…`、
+  lazy `MetricsPage-kxLC8apc.js` `1aac59e5…`（扰动版见负向验证）。
+- 定向 e2e `1 passed`；`go test ./...`、`git diff --check`、
+  禁用前端关键字 0 命中；干净全量 e2e **`309 passed (19.3m)`**，零回归。
+- 严格构建/部署：本批 6 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；`kubectl delete pod` 重建
+  all-in-one 并 `rollout restart` 5 个分层角色，`kubectl rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b168-negative.sh` 精确 `git show HEAD:<path>` 退回两个产品文件
+（保留全部新增用例与护栏），严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `c617312bc0a9…`，与本批正向 `83d1dafc9930…` 不同。
+- 护栏 **19/43（24 FAIL，完整 SUMMARY）**：卡片没有
+  `[data-slot="bucket-heatmap"]`、折线 canvas 与图例统计仍在，
+  抽屉两个预览都是折线、提示/说明不存在、无效控件仍展示。
+- 定向 e2e **1 failed**（`[data-slot="bucket-heatmap"]` 15s 不可见）。
+- 恢复后严格重建/重部署：正向 HTML 回到 `37b9886f05f2…`、
+  护栏 43/43、资源 34/34、分层 verify 27/27、定向 1 passed，
+  并再跑干净全量 e2e。负向链跑在最后一次「窄屏标题截断」打磨之前的构建上；
+  该打磨只改 `BucketHeatmap` 的 `<h3>` 加 `truncate` 与 `title`，
+  不动热力图判定/数据口径，之后又严格重建、重部署并复跑全部正向链与全量 e2e。
+
+### 如实记录的工具自查
+
+- 护栏首轮 36/43：抽屉打开/切 tab 后没等动画与预览渲染，
+  `d1/d2` 取到空 DOM；非桶对照用了当前应用没有数据的 `active_requests`。
+  加 `waitFor` + 稳定等待、换成有真实数据的 `go_goroutines` 后 43/43。
+- 扰动版护栏首次因 `waitFor('[data-slot="bucket-heatmap"]')` 直接抛
+  TimeoutError（只有 `Node.js v22.18.0` 尾行，没有 SUMMARY）。按既有
+  「控件不存在即判 FAIL 并继续跑完」的口径把等待换成固定 settle +
+  每视口 try/catch 后，扰动版得到干净的 19/43、24 FAIL。
+- 打磨阶段发现抽屉 Options 在隐藏 6 个无效控件后左栏留白较多，且预览下方
+  仍写「Legend 名称」——与热力图口径不一致。于是把同样不适用于热力图的
+  `Unit / Threshold` 也隐藏，并把该行换成每秒速率说明；卡片快速设置同步处理。
+  这是按真实截图的布局/文案收敛，不是新增功能。随后窄屏截图又发现
+  `BucketHeatmap` 标题在 390px 抽屉里顶到边界，补 `truncate` + `title={metric}`，
+  复看 `b168-after-mobile.png` 已显示 `http_server_request_body_size...`
+  且无横向溢出；完整名仍可通过 title 与数值表查看。
+- Grafana 只读探针用 `admin:adminadmin` 登录做对照，**没有重置 admin 密码**，
+  也没有写入任何 Grafana 对象；Drilldown 只是会话内视图。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 热力图仍是既有的「本地派生每秒速率」口径，不宣称复刻 Grafana 的
+  `percentiles heatmap` / WASM DBSCAN；卡片与抽屉共用 `BucketHeatmap`，
+  不改 `query_range` 语义，也不新增后端接口。
+- Dashboard 视图的 bucket 热力图语义本批已补齐（不再列为遗留项）；
+  默认 `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
+  `GROUP BY` 之外的口径、trace 抽屉的 `Span Filters` /
+  trace 级 `Prev` / `Next` 仍明确未做；
+  分层拓扑的 remote retention store 内存态、双 scheduler 属主、
+  Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。

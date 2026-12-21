@@ -11,12 +11,15 @@
 import { useCallback, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import DetailDrawer from '@/components/DetailDrawer';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
+import { useThemeContext } from '@/hooks/useTheme';
+import BucketHeatmap from './BucketHeatmap';
 import MetricQueryPanel, { type ExploreOptions, type ChartViz } from './MetricQueryPanel';
 import useMetricQuery from '@/features/metrics/hooks/useMetricQuery';
 import { AGGREGATION_OPTIONS } from '@/types/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { MetricPanelConfig } from '@/features/metrics/hooks/useMetricPanels';
 import type { TimeParams } from '@/features/metrics/hooks/useTimeRange';
+import { isBucketMetric } from '@/features/metrics/utils/heatmap';
 import { applyLegendTemplate, LEGEND_TEMPLATE_TOKENS } from '@/features/metrics/utils/legend';
 
 const UNITS = ['none', 'percent', 'seconds', 'bytes', 'ops'];
@@ -85,6 +88,10 @@ function EditorBody({ panel, onChange, onClose, metricNames, labelNames, appScop
     [baseSeries, draft.legendTemplate, metricForLegend],
   );
   const legendNames = previewWithLegend.map(s => s.name);
+  const { theme } = useThemeContext();
+  /** 抽屉预览与卡片、Query 页共用 _bucket 热力图口径；Stat/Table 仍是原来的视图。 */
+  const isBucketDraft = isBucketMetric(metricForLegend);
+  const heatmapStep = query.step || getTimeParams().step;
 
   const apply = () => {
     onChange({
@@ -103,6 +110,25 @@ function EditorBody({ panel, onChange, onClose, metricNames, labelNames, appScop
 
   const view = draft.view ?? 'timeseries';
   const thresholdValue = Number(draft.threshold);
+  const bucketView = isBucketDraft && view === 'timeseries';
+  const previewVisualization = (height: number) => bucketView
+    ? <BucketHeatmap metric={metricForLegend} series={previewWithLegend} step={heatmapStep} dark={theme === 'dark'} />
+    : isBucketDraft
+      ? <div className="flex h-[220px] items-center justify-center px-3 text-center text-xs text-ink-muted"
+          role="status" data-slot="metric-panel-editor-alt-view-hint">
+          Stat / Table 视图以面板实际呈现为准，不把直方图桶序列画成折线。
+        </div>
+      : <TimeSeriesChart
+        series={previewWithLegend}
+        chartType={draft.chartType}
+        unit={draft.unit}
+        loading={query.loading}
+        height={height}
+        showLegendStats={draft.showLegendStats ?? true}
+        legendPlacement={draft.legendPlacement ?? 'bottom'}
+        threshold={draft.threshold !== '' && Number.isFinite(thresholdValue)
+          ? { value: thresholdValue, label: 'Threshold' } : undefined}
+      />;
 
   return (
     <div data-slot="metric-panel-editor-drawer" className="flex min-h-full flex-col gap-3">
@@ -131,17 +157,7 @@ function EditorBody({ panel, onChange, onClose, metricNames, labelNames, appScop
           <div className="rounded-xl border border-line bg-surface p-3" data-slot="metric-panel-editor-preview"
             data-legend-names={legendNames.join('|')}>
             <p className="mb-2 text-xs font-medium text-ink-soft">Preview · 与面板同一套图例口径</p>
-            <TimeSeriesChart
-              series={previewWithLegend}
-              chartType={draft.chartType}
-              unit={draft.unit}
-              loading={query.loading}
-              height={220}
-              showLegendStats={draft.showLegendStats ?? true}
-              legendPlacement={draft.legendPlacement ?? 'bottom'}
-              threshold={draft.threshold !== '' && Number.isFinite(thresholdValue)
-                ? { value: thresholdValue, label: 'Threshold' } : undefined}
-            />
+            {previewVisualization(220)}
           </div>
         </div>
       )}
@@ -162,49 +178,58 @@ function EditorBody({ panel, onChange, onClose, metricNames, labelNames, appScop
               <option value="timeseries">Time series</option><option value="stat">Stat</option><option value="table">Table</option>
             </select>
           </label>
-          <label className="text-xs text-ink-muted">Graph style (Time series)
-            <select value={draft.chartType} onChange={e => patch({ chartType: e.target.value as 'line' | 'area' })}
-              data-slot="metric-panel-editor-chart-type" className={inputClass}>
-              <option value="line">Line</option><option value="area">Area</option>
-            </select>
-          </label>
-          <label className="text-xs text-ink-muted">Unit
-            <select value={draft.unit} onChange={e => patch({ unit: e.target.value })}
-              data-slot="metric-panel-editor-unit" className={inputClass}>
-              {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
-            </select>
-          </label>
-          <label className="text-xs text-ink-muted sm:col-span-2">Display name (自定义 Legend 模板)
-            <input value={draft.legendTemplate ?? ''} onChange={e => patch({ legendTemplate: e.target.value })}
-              placeholder="{{metric}} · {{job}}" data-slot="metric-panel-editor-legend-template" className={inputClass} />
-          </label>
-          <p className="-mt-1 text-[11px] leading-4 text-ink-muted sm:col-span-2"
-            data-slot="metric-panel-editor-legend-hint">
-            支持 {LEGEND_TEMPLATE_TOKENS.join(' / ')}；留空用后端生成的序列名，未知标签留空。
-          </p>
-          <div className="rounded-md border border-line bg-canvas px-2 py-1.5 text-[11px] text-ink-soft sm:col-span-2"
-            data-slot="metric-panel-editor-legend-preview" data-legend-names={legendNames.join('|')}>
-            <span className="mr-2 text-ink-muted">Legend 预览：</span>
-            {legendNames.length > 0 ? legendNames.join(' | ') : '当前无序列，点 Queries → 预览查询'}
-          </div>
-          <label className="text-xs text-ink-muted">Legend placement
-            <select value={draft.legendPlacement ?? 'bottom'}
-              onChange={e => patch({ legendPlacement: e.target.value as 'bottom' | 'right' })}
-              data-slot="metric-panel-editor-legend-placement" className={inputClass}>
-              <option value="bottom">Bottom (list)</option><option value="right">Right (table)</option>
-            </select>
-          </label>
-          <label className="text-xs text-ink-muted">Legend values (min/max/avg/last)
-            <select value={draft.showLegendStats ?? true ? 'on' : 'off'}
-              onChange={e => patch({ showLegendStats: e.target.value === 'on' })}
-              data-slot="metric-panel-editor-legend-stats" className={inputClass}>
-              <option value="on">显示</option><option value="off">隐藏</option>
-            </select>
-          </label>
-          <label className="text-xs text-ink-muted">Threshold
-            <input type="number" value={draft.threshold} onChange={e => patch({ threshold: e.target.value })}
-              placeholder="例如 0.9" data-slot="metric-panel-editor-threshold" className={inputClass} />
-          </label>
+          {bucketView ? (
+            <p className="text-[11px] leading-4 text-ink-muted sm:col-span-2" role="status"
+              data-slot="metric-panel-editor-bucket-hint">
+              _bucket 指标统一按 le 桶 × 时间渲染热力图（与 Metrics Query / Browser 同一口径）；折线类型、图例模板/统计、单位与阈值线在此视图不适用。
+            </p>
+          ) : (<>
+            <label className="text-xs text-ink-muted">Graph style (Time series)
+              <select value={draft.chartType} onChange={e => patch({ chartType: e.target.value as 'line' | 'area' })}
+                data-slot="metric-panel-editor-chart-type" className={inputClass}>
+                <option value="line">Line</option><option value="area">Area</option>
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted sm:col-span-2">Display name (自定义 Legend 模板)
+              <input value={draft.legendTemplate ?? ''} onChange={e => patch({ legendTemplate: e.target.value })}
+                placeholder="{{metric}} · {{job}}" data-slot="metric-panel-editor-legend-template" className={inputClass} />
+            </label>
+            <p className="-mt-1 text-[11px] leading-4 text-ink-muted sm:col-span-2"
+              data-slot="metric-panel-editor-legend-hint">
+              支持 {LEGEND_TEMPLATE_TOKENS.join(' / ')}；留空用后端生成的序列名，未知标签留空。
+            </p>
+            <div className="rounded-md border border-line bg-canvas px-2 py-1.5 text-[11px] text-ink-soft sm:col-span-2"
+              data-slot="metric-panel-editor-legend-preview" data-legend-names={legendNames.join('|')}>
+              <span className="mr-2 text-ink-muted">Legend 预览：</span>
+              {legendNames.length > 0 ? legendNames.join(' | ') : '当前无序列，点 Queries → 预览查询'}
+            </div>
+            <label className="text-xs text-ink-muted">Legend placement
+              <select value={draft.legendPlacement ?? 'bottom'}
+                onChange={e => patch({ legendPlacement: e.target.value as 'bottom' | 'right' })}
+                data-slot="metric-panel-editor-legend-placement" className={inputClass}>
+                <option value="bottom">Bottom (list)</option><option value="right">Right (table)</option>
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted">Legend values (min/max/avg/last)
+              <select value={draft.showLegendStats ?? true ? 'on' : 'off'}
+                onChange={e => patch({ showLegendStats: e.target.value === 'on' })}
+                data-slot="metric-panel-editor-legend-stats" className={inputClass}>
+                <option value="on">显示</option><option value="off">隐藏</option>
+              </select>
+            </label>
+          </>)}
+          {!bucketView && (<>
+            <label className="text-xs text-ink-muted">Unit
+              <select value={draft.unit} onChange={e => patch({ unit: e.target.value })}
+                data-slot="metric-panel-editor-unit" className={inputClass}>
+                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted">Threshold
+              <input type="number" value={draft.threshold} onChange={e => patch({ threshold: e.target.value })}
+                placeholder="例如 0.9" data-slot="metric-panel-editor-threshold" className={inputClass} />
+            </label>
+          </>)}
           <label className="text-xs text-ink-muted">Aggregation
             <select value={query.aggregation} onChange={e => query.setAggregation(e.target.value)}
               data-slot="metric-panel-editor-aggregation" className={inputClass}>
@@ -216,20 +241,13 @@ function EditorBody({ panel, onChange, onClose, metricNames, labelNames, appScop
           <div className="rounded-xl border border-line bg-surface p-3"
             data-slot="metric-panel-editor-options-preview" data-legend-names={legendNames.join('|')}>
             <p className="mb-2 text-xs font-medium text-ink-soft">Visualization preview</p>
-            <TimeSeriesChart
-              series={previewWithLegend}
-              chartType={draft.chartType}
-              unit={draft.unit}
-              loading={query.loading}
-              height={260}
-              showLegendStats={draft.showLegendStats ?? true}
-              legendPlacement={draft.legendPlacement ?? 'bottom'}
-              threshold={draft.threshold !== '' && Number.isFinite(thresholdValue)
-                ? { value: thresholdValue, label: 'Threshold' } : undefined}
-            />
-            <p className="mt-2 truncate text-[11px] text-ink-muted" title={legendNames.join(' | ')}>
-              Legend 名称：{legendNames.length > 0 ? legendNames.join(' | ') : '当前无序列，点 Queries → 预览查询'}
-            </p>
+            {previewVisualization(260)}
+            {bucketView
+              ? <p className="mt-2 text-[11px] text-ink-muted" role="status"
+                  data-slot="metric-panel-editor-heatmap-caption">每秒速率 · le 桶 × 时间（与 Metrics Query 同一热力图口径）</p>
+              : <p className="mt-2 truncate text-[11px] text-ink-muted" title={legendNames.join(' | ')}>
+                  Legend 名称：{legendNames.length > 0 ? legendNames.join(' | ') : '当前无序列，点 Queries → 预览查询'}
+                </p>}
           </div>
         </div>
       )}

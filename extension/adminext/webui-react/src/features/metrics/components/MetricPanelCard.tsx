@@ -9,14 +9,17 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import TimeSeriesChart from '@/components/TimeSeriesChart';
 import EmptyState from '@/components/EmptyState';
+import { useThemeContext } from '@/hooks/useTheme';
 import { computeSeriesStats } from '@/components/charts/chartTheme';
 import MetricNameCombobox from '@/features/metrics/components/MetricNameCombobox';
+import BucketHeatmap from './BucketHeatmap';
 import MetricPanelEditorDrawer from './MetricPanelEditorDrawer';
 import { formatYAxisValue } from '@/utils/metric';
 import { AGGREGATION_OPTIONS } from '@/types/metric';
 import type { ChartSeries } from '@/types/metric';
 import type { TimeParams } from '../hooks/useTimeRange';
 import type { MetricPanelConfig, MetricPanelState } from '../hooks/useMetricPanels';
+import { isBucketMetric } from '../utils/heatmap';
 import { applyLegendTemplate } from '../utils/legend';
 
 const UNITS = ['none', 'percent', 'seconds', 'bytes', 'ops'];
@@ -59,6 +62,11 @@ export function MetricPanelCard({
   const view = panel.view ?? 'timeseries';
   const legendPlacement = panel.legendPlacement ?? 'bottom';
   const showLegendStats = panel.showLegendStats ?? true;
+  const { theme } = useThemeContext();
+  /** 与 Metrics Query / Browser 共用直方图桶判定，避免同类型指标混用折线语义。 */
+  const isBucketPanel = isBucketMetric(panel.metric);
+  const bucketView = isBucketPanel && view === 'timeseries';
+  const heatmapStep = panel.step || editorContext?.getTimeParams().step || '';
   const series = state?.series ?? [];
   // 自定义 Display name 统一作用于图例、Stat 与 Table 首列，避免一处改名一处原名。
   const legendSeries = useMemo<ChartSeries[]>(
@@ -116,6 +124,9 @@ export function MetricPanelCard({
           </table>
         </div>
       );
+    }
+    if (bucketView) {
+      return <BucketHeatmap metric={panel.metric} series={legendSeries} step={heatmapStep} dark={theme === 'dark'} />;
     }
     return (
       <TimeSeriesChart
@@ -231,41 +242,50 @@ export function MetricPanelCard({
               <option value="table">Table</option>
             </select>
           </label>
-          <label className="text-[11px] text-ink-muted">图表类型（Time series）
-            <select value={panel.chartType} onChange={e => onChange({ chartType: e.target.value as 'line' | 'area' })} className={inputClass}>
-              <option value="line">Line</option>
-              <option value="area">Area</option>
-            </select>
-          </label>
-          <label className="text-[11px] text-ink-muted">图例位置
-            <select
-              value={legendPlacement}
-              onChange={e => onChange({ legendPlacement: e.target.value as 'bottom' | 'right' })}
-              className={inputClass}
-              data-slot="metric-panel-legend-placement"
-            >
-              <option value="bottom">Bottom (list)</option>
-              <option value="right">Right (table)</option>
-            </select>
-          </label>
-          <label className="text-[11px] text-ink-muted">图例统计 (min/max/avg/last)
-            <select
-              value={showLegendStats ? 'on' : 'off'}
-              onChange={e => onChange({ showLegendStats: e.target.value === 'on' })}
-              className={inputClass}
-            >
-              <option value="on">显示</option>
-              <option value="off">隐藏</option>
-            </select>
-          </label>
-          <label className="text-[11px] text-ink-muted">单位
-            <select value={panel.unit} onChange={e => onChange({ unit: e.target.value })} className={inputClass}>
-              {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
-            </select>
-          </label>
-          <label className="text-[11px] text-ink-muted">阈值线 (可选)
-            <input type="number" value={panel.threshold} onChange={e => onChange({ threshold: e.target.value })} placeholder="例如 0.9" className={inputClass} />
-          </label>
+          {bucketView ? (
+            <p className="text-[11px] leading-4 text-ink-muted sm:col-span-2" role="status"
+              data-slot="metric-panel-bucket-hint">
+              _bucket 指标按 le 桶 × 时间渲染热力图，与 Metrics Query / Browser 同一口径；折线类型、图例统计、单位与阈值线在此视图不适用。
+            </p>
+          ) : (<>
+            <label className="text-[11px] text-ink-muted">图表类型（Time series）
+              <select value={panel.chartType} onChange={e => onChange({ chartType: e.target.value as 'line' | 'area' })} className={inputClass}>
+                <option value="line">Line</option>
+                <option value="area">Area</option>
+              </select>
+            </label>
+            <label className="text-[11px] text-ink-muted">图例位置
+              <select
+                value={legendPlacement}
+                onChange={e => onChange({ legendPlacement: e.target.value as 'bottom' | 'right' })}
+                className={inputClass}
+                data-slot="metric-panel-legend-placement"
+              >
+                <option value="bottom">Bottom (list)</option>
+                <option value="right">Right (table)</option>
+              </select>
+            </label>
+            <label className="text-[11px] text-ink-muted">图例统计 (min/max/avg/last)
+              <select
+                value={showLegendStats ? 'on' : 'off'}
+                onChange={e => onChange({ showLegendStats: e.target.value === 'on' })}
+                className={inputClass}
+              >
+                <option value="on">显示</option>
+                <option value="off">隐藏</option>
+              </select>
+            </label>
+          </>)}
+          {!bucketView && (<>
+            <label className="text-[11px] text-ink-muted">单位
+              <select value={panel.unit} onChange={e => onChange({ unit: e.target.value })} className={inputClass}>
+                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </label>
+            <label className="text-[11px] text-ink-muted">阈值线 (可选)
+              <input type="number" value={panel.threshold} onChange={e => onChange({ threshold: e.target.value })} placeholder="例如 0.9" className={inputClass} />
+            </label>
+          </>)}
         </div>
       )}
 

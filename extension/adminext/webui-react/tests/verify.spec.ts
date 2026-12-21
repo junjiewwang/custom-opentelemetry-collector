@@ -14060,3 +14060,98 @@ test('Metrics Query GROUP BY 标签与取值按 Application 隔离', async ({ pa
     }
   }
 });
+
+/**
+ * 第一百六十批：Dashboard 视图的 _bucket 指标不再混用折线语义。
+ * Grafana 12.2 Metrics Drilldown 对 http_server_request_body_size_bucket
+ * 呈现 percentiles heatmap（le 桶 × 时间、每秒速率色阶），本仓库的
+ * Metrics Query / Browser / Breakdown 早已共用 BucketHeatmap，
+ * 这一批把 Dashboard 卡片与 Edit panel 抽屉的两个预览对齐。
+ */
+test('Dashboard _bucket 面板与 Edit panel 抽屉统一热力图语义', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const panel = { id: 'panel-bucket-e2e', title: 'Bucket panel', metric: 'http_server_request_body_size_bucket',
+    labels: '', aggregation: 'avg', chartType: 'line', unit: 'none', threshold: '', view: 'timeseries' };
+  await page.addInitScript(p => {
+    localStorage.setItem('otel_admin_metric_panels', JSON.stringify([p]));
+  }, panel);
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"points":[]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["collector"]}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["http_server_request_body_size_bucket","go_goroutines"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const u = new URL(route.request().url());
+    const metric = u.searchParams.get('metric') || 'go_goroutines';
+    const now = Date.now();
+    const times = Array.from({ length: 6 }, (_, i) => now - (5 - i) * 15000);
+    const data = metric.endsWith('_bucket')
+      ? ['0.5', '5', '+Inf'].flatMap((le, li) => [0, 1].map(k => ({ metric,
+        labels: { __name__: metric, le, service_name: k ? 'worker' : 'collector' },
+        values: times.map((t, i) => ({ timeUnixMilli: String(t), value: (li + 1) * (i + 1) * (k + 1) })) })))
+      : [{ metric, labels: { __name__: metric, service_name: 'collector' },
+        values: times.map((t, i) => ({ timeUnixMilli: String(t), value: 10 + i })) }];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=dashboard&range=1h');
+      const heat = page.locator('[data-slot="bucket-heatmap"]');
+      await expect(heat).toBeVisible({ timeout: 15_000 });
+      await expect(heat).toHaveAttribute('data-buckets', '3');
+      expect(Number(await heat.getAttribute('data-cells'))).toBeGreaterThan(0);
+      expect(Number(await heat.getAttribute('data-nonzero'))).toBeGreaterThan(0);
+      await expect(page.locator('[data-slot="bucket-heatmap-summary"]')).toContainText('每秒速率');
+      await expect(page.locator('[data-slot="metric-panel-view"] [data-slot="chart-canvas"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="chart-legend-stats"]')).toHaveCount(0);
+
+      // 快速设置不展示对热力图无效的折线/图例/单位/阈值控件。
+      await page.locator('[data-slot="metric-panel-edit"]').click();
+      await expect(page.locator('[data-slot="metric-panel-bucket-hint"]')).toContainText('le 桶 × 时间');
+      await expect(page.locator('[data-slot="metric-panel-legend-placement"]')).toHaveCount(0);
+      await expect(page.locator('[data-slot="metric-panel-view-select"]')).toBeVisible();
+      await page.locator('[data-slot="metric-panel-view-select"]').selectOption('table');
+      await expect(page.locator('[data-slot="metric-table-view"]')).toBeVisible();
+      await expect(heat).toHaveCount(0);
+      await page.locator('[data-slot="metric-panel-view-select"]').selectOption('stat');
+      await expect(page.locator('[data-slot="metric-stat-view"]')).toBeVisible();
+      await expect(heat).toHaveCount(0);
+      await page.locator('[data-slot="metric-panel-view-select"]').selectOption('timeseries');
+      await expect(heat).toBeVisible();
+      await page.locator('[data-slot="metric-panel-edit"]').click();
+
+      // 抽屉 Queries / Options 两处预览都必须是同一张热力图。
+      const dialog = page.locator('[data-slot="metric-panel-editor-dialog"]');
+      await page.locator('[data-slot="metric-panel-open-editor"]').click();
+      await expect(dialog).toHaveAttribute('role', 'dialog');
+      await expect(page.locator('[data-slot="metric-panel-editor-preview"] [data-slot="bucket-heatmap"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-panel-editor-preview"] [data-slot="chart-canvas"]')).toHaveCount(0);
+      await page.locator('[data-slot="metric-panel-editor-tab-options"]').click();
+      await expect(page.locator('[data-slot="metric-panel-editor-options-preview"] [data-slot="bucket-heatmap"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-panel-editor-bucket-hint"]')).toContainText('热力图');
+      await expect(page.locator('[data-slot="metric-panel-editor-heatmap-caption"]')).toContainText('每秒速率');
+      for (const slot of ['metric-panel-editor-chart-type', 'metric-panel-editor-legend-template',
+        'metric-panel-editor-legend-stats', 'metric-panel-editor-unit', 'metric-panel-editor-threshold']) {
+        await expect(page.locator(`[data-slot="${slot}"]`)).toHaveCount(0);
+      }
+      // 切到 Table 时抽屉不把直方图桶序列退回折线。
+      await page.locator('[data-slot="metric-panel-editor-view"]').selectOption('table');
+      await expect(page.locator('[data-slot="metric-panel-editor-alt-view-hint"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-panel-editor-options-preview"] [data-slot="chart-canvas"]')).toHaveCount(0);
+      await page.locator('[data-slot="metric-panel-editor-view"]').selectOption('timeseries');
+      await expect(page.locator('[data-slot="metric-panel-editor-options-preview"] [data-slot="bucket-heatmap"]')).toBeVisible();
+      await page.locator('[data-slot="metric-panel-editor-cancel"]').click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

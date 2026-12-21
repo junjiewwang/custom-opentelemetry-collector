@@ -34,7 +34,7 @@ export function BucketHeatmap({ metric, series, step, dark }: BucketHeatmapProps
       data-columns={data.times.length}
       data-min={formatRate(data.min)} data-max={formatRate(data.max)}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 id={titleId} className="text-sm font-semibold text-ink-soft">{metric}</h3>
+        <h3 id={titleId} title={metric} className="min-w-0 max-w-full truncate text-sm font-semibold text-ink-soft">{metric}</h3>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-muted" role="status" aria-live="polite" aria-atomic="true"
             data-slot="bucket-heatmap-summary">
