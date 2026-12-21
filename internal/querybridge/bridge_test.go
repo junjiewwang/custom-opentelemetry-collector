@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"go.uber.org/zap"
 
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/lifecycle"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/tenantctx"
 )
 
@@ -53,10 +55,55 @@ func (f *fakeReader) UsesDottedMetricNames() bool { return true }
 // Lifecycle methods must never be reachable through the reflection layer.
 func (f *fakeReader) Shutdown(context.Context) error { return nil }
 
+type fakeRetentionStore struct {
+	mu   sync.Mutex
+	data map[string]map[lifecycle.SignalType]time.Duration
+}
+
+func (s *fakeRetentionStore) GetForApp(_ context.Context, appID string, signal lifecycle.SignalType) (*time.Duration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.data[appID][signal]
+	if !ok {
+		return nil, nil
+	}
+	return &d, nil
+}
+func (s *fakeRetentionStore) SetForApp(_ context.Context, appID string, signal lifecycle.SignalType, d time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data[appID] == nil {
+		s.data[appID] = map[lifecycle.SignalType]time.Duration{}
+	}
+	s.data[appID][signal] = d
+	return nil
+}
+func (s *fakeRetentionStore) DeleteForApp(_ context.Context, appID string, signal lifecycle.SignalType) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.data[appID], signal)
+	return nil
+}
+func (s *fakeRetentionStore) ListAppOverrides(_ context.Context) ([]lifecycle.AppRetentionEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []lifecycle.AppRetentionEntry
+	for id, m := range s.data {
+		if len(m) == 0 {
+			continue
+		}
+		out = append(out, lifecycle.AppRetentionEntry{AppID: id, Overrides: m})
+	}
+	return out, nil
+}
+
 func testServer(t *testing.T, key string) (*Server, *fakeReader, *httptest.Server) {
 	t.Helper()
 	reader := &fakeReader{}
-	srv := newServerWithReaders(map[string]any{"metric": reader, "storage": reader}, key, zap.NewNop())
+	store := &fakeRetentionStore{data: map[string]map[lifecycle.SignalType]time.Duration{}}
+	srv := newServerWithReaders(map[string]any{
+		"metric": reader, "storage": reader, "retention": store,
+	}, key, zap.NewNop())
 	return srv, reader, httptest.NewServer(srv.Handler())
 }
 
@@ -102,6 +149,32 @@ func TestBridgeCarriesControllerResolvedAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, reader.hasAccount)
 	require.Equal(t, uint32(42), reader.account)
+}
+
+func TestBridgeRetentionStoreRoundTrip(t *testing.T) {
+	_, _, ts := testServer(t, "")
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	require.NoError(t, c.refreshCapabilities(context.Background()))
+	require.True(t, c.cap("retention", "SetForApp"))
+	require.True(t, c.cap("retention", "ListAppOverrides"))
+
+	require.NoError(t, c.SetForApp(context.Background(), "app-a", lifecycle.SignalTrace, 24*time.Hour))
+	got, err := c.GetForApp(context.Background(), "app-a", lifecycle.SignalTrace)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, 24*time.Hour, *got)
+
+	entries, err := c.ListAppOverrides(context.Background())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "app-a", entries[0].AppID)
+	require.Equal(t, 24*time.Hour, entries[0].Overrides[lifecycle.SignalTrace])
+
+	require.NoError(t, c.DeleteForApp(context.Background(), "app-a", lifecycle.SignalTrace))
+	got, err = c.GetForApp(context.Background(), "app-a", lifecycle.SignalTrace)
+	require.NoError(t, err)
+	require.Nil(t, got)
 }
 
 func TestBridgeCapabilityHandshake(t *testing.T) {

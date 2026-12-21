@@ -570,6 +570,9 @@ extensions:
   # controller 通过中性查询契约访问 query-api，不再直连存储
   queryclient:
     upstream: "http://query-api:8090"
+    # 业务层持有 AppService：把按 App 的保留策略覆盖同步给通用查询层。
+    retention_sync_enabled: true
+    retention_sync_interval: 30s
   memory_limiter:
     check_interval: 1s
     limit_mib: 1024

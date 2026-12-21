@@ -27,6 +27,9 @@ ck "$(printf '%s' "$CT_CFG" | grep -c '^  queryclient:')" 1 "controller 装配 q
 ck "$(printf '%s' "$CT_CFG" | grep -c '^  observability_storage:')" 0 "controller 不直连底层存储"
 ck "$(printf '%s' "$CT_CFG" | grep -c 'storage_extension: "queryclient"')" 1 "controller 业务 API 走查询桥"
 ck "$(kubectl get deploy console -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CONSOLE_UPSTREAM")].value}')" "http://controller:8088" "console 反代到 controller"
+ck "$(printf '%s' "$QA_CFG" | grep -c 'retention_store: remote')" 1 "query-api 使用可写远程 retention store"
+ck "$(printf '%s' "$CT_CFG" | grep -c 'retention_sync_enabled: true')" 1 "controller 启用按 App 保留策略同步"
+ck "$(kubectl exec deploy/controller -- curl -s --max-time 8 http://query-api:8090/internal/v1/capabilities | grep -c '"retention.SetForApp":true')" 1 "中性契约暴露 retention.SetForApp"
 
 echo "=== topic 分区 ==="
 for t in otel-traces otel-metrics otel-logs; do

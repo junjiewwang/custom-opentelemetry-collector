@@ -612,9 +612,13 @@ func (e *ObservabilityStorage) getHybridStorageAdmin() StorageAdmin {
 // It uses the Strategy Pattern: the specific purger/reporter implementations are
 // chosen based on the active provider type (DIP — depend on abstractions).
 func (e *ObservabilityStorage) buildLifecycleScheduler(host component.Host) *lifecycle.LifecycleScheduler {
-	// Initialize the retention store adapter — delegates to AppRetentionProvider when available.
-	// Starts empty (all overrides = nil = use platform default); admin injects the provider later.
-	e.retentionStore = newAppRetentionStoreAdapter()
+	// In-process mode: adminext injects the AppRetentionProvider later. Remote
+	// mode: controller pushes overrides through the neutral query contract.
+	if e.config.Scheduler.RetentionStoreMode == "remote" {
+		e.retentionStore = lifecycle.NewInMemoryRetentionStore()
+	} else {
+		e.retentionStore = newAppRetentionStoreAdapter()
+	}
 
 	// Convert extension config to lifecycle domain types
 	defaults := lifecycle.RetentionDefaults{
@@ -965,5 +969,3 @@ func (e *ObservabilityStorage) SetAppRetentionProvider(provider appmanager.AppRe
 		adapter.SetProviders(provider, apps)
 	}
 }
-
-

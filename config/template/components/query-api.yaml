@@ -137,6 +137,9 @@ extensions:
     # Supports both single-node and distributed (multi-node cooperative) purge modes.
     scheduler:
       enabled: true
+      # 通用查询层没有 controlplane/appmanager：改用可写的远程 retention store，
+      # 由 controller 经中性查询契约同步按 App 的保留策略覆盖，purger 直接消费。
+      retention_store: remote
       # How often to check for expired data
       interval: 1h
       # Preview deletions without executing (set to true for initial verification)

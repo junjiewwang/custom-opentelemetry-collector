@@ -6,8 +6,14 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/lifecycle"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/storedmodel"
 )
+
+func (c *Client) DeleteForApp(ctx context.Context, a0 string, a1 lifecycle.SignalType) error {
+	var out any
+	return c.call(ctx, "retention", "DeleteForApp", &out, a0, a1)
+}
 
 func (c *Client) ExecPromQLInstant(ctx context.Context, a0 string, a1 time.Time) (*observabilitystorageext.PromQLResult, error) {
 	var out *observabilitystorageext.PromQLResult
@@ -36,6 +42,12 @@ func (c *Client) GetDependencies(ctx context.Context, a0 observabilitystorageext
 func (c *Client) GetDiskUsage(ctx context.Context) (*observabilitystorageext.DiskUsage, error) {
 	var out *observabilitystorageext.DiskUsage
 	err := c.call(ctx, "admin", "GetDiskUsage", &out)
+	return out, err
+}
+
+func (c *Client) GetForApp(ctx context.Context, a0 string, a1 lifecycle.SignalType) (*time.Duration, error) {
+	var out *time.Duration
+	err := c.call(ctx, "retention", "GetForApp", &out, a0, a1)
 	return out, err
 }
 
@@ -114,6 +126,12 @@ func (c *Client) GetTrace(ctx context.Context, a0 string) (*observabilitystorage
 func (c *Client) InitSchema(ctx context.Context) error {
 	var out any
 	return c.call(ctx, "admin", "InitSchema", &out)
+}
+
+func (c *Client) ListAppOverrides(ctx context.Context) ([]lifecycle.AppRetentionEntry, error) {
+	var out []lifecycle.AppRetentionEntry
+	err := c.call(ctx, "retention", "ListAppOverrides", &out)
+	return out, err
 }
 
 func (c *Client) ListLabelCombinations(ctx context.Context, a0 observabilitystorageext.LabelCombinationsQuery) (*observabilitystorageext.LabelCombinationsResult, error) {
@@ -282,6 +300,11 @@ func (c *Client) SearchTraces(ctx context.Context, a0 observabilitystorageext.Tr
 	var out *observabilitystorageext.TraceSearchResult
 	err := c.call(ctx, "trace", "SearchTraces", &out, a0)
 	return out, err
+}
+
+func (c *Client) SetForApp(ctx context.Context, a0 string, a1 lifecycle.SignalType, a2 time.Duration) error {
+	var out any
+	return c.call(ctx, "retention", "SetForApp", &out, a0, a1, a2)
 }
 
 func (c *Client) SetRetention(ctx context.Context, a0 observabilitystorageext.SignalType, a1 observabilitystorageext.RetentionPolicy) error {

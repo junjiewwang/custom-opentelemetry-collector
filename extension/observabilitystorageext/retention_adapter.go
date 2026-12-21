@@ -26,6 +26,7 @@ type appRetentionStoreAdapter struct {
 
 var _ lifecycle.RetentionStore = (*appRetentionStoreAdapter)(nil)
 
+// newAppRetentionStoreAdapter creates the in-process adapter.
 func newAppRetentionStoreAdapter() *appRetentionStoreAdapter {
 	return &appRetentionStoreAdapter{}
 }

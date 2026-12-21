@@ -174,10 +174,9 @@ console 静态 `/ui/` 仍 200、根路径本地 301 到 `/ui/`、业务 API 502�
 
 ### 本批边界（如实记录）
 
-- `adminext.SetAppRetentionProvider`（按 App 的保留策略覆盖）仍是
-  all-in-one 进程内装配；controller 无法把 `RetentionProvider` 跨进程
-  注入 query-api 的 purger，因此分层拓扑下按 App 的保留策略覆盖不生效
-  （全局策略、清理/rollup 仍生效）。补齐需要扩展中性契约的写入面。
+- ~~`adminext.SetAppRetentionProvider` 只在 all-in-one 进程内装配~~
+  **已补齐**：见下方「追加：按 App 保留策略跨层同步」，分层拓扑的 purger
+  现在也消费 controller 的按 App 覆盖；all-in-one 仍走原进程内装配。
 - all-in-one 与 query-api 同时运行 lifecycle scheduler / rollup，靠 Redis
   分布式协调；正式上线仍应只保留一个属主（沿用 159 批遗留记录）。
 - Kafka 仍是单副本 KRaft + `emptyDir`，仅用于组件化验证。
@@ -185,3 +184,79 @@ console 静态 `/ui/` 仍 200、根路径本地 301 到 `/ui/`、业务 API 502�
   `observability.storage_extension=""`），承载 agent 配置/注册等控制面
   写入类 API 与 Arthas 跨节点 `/internal/v1/arthas` 代理；它没有读者型
   业务查询 API。`/internal/` Ingress 指向 controller，跨节点代理走 Pod IP。
+
+---
+
+## 追加：按 App 保留策略跨层同步（继续严苛）
+
+### 起因
+
+分层交付后「本批边界」如实记录了 `adminext.SetAppRetentionProvider` 只在
+all-in-one 进程内装配：query-api 的 purger 用的是
+`appRetentionStoreAdapter`，但没有 controlplane / AppService 可注入，
+`GetForApp` / `ListAppOverrides` 恒为空，分层拓扑下由业务层在 Tenants /
+Applications 页面配置的按 App 保留策略覆盖**不会影响清理行为**。
+这是分层后的真实功能缺口，不是风格问题，所以本轮直接补齐。
+
+### 改动
+
+1. `observabilitystorageext` 的 `scheduler.retention_store` 新增
+   `in_process`（默认，all-in-one / controller 行为不变）与 `remote` 两种模式；
+   `remote` 时 purger 的消费端换成可写的
+   `lifecycle.InMemoryRetentionStore`。`Config.Validate` 拒绝未知模式。
+2. `querybridge.Server` 把 `GetRetentionStore()` 挂成 `retention` 中性接口；
+   生成器新增 `lifecycle/interfaces.go` 的 `RetentionStore` 来源，
+   `client_gen.go` 从 49 → 53 个方法，新增 `GetForApp` / `SetForApp` /
+   `DeleteForApp` / `ListAppOverrides`；反射白名单仍由 Client 方法集决定。
+3. `queryclientext` 从 controlplane 取 `TokenManager`（同时是
+   `AppManager` + `AppRetentionProvider`），每 30s 做一次
+   desired-vs-current 差量对账，只发变化项；`Shutdown` 取消同步 goroutine。
+   业务配置读取留在 controller，query-api 只保存不透明的策略数值。
+4. query-api 模板 `scheduler.retention_store: remote`；controller 模板
+   `retention_sync_enabled: true` / `retention_sync_interval: 30s`；
+   `verify.sh` 增加 3 项分层断言（27/27）。
+
+### 验证证据
+
+- 代码：`go test ./...`（含 config 模式、bridge retention 往返、
+  sync 差量幂等/错误、工厂配置用例）、`go build ./...`、
+  `template-render` + 4 角色 `validate` exit=0、`go generate` 幂等。
+- 镜像 / 部署：一次 `make MINIKUBE=1 docker-build`（`Built`），
+  host 与 minikube 两个 docker daemon 的 `image prune -f` /
+  `builder prune -f`（minikube builder 回收 4.121GB）；
+  `apply.sh` + 5 个角色 `rollout restart`，全部 1/1 Ready。
+- 启动日志：controller `Per-app retention sync started {"interval":30}`，
+  首次同步 `set:4`；capabilities 出现
+  `retention.DeleteForApp/GetForApp/ListAppOverrides/SetForApp`。
+- 真链路 `/tmp/b167-retention-verify.sh` **7/7**：经 `split.local` 的
+  controller API 设 72h 覆盖 → `collector.local` 读到同一 Redis 配置 →
+  60s 内 query-api purger store 出现 `259200000000000` ns → 删除后同步清理
+  并回落 `source=platform`。
+- 回归：`verify.sh` **27/27**、契约探测 17/17、角色边界 9/9、
+  10 个兼容/管理端点规范化一致 10/10、真实浏览器 50/50；
+  all-in-one 干净全量 e2e **`308 passed (19.4m)`**，零回归。
+- 负向 `/tmp/b167-negative.sh` **8/8**：停 query-api 时 controller 业务
+  API 与 console `/ui/` 仍 200，同步失败被诚实记录；恢复后内存 store
+  重建并在 60s 内自动回填（含既有 3 个条目）；停 controller 时 purger
+  仍持有最后快照；恢复后清理测试覆盖并收敛。
+
+### 如实记录的工具自查
+
+- 首次轮转时 controller 的能力握手打在**尚未终止的旧 query-api pod** 上，
+  首个同步周期报 `unknown interface retention`（404），30s 后对新 pod
+  `set:4` 成功。这是滚动更新时序，不是产品缺陷；保留日志原样记录。
+- 探测脚本 `has()` 把函数内 `$1` 当成信号名，实际 `$1` 是 appID、
+  `$2` 才是信号，导致前两轮 6/8、5/7 假红；同时首轮 app 选择取到已有
+  trace 覆盖的应用，基线断言不成立。改为按远端 store 选出「无 trace 覆盖」
+  的应用、用 `$2`、并在开头等待残留同步收敛后，7/7 全绿；
+  用 `bash -x` 风格的逐轮打印核对过远端 JSON 与日志时间戳。
+- 负向脚本首轮 7/8：停 query-api 后只等 4s，没跨过 30s 同步周期，
+  所以看不到失败日志。改为最长 45s 轮询后 8/8；没有降低断言门槛。
+
+### 边界更新
+
+- `remote` store 是**内存态**：query-api 重启后会短暂使用平台默认，
+  由 controller 在下一个同步周期（≤30s）回填；负向验证已覆盖。
+  若要求零窗口，需要把策略同步做成持久化而不是快照对账。
+- all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本、
+  collector 保留 admin 控制面 API 等边界不变。

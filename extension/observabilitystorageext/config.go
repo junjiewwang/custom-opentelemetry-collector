@@ -43,6 +43,15 @@ type SchedulerConfig struct {
 	// Enabled controls whether the scheduler is active.
 	Enabled bool `mapstructure:"enabled"`
 
+	// RetentionStoreMode selects where per-app retention overrides come from:
+	//   "" / "in_process": adminext injects AppRetentionProvider + AppManager
+	//                      from the same process (all-in-one / controller).
+	//   "remote":          a mutable in-memory store that the business layer
+	//                      (controller) keeps in sync through the neutral
+	//                      query contract; used by split query-api, which has
+	//                      no controlplane extension.
+	RetentionStoreMode string `mapstructure:"retention_store"`
+
 	// Interval is the check frequency (default: 1h).
 	Interval time.Duration `mapstructure:"interval"`
 
@@ -187,6 +196,11 @@ type IndexConfig struct {
 func (cfg *Config) Validate() error {
 	if cfg == nil {
 		return errors.New("config is nil")
+	}
+	switch cfg.Scheduler.RetentionStoreMode {
+	case "", "in_process", "remote":
+	default:
+		return fmt.Errorf("scheduler.retention_store must be in_process or remote, got %q", cfg.Scheduler.RetentionStoreMode)
 	}
 
 	switch cfg.Type {
@@ -490,7 +504,7 @@ func (cfg *HybridConfig) Validate(parent *Config) error {
 	validBackends := map[string]bool{storedmodel.BackendES: true, storedmodel.BackendPG: true, storedmodel.BackendVM: true}
 
 	routes := map[string]string{
-		storedmodel.SignalTrace: cfg.Trace,
+		storedmodel.SignalTrace:  cfg.Trace,
 		storedmodel.SignalMetric: cfg.Metric,
 		storedmodel.SignalLog:    cfg.Log,
 		storedmodel.SignalAdmin:  cfg.Admin,

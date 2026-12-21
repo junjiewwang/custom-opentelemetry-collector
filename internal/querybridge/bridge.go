@@ -6,6 +6,7 @@
 // The client implements the same reader/capability interfaces as the in-process
 // observabilitystorageext extension, so adminext handlers stay unchanged; the
 // server reflects those methods onto the real storage provider.
+//
 //go:generate go run ./cmd/genbridge
 package querybridge
 
@@ -198,6 +199,10 @@ func NewServer(storage *observabilitystorageext.ObservabilityStorage, key string
 		"admin":    storage.GetStorageAdmin(),
 		"provider": storage.GetProvider(),
 		"storage":  storage,
+		// lifecycle.RetentionStore is mutable in remote mode: controller pushes
+		// per-app overrides here so the purger honors them without sharing a
+		// controlplane extension (business logic stays out of query-api).
+		"retention": storage.GetRetentionStore(),
 	}, key, logger)
 }
 
