@@ -1,5 +1,9 @@
 # 四组件拆分：collector / writer / query-api / console
 
+> 后续演进：query-api 已瘦身为通用查询层，业务查询逻辑迁至新增的 controller
+> 组件，见 `docs/2026-12-21/design-controller-query-layer.md`；本文件记录的是
+> 首次拆分时的设计与验证历史。
+
 ### 背景
 
 改造前仓库只有一个部署组件：`cmd/customcol` 一个二进制，

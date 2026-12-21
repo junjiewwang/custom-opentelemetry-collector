@@ -1,4 +1,4 @@
-# console 组件：内嵌 WebUI 静态资源 + 反向代理到 query-api
+# console 组件：内嵌 WebUI 静态资源 + 反向代理到 controller（上层业务查询层）
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,7 +24,7 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/services/custom-otlp-collector/bin/console"]
           env:
-            - { name: CONSOLE_UPSTREAM, value: "http://query-api:8088" }
+            - { name: CONSOLE_UPSTREAM, value: "http://controller:8088" }
             - { name: CONSOLE_LISTEN, value: ":8080" }
           ports:
             - { name: http-console, containerPort: 8080, protocol: TCP }

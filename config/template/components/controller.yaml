@@ -1,0 +1,656 @@
+# 组件化部署角色配置（由 config/template/components/ 渲染到 config/build/components/）
+# 请勿在此文件写入凭据：所有值沿用主配置模板的同名占位符。
+
+receivers:
+  nop: {}
+
+extensions:
+  storage:
+    # Redis connections (supports Standalone/Cluster/Sentinel modes)
+    redis:
+      default:
+        # Standalone mode
+        addr: "[[.Service.redis_apm.host]]:[[.Service.redis_apm.port]]"
+        password: "[[ with .Service.redis_apm.user]][[.]]:[[end]][[.Service.redis_apm.pass]]"
+        db: 0
+        # Connection pool settings
+        pool_size: 10
+        dial_timeout: 5s
+        read_timeout: 3s
+        write_timeout: 3s
+      
+      # Engine-specific pool — isolated from regular workload to prevent
+      # taskengine batch operations from starving agent heartbeats.
+      # Uses separate DB (1) + larger pool + longer timeouts.
+      engine:
+        addr: "[[.Service.redis_apm.host]]:[[.Service.redis_apm.port]]"
+        password: "[[ with .Service.redis_apm.user]][[.]]:[[end]][[.Service.redis_apm.pass]]"
+        db: 1
+        pool_size: 30
+        dial_timeout: 10s
+        read_timeout: 15s
+        write_timeout: 10s
+      
+      # Example: Cluster mode
+      # cluster:
+      #   addrs:
+      #     - "redis-node1:6379"
+      #     - "redis-node2:6379"
+      #     - "redis-node3:6379"
+      #   password: ""
+      
+      # Example: Sentinel mode
+      # sentinel:
+      #   master_name: "mymaster"
+      #   sentinel_addrs:
+      #     - "sentinel1:26379"
+      #     - "sentinel2:26379"
+      #     - "sentinel3:26379"
+      #   password: ""
+    
+    # Nacos connections
+    nacos:
+      default:
+        server_addr: "[[.Service.nacos.host]]:[[.Service.nacos.port]]"
+        namespace: ""  # Empty for default namespace
+        username: "[[.Service.nacos.username]]"
+        password: "[[.Service.nacos.password]]"
+        timeout: 5s
+        log_dir: "/tmp/nacos/log"
+        cache_dir: "/tmp/nacos/cache"
+        log_level: "warn"
+
+    # Blob store configuration (for persisting artifacts: profiling data, heap dumps, etc.)
+    # Supported types: "noop" (default), "local", "cos" (Tencent Cloud COS)
+    blob_store:
+      type: cos  # "local", "cos", or "noop" (default: noop, no persistence)
+      # data_dir: "/data/blobstore"  # Required when type is "local"
+      max_blob_size: 536870912  # 512MB max per blob
+      ttl: 24h                  # Blob expiration time
+      cleanup_interval: 30m     # How often to scan for expired blobs
+    
+      # COS configuration (required when type is "cos")
+      cos:
+        bucket: "[[ .Service.perf_bucket.bucket_name ]]-[[.Service.csp_secret.secret_appid]]"       # COS bucket name (required)
+        region: "[[ .Service.perf_bucket.region_name ]]"    # COS region (required)
+        secret_id: "[[.Service.csp_secret.secret_id]]"             # COS SecretID (required)
+        secret_key: "[[.Service.csp_secret.secret_key]]"            # COS SecretKey (required)
+        domain: "[[ .Service.perf_bucket.host ]]"    # COS domain (default: myqcloud.com)
+        scheme: "https"           # URL scheme (default: https)
+        key_prefix: "otel-collector-artifacts/"  # Object key prefix (optional)
+  controlplane:
+    # Reference to storage extension for Redis/Nacos clients
+    storage_extension: storage
+    
+    # Node ID - unique identifier for this collector instance
+    # Used for distributed coordination (shared with arthas_tunnel's node_id concept)
+    # Resolution: configured value → POD_NAME env → os.Hostname() → "unknown"
+    # In Gateway-Server mode, this will serve as the gateway_id
+    node_id: ""
+    
+    # Agent registry configuration
+    agent_registry:
+      type: redis  # "memory" or "redis"
+      redis_name: default  # Reference to redis connection name
+      key_prefix: "otel:agents"
+      # Instance info TTL (for historical queries, keeps agent info after going offline)
+      instance_ttl: 24h
+      # Heartbeat key TTL (for online detection, should be 2-3x heartbeat interval)
+      # When heartbeat key expires, agent is marked as offline
+      heartbeat_ttl: 60s
+      # Offline detection interval
+      offline_check_interval: 10s
+      enable_events: true  # Enable Pub/Sub for agent events
+      # Instance key mode: "host" (default) or "host_ip"
+      # - "host": otel:agents:app/{appID}/svc/{svc}/host/{hostname}
+      # - "host_ip": otel:agents:app/{appID}/svc/{svc}/host/{hostname}/ip/{ip}
+      # Use "host_ip" when multiple instances run on the same host (e.g., containers)
+      instance_key_mode: host
+      # Enable hierarchy indexes for GetApps/GetServicesByApp/GetInstancesByService queries
+      # When disabled, reduces Redis keys per agent
+      enable_hierarchy_index: true
+      # Stats cache TTL for GetAgentStats (reduces Redis calls for /api/v1/instances/stats)
+      # Set to 0 to disable caching (not recommended for production)
+      stats_cache_ttl: 5s
+    
+    # Task manager configuration
+    # Supported types:
+    #   - "memory": in-process store (single node, no persistence)
+    #   - "redis": Redis-backed legacy store (backward compatible)
+    #   - "engine": unified taskengine backend (recommended for new deployments)
+    #              Uses Redis for distributed coordination when storage extension is available.
+    task_manager:
+      type: engine  # "memory", "redis", or "engine" (engine: unified taskengine, recommended)
+      redis_name: engine  # isolated pool — won't starve agent heartbeats
+      key_prefix: "otel:tasks"
+      result_ttl: 1h  # TTL for task results
+      workers: 4
+      queue_size: 100
+      default_timeout: 30s
+    
+    # Config manager configuration
+    # Use "on_demand" for dynamic multi-agent config management
+    config_manager:
+      type: on_demand  # "memory" or "on_demand" (nacos/multi_agent_nacos deprecated → on_demand)
+      nacos_name: default
+      
+      # on_demand mode settings (configs are loaded when agents connect)
+      on_demand:
+        namespace: ""
+        load_timeout: 5s
+        max_retries: 3
+        retry_interval: 1s
+        cache_expiration: 5m
+        cleanup_interval: 1m
+    
+    # Local task executor configuration
+    task_executor:
+      workers: 4
+      queue_size: 100
+      default_timeout: 30s
+    
+    # Status reporter configuration
+    status_reporter:
+      completed_tasks_buffer: 50
+      health_check_interval: 10s
+    
+    # Chunk manager configuration (for chunked upload management)
+    chunk_manager:
+      type: redis              # "memory" (default) or "redis"
+      redis_name: default      # Reference to redis connection name (redis only)
+      key_prefix: "otel:chunks"  # Redis key prefix (redis only)
+      cleanup_interval: 5m     # How often to scan for stale uploads (memory only)
+      upload_ttl: 1h           # How long incomplete uploads are kept
+    
+    # Arthas lifecycle — Control Plane owned idle reclaim.
+    # Runtime state and activity come from the task chain, not from Tunnel WS.
+    arthas_lifecycle:
+      enabled: [[ .Service.controlplane.arthas_lifecycle.enabled ]]
+      idle_threshold: [[ .Service.controlplane.arthas_lifecycle.idle_threshold ]]
+      sweep_interval: [[ .Service.controlplane.arthas_lifecycle.sweep_interval ]]
+      min_attach_age: [[ .Service.controlplane.arthas_lifecycle.min_attach_age ]]
+      cooldown: [[ .Service.controlplane.arthas_lifecycle.cooldown ]]
+      task_timeout: [[ .Service.controlplane.arthas_lifecycle.task_timeout ]]
+      max_tasks_per_sweep: [[ .Service.controlplane.arthas_lifecycle.max_tasks_per_sweep ]]
+
+    # Artifact notification configuration
+    # When enabled, notifies external analysis services (e.g., perf-analysis)
+    # after artifact persistence for automated profiling data analysis.
+    artifact_notification:
+      enabled: true            # Set to true to enable analysis notification
+      analysis_service_url: "http://localhost:8081/tasks"  # perf-analysis task submission endpoint
+      callback_url: "http://localhost:8088/api/v2/callback/analysis"  # Callback URL for analysis completion
+      task_types:               # Only these task types trigger notification
+        - async-profiler
+      timeout: 10s              # HTTP request timeout
+      redis_name: default       # Redis connection for notification records
+      key_prefix: "otel:notifications"
+      record_ttl: 72h           # How long notification records are retained
+    
+    # Token manager for validating agent tokens
+    # Shares the same backend as admin extension's token_manager
+    token_manager:
+      type: redis  # "memory" or "redis"
+      redis_name: default
+      key_prefix: "otel:apps"
+
+    # Multi-tenancy: tenant CRUD + read-path API key management.
+    # Must be redis — shared across collector replicas and durable across restarts.
+    tenant_manager:
+      type: redis  # "memory" or "redis"
+      redis_name: default
+      key_prefix: "otel:tenants"
+  arthas_tunnel:
+    # ===== Arthas-URI compat mode options =====
+    
+    # Timeout for waiting agent openTunnel after connectArthas
+    # Default: 20s (aligned with official tunnel-server)
+    compat_connect_timeout: 20s
+    
+    # Restrict which method is allowed on each ingress
+    # - agentgateway ingress: agentRegister/openTunnel
+    # - admin ingress: connectArthas
+    # Default: true
+    strict_ingress_method_allowlist: true
+    
+    # Maximum pending connectArthas waiting for openTunnel (0 = unlimited)
+    # Default: 10000
+    max_pending_connections: 10000
+    
+    # ===== Keepalive options (for agentRegister control connections) =====
+    
+    # Ping interval for WebSocket keepalive (send ping every 20s)
+    ping_interval: 20s
+    # Pong response timeout (base timeout for pong response)
+    pong_timeout: 60s
+    # Liveness grace period (additional buffer for network jitter)
+    # Effective liveness timeout = pong_timeout + liveness_grace = 90s
+    liveness_grace: 30s
+
+    # ===== Auto detach (deprecated) =====
+    # Idle reclaim now lives in controlplane.arthas_lifecycle; this block is
+    # parsed for compatibility only and no longer submits detach tasks.
+    auto_detach:
+      enabled: false
+      # Only detach when there are no active tunnels AND no pending connect attempts
+      require_no_pending: true
+      # Idle threshold since last activity (pending/tunnel lifecycle)
+      idle_threshold: 15m
+      # Sweep interval for scanning local registered agents
+      sweep_interval: 90s
+      # Cold-start protection: do not detach newly registered agents
+      min_register_age: 10m
+      # Per-agent cooldown between auto-detach submissions
+      cooldown: 10m
+      # Timeout passed to arthas_detach task (does not block server)
+      task_timeout: 60s
+      # Cap tasks per sweep to avoid bursts
+      max_tasks_per_sweep: 200
+    
+    # ===== Distributed mode options (for multi-replica deployment) =====
+    
+    distributed:
+      # Enable distributed mode with Redis-based agent registry
+      # When disabled, only local agents are visible
+      enabled: true
+      
+      # Storage extension to depend on (ensures correct startup order)
+      # Default: "storage"
+      storage_extension: storage
+      
+      # Unique identifier for this collector replica
+      # If empty, defaults to POD_NAME or HOSTNAME environment variable
+      node_id: ""
+      
+      # How this node advertises itself to other nodes
+      advertise:
+        # Discovery mode: "auto" | "pod_ip" | "pod_dns" | "host_ip" | "static"
+        # - auto: Try static_addr -> POD_IP env -> network interface detection
+        # - pod_ip: Use POD_IP environment variable
+        # - pod_dns: Use POD_NAME.HEADLESS_SERVICE.NAMESPACE.svc format
+        # - host_ip: Use HOST_IP environment variable
+        # - static: Use static_addr directly
+        mode: auto
+        # Static address when mode is "static" (format: "host:port")
+        static_addr: ""
+        # Port for internal communication (0 = reuse admin HTTP port)
+        port: 0
+        # Headless service name for pod_dns mode
+        headless_service: ""
+        # Environment variable names (for K8s)
+        pod_ip_env_key: "POD_IP"
+        pod_name_env_key: "POD_NAME"
+        pod_namespace_env_key: "POD_NAMESPACE"
+      
+      # Redis connection name from storageext
+      redis_name: default
+      
+      # Prefix for all Redis keys (include env/cluster info for isolation)
+      key_prefix: "arthas:tunnel"
+      
+      # TTL for agent index entries in Redis
+      # Should be > liveness_timeout (pong_timeout + liveness_grace)
+      index_ttl: 120s
+      
+      # TTL for pending connection entries in Redis
+      # Should be > compat_connect_timeout
+      pending_ttl: 60s
+      
+      # Interval for batching liveness updates to Redis
+      # Reduces Redis write pressure from frequent pong updates
+      liveness_update_interval: 10s
+      
+      # Interval for node self-registration heartbeat
+      node_heartbeat_interval: 10s
+      
+      # Path prefix for internal cross-node proxy endpoints
+      internal_path_prefix: "/internal/v1/arthas"
+      
+      # Authentication for internal cross-node communication
+      internal_auth:
+        # Pre-shared token (required when distributed mode is enabled)
+        token: "[[ .Service.arthas_tunnel.internal_token ]]"
+        # HTTP header name for the token
+        header_name: "X-Internal-Token"
+      
+      # Maximum concurrent proxy sessions per node (0 = unlimited)
+      max_proxy_sessions: 1000
+      
+      # Write timeout for proxy connections
+      proxy_write_timeout: 10s
+      
+      # Retries when claiming a pending connection
+      # Handles race condition where openTunnel arrives before pending is written to Redis
+      pending_claim_retries: 3
+      pending_claim_retry_interval: 100ms
+    
+    # ===== Legacy fields (kept for compatibility; unused in compat mode) =====
+    
+    # Maximum concurrent sessions per agent
+    max_sessions_per_agent: 5
+    # Session idle timeout (no activity)
+    session_idle_timeout: 30m
+    # Session maximum duration
+    session_max_duration: 4h
+    # Output buffer size (bytes)
+    output_buffer_size: 65536  # 64KB
+    # Output flush interval
+    output_flush_interval: 50ms
+  admin:
+    # Reference to controlplane extension to reuse components
+    # This avoids creating duplicate instances of ConfigManager, TaskManager, AgentRegistry, TokenManager
+    # When set, the following component configs are ignored as they are reused from controlplane
+    controlplane_extension: controlplane
+    
+    # HTTP server configuration
+    http:
+      endpoint: "0.0.0.0:8088"
+      read_timeout: 30s
+      write_timeout: 30s
+      idle_timeout: 60s
+    
+    # CORS configuration
+    cors:
+      enabled: true
+      allowed_origins: [[ .Service.admin.cors_origins | toJson ]]
+      allowed_methods:
+        - "GET"
+        - "POST"
+        - "PUT"
+        - "DELETE"
+        - "OPTIONS"
+      allowed_headers:
+        - "Authorization"
+        - "Content-Type"
+        - "X-API-Key"
+      allow_credentials: false
+      max_age: 86400
+    
+    # Authentication configuration
+    auth:
+      enabled: true
+      type: api_key  # "basic", "jwt", or "api_key"
+      
+      # Basic auth configuration
+      # basic:
+      #   username: admin
+      #   password: admin123
+      
+      # JWT auth configuration
+      # jwt:
+      #   secret: "your-jwt-secret-key"
+      #   issuer: "otel-collector"
+      #   audience: "admin-api"
+      
+      # API key auth configuration
+      api_key:
+        header: "X-API-Key"
+        keys: [[ .Service.admin.api_keys | toJson ]]
+    
+    # WebSocket token configuration for secure WS authentication
+    # In distributed mode (multiple collector replicas), use Redis to share tokens
+    # so that a token generated on one replica can be validated on another.
+    ws_token:
+      type: redis  # "memory" or "redis" (use "redis" for distributed deployments)
+      redis_name: default  # Reference to redis connection name
+      key_prefix: "otel:ws_token:"
+      ttl: 30s  # Token time-to-live
+
+    # Dynamic instrumentation manager configuration
+    # Current implementation supports both "memory" and "redis".
+    # If omitted, adminext falls back to the default in-code memory config.
+    instrumentation_manager:
+      type: redis
+      redis_name: default
+      key_prefix: "otel:instrumentation"
+      runtime_snapshot_ttl_millis: 20000
+      runtime_snapshot_query_timeout_millis: 5000
+      # Deployment-wide fallback for tenants without an explicit capability.
+      # Per-tenant override: Tenants page -> Allow dynamic instrumentation.
+      default_tenant_instrumentation_enabled: true
+      runtime_snapshot_poll_interval_millis: 200
+      runtime_snapshot_shared_sync_interval_millis: 1000  # Redis 模式下，本地 L1 与共享 L2 的最大校验间隔
+      runtime_snapshot_lease_ttl_millis: 2000  # Redis 模式下，同一 agent 刷新的分布式短租约
+      reconcile_interval_millis: 5000
+      reconcile_retry_interval_millis: 15000
+      audit_retention: 20
+      # GC (Garbage Collection) settings for deleted rules
+      # gc_interval_millis: 60000                        # How often GC scans for eligible rules (default: 60s)
+      # deleted_rule_retention_millis: 604800000          # How long to keep deleted rules before physical removal (default: 7 days)
+      # A deleted rule is only purged after uninstall evidence is recorded.
+      # Keeping unconfirmed rules is what lets reconcile re-dispatch remove
+      # when an offline agent comes back. Set gc_uninstall_evidence_required
+      # to false to roll back to the legacy terminal-state GC.
+      gc_uninstall_evidence_required: true
+      gc_evidence_scan_interval_millis: 300000            # global cycle (one elected replica), ±10% jitter
+      gc_evidence_max_rules_per_scan: 50                 # global quota per cycle, not per replica
+      gc_evidence_batch_lease_ttl_millis: 120000
+      gc_unconfirmed_alert_after_millis: 604800000
+      # Reconcile target expiration
+      # reconcile_target_expire_timeout_millis: 604800000 # Auto-expire offline targets after this duration (default: 7 days)
+    
+    # Observability query backend configuration
+    # Two modes:
+    #   1. Storage Extension mode (recommended): structured JSON responses via unified storage layer
+    #      Set storage_extension to use TraceReader/MetricReader/LogReader from observabilitystorageext
+    #   2. Legacy Proxy mode: raw proxying to Jaeger/Prometheus (backward compatible)
+    #      Set jaeger/prometheus endpoints to proxy raw responses
+    # When storage_extension is set, jaeger/prometheus endpoints are ignored.
+    observability:
+      # Unified storage extension is the only supported observability backend.
+      storage_extension: "queryclient"
+
+    # NOTE: The following component configs are only used when controlplane_extension is NOT set.
+    # When controlplane_extension is set, these are ignored and components are reused from controlplane.
+    #
+    # # Agent registry (shares same backend as controlplane)
+    # agent_registry:
+    #   type: redis
+    #   redis_name: default
+    #   key_prefix: "otel:agents"
+    #   heartbeat_ttl: 60s
+    #   offline_check_interval: 10s
+    #   enable_events: true
+    # 
+    # # Task manager (shares same backend as controlplane)
+    # task_manager:
+    #   type: redis
+    #   redis_name: engine  # isolated pool — won't starve agent heartbeats
+    #   key_prefix: "otel:tasks"
+    #   result_ttl: 24h
+    #   workers: 4
+    #   queue_size: 100
+    #   default_timeout: 30s
+    # 
+    # # Config manager (on_demand mode for multi-agent support)
+    # config_manager:
+    #   type: on_demand
+    #   nacos_name: default
+    #   on_demand:
+    #     namespace: ""
+    #     load_timeout: 5s
+    #     max_retries: 3
+    #     retry_interval: 1s
+    #     cache_expiration: 5m
+    #     cleanup_interval: 1m
+    # 
+    # # Token manager for app/token management
+    # token_manager:
+    #   type: redis
+    #   redis_name: default
+    #   key_prefix: "otel:apps"
+    #   token_length: 32
+
+    # Arthas tunnel extension reference (for browser WebSocket connections)
+    # When set, admin will expose Arthas-related APIs:
+    #   - GET /api/v1/arthas/agents           - List agents with Arthas connections
+    #   - GET /api/v1/arthas/agents/{id}/status - Get agent Arthas status
+    #   - GET /api/v1/arthas/ws               - Browser WebSocket endpoint
+    arthas_tunnel_extension: arthas_tunnel
+    # 拆分部署：WebUI 由 console 组件单独提供。
+    webui:
+      enabled: false
+
+  mcp:
+    # HTTP endpoint for MCP Streamable HTTP connections
+    # MCP clients connect to http://<endpoint>/mcp
+    endpoint: "0.0.0.0:8686"
+
+    # Authentication configuration
+    auth:
+      type: api_key  # "api_key" or "none"
+      # Static super keys have full privileges across tenants (optional when
+      # dynamic_keys is enabled). Tenant/operator keys (tk_ / ok_) are resolved
+      # dynamically through the shared tenant manager and are NOT listed here.
+      # Supports Authorization: Bearer <key> or X-API-Key: <key> headers
+      api_keys: [[ .Service.mcp.api_keys | toJson ]]
+      dynamic_keys: true
+
+    # Reference to control plane extension (for agent management and task execution)
+    controlplane_extension: controlplane
+
+    # Reference to Arthas tunnel extension (for remote Java debugging)
+    arthas_tunnel_extension: arthas_tunnel
+
+    # Maximum number of concurrent MCP sessions
+    max_concurrent_sessions: 10
+
+    # Default timeout for tool execution (seconds)
+    tool_timeout: 30
+
+    # Dynamic instrumentation tools. The rule manager is owned by the admin
+    # extension; mcp reuses that single instance via instrumentationmanager.Provider.
+    # Code defaults are safe (enabled=false, allow_write=false); this deployment
+    # template enables both. Set allow_write=false to register read-only tools only.
+    instrumentation:
+      enabled: true
+      extension: admin
+      allow_write: true
+      # Tenant (tk_) keys additionally need the "instrumentation:write" scope
+      # to call write tools; static super / ok_ keys are unrestricted.
+      # Max number of service instances a single created rule may target.
+      max_targets: 100
+      # Write tools can only manage rules created through MCP.
+      manage_only_own_rules: true
+      # Force instrumentation and argument/return capture are disabled by default
+      # because they can expose sensitive method data.
+      allow_force: false
+      allow_capture: false
+      # Optional class prefix guards. An empty denied list falls back to the
+      # built-in JDK/OTel denylist; a non-empty allowed list takes precedence.
+      # denied_class_prefixes: ["java.", "javax.", "jdk.", "sun.", "com.sun.", "io.opentelemetry."]
+      # allowed_class_prefixes: ["com.example."]
+
+    # Read-only observability query tools. Backed by the shared
+    # observability_storage readers (metric -> VictoriaMetrics, trace/log -> ES),
+    # NOT by external Prometheus / Tempo / Loki servers. Code defaults are off;
+    # this deployment enables all three explicitly. A disabled signal group is
+    # not registered in tools/list at all. tk_ keys additionally need the
+    # metric:read / trace:read / log:read scopes (grant them on the Tenants page).
+    # Tenant isolation is handled by the storage abstraction layer (public
+    # query models carry TenantID; the ES client also applies a ctx fallback).
+    # MCP tools are backend-agnostic: switching hybrid.metric does not require
+    # any MCP-side configuration change. The six values below are deployment
+    # defaults; the Tenants page can override them per caller tenant (including
+    # enlarging them) or clear the override back to "inherit".
+    observability:
+      enabled: true
+      extension: queryclient
+      signals:
+        metric: true
+        trace: true
+        log: true
+      query_timeout: 20
+      max_time_range: 24h
+      limits:
+        metric_series: 50
+        traces: 20
+        logs: 100
+        log_context_lines: 50
+  # controller 通过中性查询契约访问 query-api，不再直连存储
+  queryclient:
+    upstream: "http://query-api:8090"
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1024
+    spike_limit_mib: 256
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+exporters:
+  debug:
+    verbosity: detailed
+    sampling_initial: 5
+    sampling_thereafter: 200
+service:
+  extensions: [storage, controlplane, arthas_tunnel, admin, mcp, queryclient, memory_limiter, zpages]
+  pipelines:
+    traces:
+      receivers: [nop]
+      processors: []
+      exporters: [debug]
+
+  telemetry:
+    logs:
+      level: info
+      development: false  # Set to false to disable stack traces in warn logs
+      # Self-monitoring: export the collector's own logs back into the logs
+      # pipeline → observability_storage → ES. Mirrors telemetry.traces.processors.
+      # The self-monitoring token (resource.token below) lets these records pass
+      # the tokenauth processor on the logs pipeline.
+      processors:
+        - batch:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+    metrics:
+      level: detailed
+      readers:
+        # Pull endpoint for scrapers (Prometheus/Grafana) — keep for ad-hoc inspection.
+        # - pull:
+        #     exporter:
+        #       prometheus:
+        #         host: 0.0.0.0
+        #         port: 8888
+        # Self-monitoring: push collector internal metrics (otelcol_*) into the
+        # metrics pipeline → observability_storage → ES. The periodic reader
+        # exports every interval (ms). resource.token below covers tokenauth.
+        # NOTE: otelcol_* metrics are high-cardinality (per receiver/exporter);
+        # if ES load/storage is a concern, lower metrics.level to "basic" or add
+        # metric views to filter.
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+            interval: 60000  # ms (60s)
+    # Collector internal traces (OTel spans for adminext HTTP handlers, etc.).
+    # Uses seed_apps (see controlplane config) for the "collector-self" built-in token,
+    # so internal spans pass tokenauth and get stored to ES via the normal traces pipeline.
+    #
+    # For local debugging without ES storage:
+    # traces:
+    #   processors:
+    #     - batch:
+    #         exporter:
+    #           stdout: {}
+    #
+    # For production — uses the main agent_gateway with built-in self-monitoring token:
+    traces:
+      processors:
+        - batch:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: ${env:OTLP_SELF_ENDPOINT:-http://localhost:4318}
+    resource:
+      # Inject the self-monitoring token so tokenauth processor allows self-telemetry
+      # (traces AND metrics AND logs) on all three pipelines. Must match the
+      # seed_apps token in the controlplane config.
+      token: "[[ .Service.telemetry.resource_token ]]"
+      # Physical host identifier so self-monitoring spans carry host.name. This
+      # lets operators distinguish multiple collector instances writing to the
+      # same backend (e.g. a stray `docker run` container vs the k8s pod) directly
+      # from the trace resource, instead of only seeing a random service.instance_id.
+      host.name: ${env:HOSTNAME}

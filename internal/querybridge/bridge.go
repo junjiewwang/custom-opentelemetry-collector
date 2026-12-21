@@ -1,0 +1,349 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package querybridge is the neutral, storage-agnostic query contract between
+// controller (business query logic) and query-api (generic storage read layer).
+// The client implements the same reader/capability interfaces as the in-process
+// observabilitystorageext extension, so adminext handlers stay unchanged; the
+// server reflects those methods onto the real storage provider.
+//go:generate go run ./cmd/genbridge
+package querybridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"go.uber.org/zap"
+
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/tenantctx"
+)
+
+const (
+	QueryPath        = "/internal/v1/query"
+	CapabilitiesPath = "/internal/v1/capabilities"
+	HealthPath       = "/healthz"
+	TenantHeader     = "X-Tenant-Id"
+	ImpersonateHdr   = "X-Tenant-Impersonating"
+	AccountHdr       = "X-Tenant-Account-Id"
+	BridgeKeyHeader  = "X-Query-Bridge-Key"
+)
+
+type request struct {
+	Iface  string            `json:"iface"`
+	Method string            `json:"method"`
+	Args   []json.RawMessage `json:"args,omitempty"`
+}
+
+type response struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// Client implements the storage reader interfaces by calling query-api.
+type Client struct {
+	upstream string
+	key      string
+	hc       *http.Client
+	logger   *zap.Logger
+	account  tenantctx.AccountResolver
+	mu       sync.RWMutex
+	caps     map[string]bool
+}
+
+func NewClient(upstream, key string, logger *zap.Logger) (*Client, error) {
+	c := &Client{
+		upstream: strings.TrimRight(upstream, "/"), key: key, logger: logger,
+		hc: &http.Client{Timeout: 60 * time.Second}, caps: map[string]bool{},
+	}
+	// query-api is a separate pod: allow its rollout to finish before failing
+	// controller startup instead of crash-looping on the first handshake.
+	var err error
+	for attempt := 0; attempt < 30; attempt++ {
+		if err = c.refreshCapabilities(context.Background()); err == nil {
+			return c, nil
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return nil, fmt.Errorf("query-api capabilities unavailable at %s: %w", c.upstream, err)
+}
+
+// SetAccountResolver installs controller's tenant→VM account mapping. The
+// resolved account travels as an opaque header so query-api stays generic.
+func (c *Client) SetAccountResolver(resolve tenantctx.AccountResolver) { c.account = resolve }
+
+func (c *Client) refreshCapabilities(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.upstream+CapabilitiesPath, nil)
+	if err != nil {
+		return err
+	}
+	if c.key != "" {
+		req.Header.Set(BridgeKeyHeader, c.key)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var caps map[string]bool
+	if err := json.NewDecoder(resp.Body).Decode(&caps); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.caps = caps
+	c.mu.Unlock()
+	return nil
+}
+
+// cap answers the synchronous capability probes (UsesDottedMetricNames,
+// UsesAccountScoping) from the handshake instead of a network round trip.
+func (c *Client) cap(iface, method string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.caps[iface+"."+method]
+}
+
+func (c *Client) call(ctx context.Context, iface, method string, out any, args ...any) error {
+	payload := request{Iface: iface, Method: method}
+	for _, a := range args {
+		raw, err := json.Marshal(a)
+		if err != nil {
+			return fmt.Errorf("query bridge args marshal: %w", err)
+		}
+		payload.Args = append(payload.Args, raw)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.upstream+QueryPath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.key != "" {
+		req.Header.Set(BridgeKeyHeader, c.key)
+	}
+	// Tenant scoping must survive the process boundary: adminext's tenant auth
+	// middleware writes tenant ID / impersonation into the context, and the
+	// storage providers read it from there.
+	if tenant := tenantctx.TenantIDFromContext(ctx); tenant != "" {
+		req.Header.Set(TenantHeader, tenant)
+		if c.account != nil {
+			accountID, err := c.account(ctx, tenant)
+			if err != nil {
+				return fmt.Errorf("query-api %s.%s: resolve tenant account: %w", iface, method, err)
+			}
+			req.Header.Set(AccountHdr, strconv.FormatUint(uint64(accountID), 10))
+		}
+	}
+	if tenantctx.ImpersonatingFromContext(ctx) {
+		req.Header.Set(ImpersonateHdr, "true")
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("query-api %s.%s: %w", iface, method, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	var outResp response
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &outResp); err != nil {
+			return fmt.Errorf("query-api %s.%s: malformed response: %w", iface, method, err)
+		}
+	}
+	if resp.StatusCode >= 400 || outResp.Error != "" {
+		msg := outResp.Error
+		if msg == "" {
+			msg = strings.TrimSpace(string(raw))
+		}
+		return fmt.Errorf("query-api %s.%s (status %d): %s", iface, method, resp.StatusCode, msg)
+	}
+	if out != nil && len(outResp.Result) > 0 && string(outResp.Result) != "null" {
+		if err := json.Unmarshal(outResp.Result, out); err != nil {
+			return fmt.Errorf("query-api %s.%s: decode result: %w", iface, method, err)
+		}
+	}
+	return nil
+}
+
+// Server exposes the storage-backed readers through the neutral contract.
+type Server struct {
+	readers map[string]any
+	allowed map[string]bool
+	key     string
+	logger  *zap.Logger
+}
+
+func NewServer(storage *observabilitystorageext.ObservabilityStorage, key string, logger *zap.Logger) *Server {
+	return newServerWithReaders(map[string]any{
+		"trace":    storage.GetTraceReader(),
+		"metric":   storage.GetMetricReader(),
+		"log":      storage.GetLogReader(),
+		"admin":    storage.GetStorageAdmin(),
+		"provider": storage.GetProvider(),
+		"storage":  storage,
+	}, key, logger)
+}
+
+// newServerWithReaders is the DI seam used by tests; production readers always
+// come from the concrete storage extension owned by query-api.
+func newServerWithReaders(readers map[string]any, key string, logger *zap.Logger) *Server {
+	// Only the neutral reader/capability surface implemented by Client may be
+	// invoked reflectively. Lifecycle/admin methods of the concrete storage
+	// extension (Start, Shutdown, Setters) must never be reachable over RPC.
+	allowed := map[string]bool{}
+	t := reflect.TypeOf((*Client)(nil))
+	for i := 0; i < t.NumMethod(); i++ {
+		allowed[t.Method(i).Name] = true
+	}
+	return &Server{readers: readers, allowed: allowed, key: key, logger: logger}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(HealthPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc(CapabilitiesPath, s.handleCapabilities)
+	mux.HandleFunc(QueryPath, s.handleQuery)
+	if s.key != "" {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != HealthPath && r.Header.Get(BridgeKeyHeader) != s.key {
+				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
+	return mux
+}
+
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	caps := map[string]bool{}
+	for iface, obj := range s.readers {
+		v := reflect.ValueOf(obj)
+		if !v.IsValid() {
+			continue
+		}
+		t := v.Type()
+		for i := 0; i < t.NumMethod(); i++ {
+			name := t.Method(i).Name
+			if !s.allowed[name] {
+				continue
+			}
+			m := v.MethodByName(name)
+			mt := m.Type()
+			key := iface + "." + name
+			caps[key] = true
+			// Synchronous bool capability probes are materialized here so the
+			// controller can answer them without a per-call RPC.
+			if mt.NumIn() == 0 && mt.NumOut() == 1 && mt.Out(0).Kind() == reflect.Bool {
+				caps[key] = m.Call(nil)[0].Bool()
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, caps, s.logger)
+}
+
+func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, response{Error: "bad request: " + err.Error()}, s.logger)
+		return
+	}
+	obj, ok := s.readers[req.Iface]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, response{Error: "unknown interface " + req.Iface}, s.logger)
+		return
+	}
+	v := reflect.ValueOf(obj)
+	if !s.allowed[req.Method] {
+		writeJSON(w, http.StatusNotImplemented, response{Error: "method outside query contract: " + req.Method}, s.logger)
+		return
+	}
+	m := v.MethodByName(req.Method)
+	if !m.IsValid() {
+		writeJSON(w, http.StatusNotImplemented, response{Error: "unsupported method " + req.Iface + "." + req.Method}, s.logger)
+		return
+	}
+	ctx := r.Context()
+	if tenant := r.Header.Get(TenantHeader); tenant != "" {
+		ctx = tenantctx.WithTenantID(ctx, tenant)
+	}
+	if account := r.Header.Get(AccountHdr); account != "" {
+		if id, err := strconv.ParseUint(account, 10, 32); err == nil {
+			ctx = tenantctx.WithAccountID(ctx, uint32(id))
+		}
+	}
+	if r.Header.Get(ImpersonateHdr) == "true" {
+		ctx = tenantctx.WithImpersonating(ctx, true)
+	}
+	mt := m.Type()
+	var args []reflect.Value
+	start := 0
+	ctxType := reflect.TypeOf((*context.Context)(nil)).Elem()
+	if mt.NumIn() > 0 && mt.In(0) == ctxType {
+		args = append(args, reflect.ValueOf(ctx))
+		start = 1
+	}
+	if mt.NumIn()-start != len(req.Args) {
+		writeJSON(w, http.StatusBadRequest, response{Error: fmt.Sprintf("arg count mismatch: want %d got %d", mt.NumIn()-start, len(req.Args))}, s.logger)
+		return
+	}
+	for i := start; i < mt.NumIn(); i++ {
+		p := reflect.New(mt.In(i))
+		if err := json.Unmarshal(req.Args[i-start], p.Interface()); err != nil {
+			writeJSON(w, http.StatusBadRequest, response{Error: fmt.Sprintf("arg %d: %v", i-start, err)}, s.logger)
+			return
+		}
+		args = append(args, p.Elem())
+	}
+	results := m.Call(args)
+	if len(results) > 0 {
+		last := results[len(results)-1]
+		if last.Type() == reflect.TypeOf((*error)(nil)).Elem() && !last.IsNil() {
+			writeJSON(w, http.StatusInternalServerError, response{Error: last.Interface().(error).Error()}, s.logger)
+			return
+		}
+	}
+	var result any
+	if len(results) > 0 {
+		first := results[0]
+		if first.Type() != reflect.TypeOf((*error)(nil)).Elem() {
+			result = first.Interface()
+		}
+	}
+	resultBytes, err := json.Marshal(result)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, response{Error: "result encode: " + err.Error()}, s.logger)
+		return
+	}
+	writeJSON(w, http.StatusOK, response{Result: resultBytes}, s.logger)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any, _ *zap.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

@@ -1,4 +1,4 @@
-# 查询组件：只读存储读者 + 全部兼容 API / 管理 API / MCP（不提供 WebUI）
+# 查询组件：通用查询层，只暴露中性查询契约（不提供业务 API / WebUI / MCP）
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,10 +35,9 @@ spec:
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
           ports:
-            - { name: http-monitor, containerPort: 8088, protocol: TCP }
-            - { name: http-mcp, containerPort: 8686, protocol: TCP }
+            - { name: query-bridge, containerPort: 8090, protocol: TCP }
           readinessProbe:
-            httpGet: { path: /health, port: 8088 }
+            httpGet: { path: /healthz, port: 8090 }
             initialDelaySeconds: 20
             periodSeconds: 10
           volumeMounts:
@@ -59,5 +58,4 @@ spec:
   selector:
     app.kubernetes.io/name: query-api
   ports:
-    - { name: http-monitor, port: 8088, targetPort: 8088, protocol: TCP }
-    - { name: http-mcp, port: 8686, targetPort: 8686, protocol: TCP }
+    - { name: query-bridge, port: 8090, targetPort: 8090, protocol: TCP }

@@ -26,13 +26,13 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: query-api
+                name: controller
                 port: { number: 8686 }
           - path: /internal/
             pathType: Prefix
             backend:
               service:
-                name: query-api
+                name: controller
                 port: { number: 8088 }
           - path: /ui/
             pathType: Prefix

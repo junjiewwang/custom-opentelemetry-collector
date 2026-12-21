@@ -32,6 +32,21 @@ func TenantIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+// accountIDContextKey carries a pre-resolved VictoriaMetrics account ID across
+// a process boundary. In all-in-one the tenant→account resolver is wired
+// in-process; in the split topology controller resolves it (it owns the tenant
+// manager) and query-api injects the opaque result into the request context.
+type accountIDContextKey struct{}
+
+func WithAccountID(ctx context.Context, accountID uint32) context.Context {
+	return context.WithValue(ctx, accountIDContextKey{}, accountID)
+}
+
+func AccountIDFromContext(ctx context.Context) (uint32, bool) {
+	v, ok := ctx.Value(accountIDContextKey{}).(uint32)
+	return v, ok
+}
+
 // AccountResolver maps a tenant ID to a VictoriaMetrics account ID for native
 // multitenancy (vm-cluster). It is injected by the extension layer, which owns
 // the tenant→account mapping (tenantmanager.ResolveAccountID). A nil resolver

@@ -62,4 +62,17 @@ func TestResolveAccountID(t *testing.T) {
 	if got, _ := resolveAccountID(r, context.Background(), "tn"); got != 7 {
 		t.Fatalf("resolver = %d, want 7", got)
 	}
+	// Split topology: controller resolved the account and query-api injected it
+	// into the context; the local resolver is absent.
+	ctx := tenantctx.WithAccountID(context.Background(), 42)
+	if got, err := resolveAccountID(nil, ctx, "tn"); err != nil || got != 42 {
+		t.Fatalf("context account = (%d, %v), want (42, nil)", got, err)
+	}
+	// In-process resolver takes precedence (all-in-one must not change).
+	if got, _ := resolveAccountID(r, ctx, "tn"); got != 7 {
+		t.Fatalf("resolver precedence = %d, want 7", got)
+	}
+	if got, _ := resolveAccountID(nil, ctx, ""); got != 0 {
+		t.Fatalf("empty tenant with context account = %d, want 0", got)
+	}
 }

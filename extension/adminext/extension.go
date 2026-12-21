@@ -79,6 +79,7 @@ type Extension struct {
 
 	// Observability storage extension — unified mode (structured responses)
 	observabilityStorage *observabilitystorageext.ObservabilityStorage
+	storageAccess        StorageAccess
 	storageTraceReader   observabilitystorageext.TraceReader
 	storageMetricReader  observabilitystorageext.MetricReader
 	storageLogReader     observabilitystorageext.LogReader
@@ -568,30 +569,44 @@ func (e *Extension) initObservability(host component.Host) error {
 	if e.config.Observability.StorageExtension != "" {
 		storageType := component.MustNewType(e.config.Observability.StorageExtension)
 		for id, ext := range host.GetExtensions() {
-			if id.Type() == storageType {
-				if storage, ok := ext.(*observabilitystorageext.ObservabilityStorage); ok {
-					e.observabilityStorage = storage
-					e.storageTraceReader = storage.GetTraceReader()
-					e.storageMetricReader = storage.GetMetricReader()
-					e.storageLogReader = storage.GetLogReader()
-					e.storageAdmin = storage.GetStorageAdmin()
-					// Bridge per-app retention + app list to purger's RetentionStore
-					if e.retentionProvider != nil && e.tokenMgr != nil {
-						e.observabilityStorage.SetAppRetentionProvider(e.retentionProvider, e.tokenMgr)
-					}
-					// Bridge tenant→account resolver for VM native multitenancy.
-					if e.tenantMgr != nil {
-						e.observabilityStorage.SetMetricAccountResolver(e.tenantMgr.Tenants.ResolveAccountID)
-					}
-					e.logger.Info("Observability readers initialized from storage extension",
-						zap.String("extension", e.config.Observability.StorageExtension),
-						zap.Bool("trace_reader", e.storageTraceReader != nil),
-						zap.Bool("metric_reader", e.storageMetricReader != nil),
-						zap.Bool("log_reader", e.storageLogReader != nil),
-						zap.Bool("admin", e.storageAdmin != nil),
-					)
-					return nil
+			if id.Type() != storageType {
+				continue
+			}
+			// controller: the extension is a query bridge client that implements
+			// the same reader interfaces over the neutral query contract.
+			if provider, ok := ext.(observabilityReadersProvider); ok {
+				e.storageTraceReader = provider.GetTraceReader()
+				e.storageMetricReader = provider.GetMetricReader()
+				e.storageLogReader = provider.GetLogReader()
+				e.storageAdmin = provider.GetStorageAdmin()
+				e.storageAccess = provider.GetStorageAccess()
+				e.logger.Info("Observability readers initialized from query bridge",
+					zap.String("extension", e.config.Observability.StorageExtension))
+				return nil
+			}
+			if storage, ok := ext.(*observabilitystorageext.ObservabilityStorage); ok {
+				e.observabilityStorage = storage
+				e.storageTraceReader = storage.GetTraceReader()
+				e.storageMetricReader = storage.GetMetricReader()
+				e.storageLogReader = storage.GetLogReader()
+				e.storageAdmin = storage.GetStorageAdmin()
+				e.storageAccess = inProcessStorageAccess{storage: storage}
+				// Bridge per-app retention + app list to purger's RetentionStore
+				if e.retentionProvider != nil && e.tokenMgr != nil {
+					e.observabilityStorage.SetAppRetentionProvider(e.retentionProvider, e.tokenMgr)
 				}
+				// Bridge tenant→account resolver for VM native multitenancy.
+				if e.tenantMgr != nil {
+					e.observabilityStorage.SetMetricAccountResolver(e.tenantMgr.Tenants.ResolveAccountID)
+				}
+				e.logger.Info("Observability readers initialized from storage extension",
+					zap.String("extension", e.config.Observability.StorageExtension),
+					zap.Bool("trace_reader", e.storageTraceReader != nil),
+					zap.Bool("metric_reader", e.storageMetricReader != nil),
+					zap.Bool("log_reader", e.storageLogReader != nil),
+					zap.Bool("admin", e.storageAdmin != nil),
+				)
+				return nil
 			}
 		}
 		return fmt.Errorf("observability storage extension %q not found", e.config.Observability.StorageExtension)

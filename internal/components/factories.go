@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package components 是各部署角色共享的唯一 factory 注册点。
-// all-in-one 与 collector / writer / query-api 都使用同一套工厂，
+// all-in-one 与 collector / writer / query-api / controller 都使用同一套工厂，
 // 由各自的 config.yaml 决定实际装配哪些扩展与 pipeline。
 package components
 
@@ -47,8 +47,10 @@ import (
 	"go.opentelemetry.io/collector/custom/extension/arthastunnelext"
 	"go.opentelemetry.io/collector/custom/extension/controlplaneext"
 	"go.opentelemetry.io/collector/custom/extension/mcpext"
-	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageexporter"
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
+	"go.opentelemetry.io/collector/custom/extension/queryapiext"
+	"go.opentelemetry.io/collector/custom/extension/queryclientext"
 	// Registers the VictoriaMetrics provider factory + config translator in
 	// the storage registry (bridge package — see its doc comment for why it
 	// cannot be imported from the extension package itself).
@@ -76,6 +78,9 @@ func New() (otelcol.Factories, error) {
 		adminext.NewFactory(),
 		mcpext.NewFactory(),
 		observabilitystorageext.NewFactory(),
+		// query-api (generic storage read layer) ↔ controller (business query layer)
+		queryapiext.NewFactory(),
+		queryclientext.NewFactory(),
 	)
 	if err != nil {
 		return otelcol.Factories{}, err

@@ -634,9 +634,7 @@ func (h *obsV2Handlers) handleStorageDailyUsage(w http.ResponseWriter, r *http.R
 		AppID:     q.Get("appId"),
 	}
 
-	// Get the daily storage provider from the storage extension
-	provider := h.storage.GetProvider()
-	resp, err := provider.GetDailyStorage(r.Context(), req)
+	resp, err := h.storage.GetDailyStorage(r.Context(), req)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return

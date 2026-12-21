@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/config/build/components"
-for role in collector writer query-api; do
+for role in collector writer query-api controller; do
   f="$BUILD/$role.yaml"
   if [[ ! -f "$f" ]]; then
     echo "缺少渲染配置: $role.yaml（先运行 template-render）" >&2

@@ -177,6 +177,7 @@ build:
       CGO_ENABLED=0 go build -ldflags="-s -w" -o ${BUILD_OUTPUT_DIR}/bin/writer ./cmd/writer
       CGO_ENABLED=0 go build -ldflags="-s -w" -o ${BUILD_OUTPUT_DIR}/bin/query-api ./cmd/query-api
       CGO_ENABLED=0 go build -ldflags="-s -w" -o ${BUILD_OUTPUT_DIR}/bin/console ./cmd/console
+      CGO_ENABLED=0 go build -ldflags="-s -w" -o ${BUILD_OUTPUT_DIR}/bin/controller ./cmd/controller
 
     post_build: |
       echo "Post-build completed"

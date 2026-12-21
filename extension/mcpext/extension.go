@@ -264,22 +264,38 @@ func (e *Extension) discoverObservabilityReaders(host component.Host) error {
 	storageType := component.MustNewType(cfg.Extension)
 
 	var storage *observabilitystorageext.ObservabilityStorage
+	// controller supplies readers through the query bridge client; all-in-one
+	// uses the concrete in-process storage extension. Both satisfy this getter
+	// capability, so the MCP tools need no business-logic changes.
+	type readersProvider interface {
+		GetMetricReader() observabilitystorageext.MetricReader
+		GetTraceReader() observabilitystorageext.TraceReader
+		GetLogReader() observabilitystorageext.LogReader
+	}
+	var provider readersProvider
 	for id, ext := range host.GetExtensions() {
 		if id.Type() != storageType {
 			continue
+		}
+		if p, ok := ext.(readersProvider); ok {
+			provider = p
+			break
 		}
 		if typed, ok := ext.(*observabilitystorageext.ObservabilityStorage); ok {
 			storage = typed
 			break
 		}
 	}
-	if storage == nil {
+	if provider == nil && storage == nil {
 		return fmt.Errorf("observability storage extension '%s' not found or has an unexpected type", cfg.Extension)
 	}
+	if provider == nil {
+		provider = storage
+	}
 
-	e.metricReader = storage.GetMetricReader()
-	e.traceReader = storage.GetTraceReader()
-	e.logReader = storage.GetLogReader()
+	e.metricReader = provider.GetMetricReader()
+	e.traceReader = provider.GetTraceReader()
+	e.logReader = provider.GetLogReader()
 	e.logger.Info("Discovered observability readers",
 		zap.String("extension", cfg.Extension),
 		zap.Bool("metric", e.metricReader != nil),

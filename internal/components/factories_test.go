@@ -19,6 +19,8 @@ func TestFactoriesCoverBothTopologies(t *testing.T) {
 	for _, typ := range []string{
 		"storage", "controlplane", "observability_storage", "arthas_tunnel", "admin", "mcp",
 		"memory_limiter", "zpages",
+		// query-api 的通用查询层与 controller 的适配层
+		"queryapi", "queryclient",
 	} {
 		require.Contains(t, f.Extensions, component.MustNewType(typ), "extension %s", typ)
 	}

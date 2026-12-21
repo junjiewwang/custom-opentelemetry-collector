@@ -13537,6 +13537,10 @@ test('Metrics Breakdown 分组取值搜索与排序', async ({ page }) => {
     for (const width of [390, 1600]) {
       await page.setViewportSize({ width, height: 950 });
       await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
+      // Sort by 偏好存在 localStorage，上一轮 selectOption 会留到本轮；
+      // 每个视口从无偏好的干净态（默认 Outlying series）开始，和 Grafana 口径一致。
+      await page.evaluate(() => localStorage.removeItem('otel_admin_breakdown_sort'));
+      await page.reload();
       await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
       await expect(page.locator('[data-slot="metric-breakdown-value-search"]')).toHaveAttribute('aria-label', 'Search label value');
       await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('本地近似，不宣称复刻 Grafana 的 WASM DBSCAN');

@@ -1,0 +1,211 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package querybridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/tenantctx"
+)
+
+// fakeReader implements a slice of the neutral reader surface used by the
+// generated client; the rest is intentionally absent to exercise the allowlist.
+type fakeReader struct {
+	tenant        string
+	impersonating bool
+	account       uint32
+	hasAccount    bool
+	window        observabilitystorageext.TimeRange
+	calls         int
+}
+
+func (f *fakeReader) ListMetricNames(ctx context.Context, r observabilitystorageext.TimeRange) ([]string, error) {
+	f.calls++
+	f.window = r
+	f.tenant = tenantctx.TenantIDFromContext(ctx)
+	f.impersonating = tenantctx.ImpersonatingFromContext(ctx)
+	f.account, f.hasAccount = tenantctx.AccountIDFromContext(ctx)
+	if r.End.IsZero() {
+		return nil, errors.New("backend down")
+	}
+	return []string{"metric.a", "metric.b"}, nil
+}
+
+func (f *fakeReader) UsesDottedMetricNames() bool { return true }
+
+// Lifecycle methods must never be reachable through the reflection layer.
+func (f *fakeReader) Shutdown(context.Context) error { return nil }
+
+func testServer(t *testing.T, key string) (*Server, *fakeReader, *httptest.Server) {
+	t.Helper()
+	reader := &fakeReader{}
+	srv := newServerWithReaders(map[string]any{"metric": reader, "storage": reader}, key, zap.NewNop())
+	return srv, reader, httptest.NewServer(srv.Handler())
+}
+
+// testClient avoids NewClient's startup retry loop, which is meant for the
+// cross-pod rollout case rather than unit tests.
+func testClient(url, key string) *Client {
+	return &Client{
+		upstream: strings.TrimRight(url, "/"), key: key,
+		hc: &http.Client{Timeout: 5 * time.Second}, caps: map[string]bool{},
+		logger: zap.NewNop(),
+	}
+}
+
+func TestBridgeRoundTripPropagatesTenantAndArgs(t *testing.T) {
+	_, reader, ts := testServer(t, "")
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	require.NoError(t, c.refreshCapabilities(context.Background()))
+
+	start := time.Date(2026, 12, 21, 1, 2, 3, 0, time.UTC)
+	end := start.Add(time.Hour)
+	ctx := tenantctx.WithImpersonating(tenantctx.WithTenantID(context.Background(), "tenant-7"), true)
+	names, err := c.ListMetricNames(ctx, observabilitystorageext.TimeRange{Start: start, End: end})
+	require.NoError(t, err)
+	require.Equal(t, []string{"metric.a", "metric.b"}, names)
+	require.Equal(t, 1, reader.calls)
+	require.Equal(t, "tenant-7", reader.tenant)
+	require.True(t, reader.impersonating)
+	require.Equal(t, start, reader.window.Start)
+	require.Equal(t, end, reader.window.End)
+}
+
+func TestBridgeCarriesControllerResolvedAccount(t *testing.T) {
+	_, reader, ts := testServer(t, "")
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	c.SetAccountResolver(func(_ context.Context, tenant string) (uint32, error) {
+		require.Equal(t, "tenant-9", tenant)
+		return 42, nil
+	})
+	ctx := tenantctx.WithTenantID(context.Background(), "tenant-9")
+	_, err := c.ListMetricNames(ctx, observabilitystorageext.TimeRange{End: time.Now()})
+	require.NoError(t, err)
+	require.True(t, reader.hasAccount)
+	require.Equal(t, uint32(42), reader.account)
+}
+
+func TestBridgeCapabilityHandshake(t *testing.T) {
+	_, _, ts := testServer(t, "")
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	require.NoError(t, c.refreshCapabilities(context.Background()))
+	require.True(t, c.UsesDottedMetricNames())
+	require.False(t, c.UsesAccountScoping())
+	require.True(t, c.cap("metric", "ListMetricNames"))
+	require.False(t, c.cap("metric", "Shutdown"))
+}
+
+func TestBridgeErrorsAndMethodGuards(t *testing.T) {
+	_, _, ts := testServer(t, "")
+	defer ts.Close()
+
+	post := func(payload string) (int, string) {
+		resp, err := http.Post(ts.URL+QueryPath, "application/json", strings.NewReader(payload))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		var out response
+		if resp.StatusCode == http.StatusMethodNotAllowed {
+			return resp.StatusCode, ""
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		return resp.StatusCode, out.Error
+	}
+
+	code, _ := post(`{"iface":"nope","method":"ListMetricNames"}`)
+	require.Equal(t, http.StatusNotFound, code)
+	code, _ = post(`{"iface":"metric","method":"Nope"}`)
+	require.Equal(t, http.StatusNotImplemented, code)
+	code, _ = post(`{"iface":"storage","method":"Shutdown","args":[]}`)
+	require.Equal(t, http.StatusNotImplemented, code)
+	code, _ = post(`{"iface":"metric","method":"ListMetricNames","args":[]}`)
+	require.Equal(t, http.StatusBadRequest, code)
+	code, _ = post(`{"iface":"metric","method":"ListMetricNames","args":["not-a-timerange"]}`)
+	require.Equal(t, http.StatusBadRequest, code)
+	code, msg := post(`{"iface":"metric","method":"ListMetricNames","args":[{"Start":"2026-12-21T00:00:00Z","End":"0001-01-01T00:00:00Z"}]}`)
+	require.Equal(t, http.StatusInternalServerError, code)
+	require.Contains(t, msg, "backend down")
+
+	c := testClient(ts.URL, "")
+	var out []string
+	err := c.call(context.Background(), "metric", "ListMetricNames", &out, observabilitystorageext.TimeRange{})
+	require.ErrorContains(t, err, "backend down")
+
+	resp, err := http.Get(ts.URL + QueryPath)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+}
+
+// TestClientCoversAppScopedInterfaces guards generator drift: adminext's
+// optional app-scoped capabilities are discovered by runtime type assertions,
+// so a missing method would silently fall back to global (cross-app) results.
+func TestClientCoversAppScopedInterfaces(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(),
+		filepath.Join("..", "..", "extension", "adminext", "app_scoped_reader.go"), nil, 0)
+	require.NoError(t, err)
+	client := reflect.TypeOf((*Client)(nil))
+	checked := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok {
+			return true
+		}
+		it, ok := ts.Type.(*ast.InterfaceType)
+		if !ok {
+			return true
+		}
+		for _, field := range it.Methods.List {
+			if _, ok := field.Type.(*ast.FuncType); !ok {
+				continue
+			}
+			name := field.Names[0].Name
+			checked++
+			_, ok := client.MethodByName(name)
+			require.True(t, ok, "generated Client is missing app-scoped capability %s", name)
+		}
+		return true
+	})
+	require.Greater(t, checked, 0)
+}
+
+func TestBridgeAuthKeyExemptsHealth(t *testing.T) {
+	_, _, ts := testServer(t, "secret")
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + HealthPath)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, err = http.Get(ts.URL + CapabilitiesPath)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	c := testClient(ts.URL, "")
+	require.Error(t, c.refreshCapabilities(context.Background()))
+
+	authorized := testClient(ts.URL, "secret")
+	require.NoError(t, authorized.refreshCapabilities(context.Background()))
+	require.True(t, authorized.UsesDottedMetricNames())
+}

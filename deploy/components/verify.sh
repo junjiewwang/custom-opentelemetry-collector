@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 四组件拓扑可复现验收：分区、消费组、真实 OTLP 链路、API 口径、静态资源字节、WebSocket
+# 六组件拓扑可复现验收：分区、消费组、真实 OTLP 链路、查询分层、API 口径、静态资源字节、WebSocket
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -12,8 +12,21 @@ KC="/opt/kafka/bin/kafka-consumer-groups.sh"
 
 echo "=== pod / ingress ==="
 BAD=$(kubectl get pods -l app.kubernetes.io/part-of=otel-four-components --no-headers 2>/dev/null | awk '$2!="1/1" && $3!="Completed" {print $1}')
-ck "$BAD" "" "四组件与 Kafka pod 全部 Ready"
+ck "$BAD" "" "六组件与 Kafka pod 全部 Ready"
 ck "$(kubectl get ingress otel-four-components -o jsonpath='{.spec.rules[0].host}')" "split.local" "Ingress host"
+
+echo "=== 查询分层 ==="
+ck "$(kubectl get svc query-api -o jsonpath='{.spec.ports[*].port}')" "8090" "query-api 只暴露中性查询契约 8090"
+ck "$(kubectl get svc controller -o jsonpath='{.spec.ports[*].port}')" "8088 8686" "controller 暴露业务 API 与 MCP"
+ck "$(kubectl get ingress otel-four-components -o json | grep -c '8090')" 0 "中性查询契约不经 Ingress 暴露"
+QA_CFG=$(kubectl get configmap otel-query-api-config -o jsonpath='{.data.config\.yaml}')
+CT_CFG=$(kubectl get configmap otel-controller-config -o jsonpath='{.data.config\.yaml}')
+ck "$(printf '%s' "$QA_CFG" | grep -c '^  queryapi:')" 1 "query-api 装配 queryapi 扩展"
+ck "$(printf '%s' "$QA_CFG" | grep -c '^  \(admin\|mcp\|controlplane\):')" 0 "query-api 不装配业务扩展"
+ck "$(printf '%s' "$CT_CFG" | grep -c '^  queryclient:')" 1 "controller 装配 queryclient 适配器"
+ck "$(printf '%s' "$CT_CFG" | grep -c '^  observability_storage:')" 0 "controller 不直连底层存储"
+ck "$(printf '%s' "$CT_CFG" | grep -c 'storage_extension: "queryclient"')" 1 "controller 业务 API 走查询桥"
+ck "$(kubectl get deploy console -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CONSOLE_UPSTREAM")].value}')" "http://controller:8088" "console 反代到 controller"
 
 echo "=== topic 分区 ==="
 for t in otel-traces otel-metrics otel-logs; do
