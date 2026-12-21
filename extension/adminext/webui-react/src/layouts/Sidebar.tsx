@@ -13,40 +13,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useThemeContext } from '@/hooks/useTheme';
 import TenantSwitcher from '@/components/TenantSwitcher';
+import { MENU_GROUPS } from './navigation';
 
-/** 菜单分组 */
-interface MenuItem {
-  id: string;
-  label: string;
-  icon: string;
-  path: string;
-  /** admin-only 菜单项对 tenant 角色隐藏 */
-  adminOnly?: boolean;
-}
-
-const MENU_GROUPS: { label: string; items: MenuItem[] }[] = [
-  {
-    label: 'Management',
-    items: [
-      { id: 'dashboard', label: 'Dashboard', icon: 'fas fa-chart-pie', path: '/dashboard', adminOnly: true },
-      { id: 'apps', label: 'Applications', icon: 'fas fa-cube', path: '/apps', adminOnly: true },
-      { id: 'tenants', label: 'Tenants', icon: 'fas fa-users', path: '/tenants', adminOnly: true },
-      { id: 'services', label: 'Services', icon: 'fas fa-sitemap', path: '/services', adminOnly: true },
-      { id: 'instances', label: 'Instances', icon: 'fas fa-server', path: '/instances', adminOnly: true },
-    ],
-  },
-  {
-    label: 'Observability',
-    items: [
-      { id: 'traces', label: 'Traces', icon: 'fas fa-route', path: '/traces' },
-      { id: 'metrics', label: 'Metrics', icon: 'fas fa-chart-line', path: '/metrics' },
-      { id: 'logs', label: 'Logs', icon: 'fas fa-file-alt', path: '/logs' },
-      { id: 'instrumentation', label: 'Instrumentation', icon: 'fas fa-wave-square', path: '/instrumentation', adminOnly: true },
-      { id: 'storage', label: 'Storage', icon: 'fas fa-database', path: '/storage', adminOnly: true },
-      { id: 'ops-config', label: 'Ops Config', icon: 'fas fa-sliders-h', path: '/ops-config', adminOnly: true },
-    ],
-  },
-];
 
 export default function Sidebar() {
   const { logout, role } = useAuth();
@@ -103,6 +71,13 @@ export default function Sidebar() {
                 OTel Admin
               </h1>
               <p className="text-gray-400 text-xs mt-1.5 tracking-wide">Control Plane Dashboard</p>
+              <button type="button" data-slot="command-palette-trigger"
+                aria-label="Open command palette (Ctrl+K)" onClick={() => window.dispatchEvent(new CustomEvent('command-palette:open'))}
+                className="mt-3 flex w-full items-center gap-2 rounded-lg border border-gray-700/70 bg-gray-800/60 px-2.5 py-1.5 text-left text-xs text-gray-300 hover:bg-gray-700/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                <i aria-hidden="true" className="fas fa-search text-[11px]" />
+                <span className="flex-1 truncate">Search...</span>
+                <kbd className="rounded bg-gray-900/70 px-1.5 py-0.5 text-[10px] text-gray-400">ctrl+k</kbd>
+              </button>
             </>
           )}
         </div>

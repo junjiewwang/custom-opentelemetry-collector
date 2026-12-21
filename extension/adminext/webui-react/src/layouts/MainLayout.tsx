@@ -10,6 +10,7 @@ import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useShellChrome } from '@/contexts/ShellChromeContext';
+import CommandPalette from '@/components/CommandPalette';
 
 export default function MainLayout() {
   const { collapsed, isMobile, toggleMobile, toggleCollapsed } = useSidebar();
@@ -21,6 +22,8 @@ export default function MainLayout() {
   return (
     <div className="h-screen flex flex-col bg-canvas overflow-hidden">
       <Sidebar />
+      {/* Grafana 式 ctrl+k 命令面板：挂在布局层，全站页面与深浅色/窄屏共用 */}
+      <CommandPalette />
 
       {/* 移动端顶部导航栏 */}
       {isMobile && (

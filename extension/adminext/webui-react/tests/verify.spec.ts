@@ -14466,3 +14466,93 @@ test('Metrics Query 的 Query history 记录、检索、星标与重跑', async 
     }
   }
 });
+
+/**
+ * 第一百六十三批：补齐 Grafana 12.2 的 ctrl+k 命令面板。
+ * 真实 Grafana 证据：输入框 role=combobox / aria-controls=kbar-listbox /
+ * aria-activedescendant=kbar-listbox-item-N / placeholder "Search or jump to..."，
+ * listbox + option、Actions/Pages 分组、ArrowDown 移动高亮、Esc 关闭。
+ */
+test('ctrl+k 命令面板检索、键盘导航与跨页动作', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/traces');
+      await expect(page.locator('nav').first()).toBeVisible({ timeout: 15_000 });
+      const palette = page.locator('[data-slot="command-palette"]');
+      const input = page.locator('[data-slot="command-palette-input"]');
+      const listbox = page.locator('[data-slot="command-palette-listbox"]');
+      const options = page.locator('[data-slot="command-palette-option"]');
+      await page.keyboard.press('Control+k');
+      await expect(palette).toHaveAttribute('role', 'dialog');
+      await expect(input).toHaveAttribute('role', 'combobox');
+      await expect(input).toHaveAttribute('aria-expanded', 'true');
+      await expect(input).toHaveAttribute('aria-controls', 'command-palette-listbox');
+      await expect(input).toHaveAttribute('placeholder', 'Search or jump to...');
+      await expect(listbox).toHaveAttribute('role', 'listbox');
+      expect(Number(await listbox.getAttribute('data-count'))).toBeGreaterThan(8);
+      for (const g of ['Actions', 'Management', 'Observability']) {
+        await expect(page.locator(`[data-slot="command-palette-group"][data-group="${g}"]`)).toBeVisible();
+      }
+      await expect(options.filter({ hasText: 'Traces' })).toHaveCount(1);
+      expect(await options.evaluateAll(es => es.filter(e => e.getAttribute('aria-selected') === 'true').length)).toBe(1);
+      const active = await input.getAttribute('aria-activedescendant');
+      expect(active).toMatch(/^command-palette-option-/);
+
+      await input.fill('config');
+      expect(Number(await listbox.getAttribute('data-count'))).toBeGreaterThanOrEqual(2);
+      const before = await input.getAttribute('aria-activedescendant');
+      await page.keyboard.press('ArrowDown');
+      expect(await input.getAttribute('aria-activedescendant')).not.toBe(before);
+      await page.keyboard.press('ArrowUp');
+      expect(await input.getAttribute('aria-activedescendant')).toBe(before);
+      await input.fill('zzzz-no-command');
+      await expect(page.locator('[data-slot="command-palette-empty"]')).toHaveText('No commands found');
+      await input.fill('traces');
+      await page.keyboard.press('Enter');
+      await expect(palette).toHaveCount(0);
+      await expect(page).toHaveURL(/\/ui\/traces/);
+
+      // 主题动作随当前主题改变文案，并真实切换 html.dark
+      await page.keyboard.press('Control+k');
+      await input.fill('theme');
+      await expect(options).toHaveCount(1);
+      await expect(options.first()).toContainText(dark ? 'Switch to light theme' : 'Switch to dark theme');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('html.dark')).toHaveCount(dark ? 0 : 1);
+      await page.keyboard.press('Control+k');
+      await input.fill('theme');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('html.dark')).toHaveCount(dark ? 1 : 0);
+
+      // 侧栏触发按钮与 Esc 焦点归还（宽屏）；窄屏同样用 Esc 关闭
+      const trigger = page.locator('[data-slot="command-palette-trigger"]');
+      if (width === 1600) {
+        await trigger.click();
+        await expect(input).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(palette).toHaveCount(0);
+        expect(await trigger.evaluate(e => e === document.activeElement)).toBe(true);
+      } else {
+        await page.keyboard.press('Control+k');
+        await expect(input).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(palette).toHaveCount(0);
+      }
+
+      // Open Query history：跨页意图事件 + 目标页挂载后的一次性消费
+      await page.keyboard.press('Control+k');
+      await input.fill('query history');
+      await expect(page.locator('[data-command-id="action-history"]')).toBeVisible();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[data-slot="query-history-dialog"]')).toBeVisible({ timeout: 15_000 });
+      await expect(page).toHaveURL(/\/ui\/metrics/);
+      await page.locator('[data-slot="query-history-dialog"] button[aria-label="Close"]').click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});

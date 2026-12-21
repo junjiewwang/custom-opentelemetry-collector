@@ -16072,3 +16072,135 @@ min/max/avg/last。
   `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
   分层拓扑的 remote retention store 内存态、双 scheduler 属主、
   Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十三批：补齐 Grafana 口径的 ctrl+k 命令面板
+
+### 起因
+
+`ctrl+k` 命令面板与查询历史、Split 一起被反复写进 130~162 批边界；
+上批关闭了查询历史，本批继续按「一个功能精细设计到极致」关闭命令面板。
+
+真实 Grafana 12.2.0 对照（`/tmp/b171-grafana-palette.mjs`，只读登录、
+未改配置、没重置 admin 密码）：`Ctrl+K` 打开顶部居中浮层，输入框
+`role="combobox"`、`aria-expanded="true"`、`aria-controls="kbar-listbox"`、
+`aria-activedescendant="kbar-listbox-item-N"`、
+`placeholder="Search or jump to..."`；`role="listbox"` 内是
+`role="option"` 结果，分组 `Explore` / `Actions` / `Pages`；输入 `dash`
+只留匹配项、ArrowDown 把 activedescendant 从 item-1 移到 item-2、
+Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
+`grafana-shots/b171-grafana-command-palette.png` 与
+`-search.png`）。本仓库此前完全没有全局键盘跳转入口，侧栏也没有
+`Search... ctrl+k` 提示。
+
+### 改动
+
+- 新增 `layouts/navigation.ts`：把 `MENU_GROUPS` 抽成侧栏与命令面板
+  共用的单一事实源（含检索关键词），`Sidebar.tsx` 改为引用，
+  导航项与 admin-only 过滤口径不再可能两处漂移。
+- 新增 `components/CommandPalette.tsx`：全局 `Ctrl/⌘+K` 开关、
+  `Search or jump to...` 输入框与 `role="combobox"` / `aria-controls` /
+  `aria-activedescendant` 契约、`role="listbox"` + `role="option"`、
+  Actions / Management / Observability 分组、多词 AND 检索、
+  ↑↓/Enter/Esc/Tab、Tab 锁在输入框、打开/关闭焦点归还、
+  无结果空态与键盘提示页脚。分组标题用 `role="presentation"`
+  （kbar 把标题也算 option，是它的实现瑕疵），结果项才是真正的 option。
+- 动作只挂**本仓库真能做的事**：切换深浅色、折叠/展开侧栏（窄屏不展示，
+  避免点了没反应）、`Open Query history`、复制页面链接、重载页面；
+  页面命令逐项复用侧栏菜单并遵守角色可见性。
+  `Open Query history` 从别的页面跳转时用一次性意图
+  `consumeOpenQueryHistoryIntent()` 补上目标页尚未挂载的事件时序，
+  `MetricsPage` 挂载时消费并打开上批的抽屉。
+- `MainLayout.tsx` 挂载面板；`Sidebar.tsx` 展开态增加
+  `Search... ctrl+k` 触发按钮（与 Grafana 顶部搜索框同语义）。
+- 新增 `tests/verify.spec.ts` 定向用例：深浅色 × 390/1600、ARIA 契约、
+  检索/箭头/Enter/Esc、主题动作、侧栏触发与焦点归还、
+  跨页打开 Query history、无溢出与 `STATE_CONTRAST`。
+
+### 验证证据
+
+- 真实浏览器护栏 `/tmp/b171-verify.mjs` **112/112**：
+  `collector.local` 与 `split.local` × 浅色/深色/390px，无 route mock、
+  无 port-forward，真实 `/api/v2/*` 全 2xx；断言 Ctrl+K 与 Grafana ARIA
+  契约、activedescendant 指向激活项、多命中检索、↑↓ 移动、Enter 跳页、
+  主题动作真实切换 `html.dark` 并切回、侧栏触发/Esc 焦点归还、
+  窄屏 Esc、`Open Query history` 跨页打开抽屉、AA 对比度与不横向溢出。
+- 逐张目视复核的改后截图 `grafana-shots/b171-palette-light.png` /
+  `-mobile.png`：顶部居中浮层、搜索框、分组标题、激活项左侧主色条、
+  路径提示、底部键盘提示；窄屏全宽且列表可滚动。
+- 正向 HTML `9a4ff42955409b7b`（两个 Ingress 一致，最终构建）；
+  `/tmp/b168-assets.sh` **34/34**：16 个 `dist/assets` 在两个 host 上
+  sha256 全等；主 CSS `index-C47HhnO4.css` `3805becd…`、
+  入口 `index-C-lGn9Z3.js` `7d9b8f1e…`、
+  lazy `MetricsPage-DW0qQT7e.js` `748542e4…`（aria-label 收敛后入口与
+  MetricsPage chunk 随之重建并复验 sha256 全等）。
+- 干净全量 e2e **`312 passed (19.5m)`**，零回归；定向 e2e `1 passed`；
+  `npm run build`（`✓ built`）、
+  `npx tsc --noEmit`、`go test ./...`、`go build ./...`、
+  `git diff --check`、禁用前端关键字 0 命中、
+  `VERIFY_SUMMARY pass=27 fail=0`（分层拓扑）。
+- 严格构建/部署：本批 6 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；`kubectl delete pod` 重建
+  all-in-one 并 `rollout restart` 5 个分层角色，`kubectl rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b171-negative.sh` 精确 `git show HEAD:<path>` 退回 3 个已跟踪产品文件
+（保留新用例、护栏与两个新文件，此时它们不再被引用），
+严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `95dedd73306f5f49`，与本批正向
+  `9a4ff42955409b7b` 不同。
+- 护栏 **0/6（6 FAIL，完整 SUMMARY）**：6 个组合全部在
+  `[data-slot="command-palette"]` 8s 等待超时。
+- 定向 e2e **1 failed**（`command-palette` 的 dialog 断言不成立）。
+- `/tmp/b171-restore.sh` 恢复正向文件后严格重建/重部署：正向 HTML 回到
+  `9a4ff42955409b7b`、护栏 112/112、资源 34/34、分层 verify 27/27、
+  定向 1 passed，并跑出干净全量 e2e `312 passed`。
+
+### 如实记录的工具自查
+
+- 护栏首轮 **100/106**：`ArrowDown` 用 `trace` 检索只有 1 个命中项，
+  循环回卷是正确的（与 Grafana kbar 一致），护栏却误判成没动。
+  键盘导航改用多命中词 `config` 后 112/112；产品代码没为此放宽语义。
+- 窄屏截图暴露 `Collapse sidebar` 在移动端点了没反应（侧栏是抽屉、
+  没有 collapse 状态）：把该动作在 `isMobile` 下从命令集移除，
+  不再展示无效命令，复跑护栏仍 112/112。
+- 跨页动作最初在 `navigate()` 后立即 dispatch 事件，目标页尚未挂载会丢事件；
+  改成模块级一次性意图 + 目标页挂载时消费，护栏和定向用例都覆盖了
+  「从 Traces 打开 Metrics 的 Query history」。
+- 首次干净全量 e2e **311 passed / 1 failed**（19.6m）：
+  `Terminal 键盘边界与搜索可访问名` 的 `getByRole('button',{name:'Search'})`
+  从 1 个变成 2 个（新侧栏触发按钮的 aria-label 含 `Search`）。
+  这是新增控件造成的真实可访问名冲突，不是夹具时序：把触发按钮的
+  aria-label 改为 `Open command palette (Ctrl+K)`（可见文字仍是
+  `Search... ctrl+k`），不弱化既有用例；两个定向用例 `2 passed`，
+  并在最终构建上重跑负向/恢复链与干净全量 e2e。
+- 最终构建上的恢复脚本首次没生效：`/tmp/b171-restore.sh` 用相对路径
+  `cp` 到产品文件却没先 `cd "$ROOT"`，进程 cwd 在 webui-react 子目录，
+  3 次 `cp` 静默失败（`set -u` 无 `-e`），HTML 仍是扰动版
+  `95dedd73…`、护栏 0/6。补上 `cd "$ROOT"` 后恢复为
+  `9a4ff429…`、护栏 112/112、资源 34/34、分层 27/27、定向 1 passed；
+  负向链本身是在最终构建上跑的，仍有效。
+- Grafana 对照探针里的 `input[placeholder="Enter a Trace ID..."]` 命中 0
+  是上一批的已知问题；本批改用 `role=combobox` / listbox / option 结构
+  与键盘后状态比对，不把探针失败当产品结论。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 命令面板是本地命令集，不新增后端接口、不做最近使用/收藏排序、
+  不做模糊评分（多词 AND 子串匹配）；Grafana 的
+  `Run query` / `Open split view` / `New dashboard` / `Import dashboard` /
+  `New alert rule` 等 Explore/Dashboard 专属动作没有复刻，
+  也没有声称复刻 kbar 的层次化 action 树。
+- `ctrl+k` 命令面板本批已补齐（不再列为遗留项）；`Feedback`、
+  `Split`、`GROUP BY` 之外的口径仍明确未做；分层拓扑的
+  remote retention store 内存态、双 scheduler 属主、
+  Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。

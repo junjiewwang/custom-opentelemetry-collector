@@ -38,6 +38,7 @@ import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { useQueryHistory, type QueryHistoryEntry } from '@/features/metrics/hooks/useQueryHistory';
 import QueryHistoryDrawer from '@/features/metrics/components/QueryHistoryDrawer';
+import { OPEN_QUERY_HISTORY_EVENT, consumeOpenQueryHistoryIntent } from '@/components/CommandPalette';
 import { apiClient } from '@/api/client';
 import { encodeCustomRange } from '@/utils/metric';
 import { Tabs } from '@/components/ui/tabs';
@@ -350,6 +351,14 @@ export default function MetricsPage() {
     { value: 'points', label: 'Points' }, { value: 'stacked-area', label: 'Stacked area' },
     { value: 'bar', label: 'Bars' }, { value: 'stacked-bar', label: 'Stacked bars' },
   ];
+
+  /** ctrl+k 命令面板的 Open Query history：跨组件只传一个意图事件。 */
+  useEffect(() => {
+    const onOpen = () => setHistoryOpen(true);
+    window.addEventListener(OPEN_QUERY_HISTORY_EVENT, onOpen);
+    if (consumeOpenQueryHistoryIntent()) onOpen();
+    return () => window.removeEventListener(OPEN_QUERY_HISTORY_EVENT, onOpen);
+  }, []);
 
   /** 从历史重跑：编辑器模式、URL 与请求口径一次对齐，避免 setState/请求竞态。 */
   const runHistoryEntry = useCallback((e: QueryHistoryEntry) => {
