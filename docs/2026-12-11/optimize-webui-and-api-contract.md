@@ -15335,3 +15335,128 @@ Tempo 兼容端点未改。
   `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
   四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+## 第一百五十八批：Sort by 默认 Outlying series 与本地偏好
+
+### 起因
+
+154 批补齐了 Grafana Metrics Drilldown 的 `Sort by` 第三个选项
+`Outlying series`，但只在显式选中时生效；156/157 批的「本批边界」
+一直如实记着「默认 `Outlying series` 未做」。本轮不堆新功能，
+只把这个已识别的**核心交互缺口**按真实 Grafana 口径打磨到位。
+
+真实 Grafana 12.2 只读对照（`/tmp/b164-grafana-default-sort.mjs`，
+日志 `/tmp/b164-grafana-default.log`）：
+
+- 打开 `otelcol_processor_incoming_items` 按 `otel_signal` 分组的
+  Breakdown 视图，`#sort-by-criteria` 的缺省值是
+  `Outlying series`，URL 里**没有**排序参数，localStorage 里也没有
+  `*.breakdown.sortby` 键；三个选项依次是
+  `Outlying series`（"Prioritizes values that show distinct behavior
+  from others within the same label"）、`Name [A-Z]`、`Name [Z-A]`。
+- 切到 `Name [A-Z]` 后 URL 完全不变，只写
+  `grafana-metricsdrilldown-app.breakdown.sortby="alphabetical"`；
+  刷新后仍是 `Name [A-Z]`，证明该偏好是本地持久化而非 URL 状态。
+- 改前本仓库缺省态是 `Name [A-Z]`（`bdSort` 缺省即 `name`），
+  `Outlying series` 只能靠显式 `bdSort=outlying` 深链或手动选中，
+  与 Grafana 的默认口径不一致。
+
+### 改动
+
+只改 Breakdown 的两个前端文件，不新增后端 API、不动 Tempo 兼容端点、
+不改 `query_range` 参数、不改顶图/单面板/多面板栅格与离群算法：
+
+- `MetricsPage.tsx` 增 `BREAKDOWN_SORT_KEY`
+  （`otel_admin_breakdown_sort`）与 `readBreakdownSort()`：
+  缺省态按 **URL 显式 `bdSort` > 本地偏好 > Grafana 默认
+  `outlying`** 解析；`bdSort=name` 也纳入合法显式值，
+  让「默认 Outlying + 显式 Name [A-Z]」的分享链接仍可还原。
+  `changeBreakdownSort` 在选择时同步写本地偏好，
+  URL 口径沿用既有约定（`name` 清键，`outlying` /
+  `name-desc` 显式写回），因此同一交互既能本地持久化，
+  又能通过 URL 分享覆盖本地偏好。
+- `MetricBreakdown.tsx` 的 `metric-breakdown-sort-hint` 补充说明
+  「默认选中 Outlying series，偏好本地保存，URL 显式值优先」，
+  原有「本地近似，不宣称复刻 Grafana 的 WASM DBSCAN」与
+  「无离群区间时保持名称序」口径不变。
+- 既有 e2e 用例「Metrics Breakdown 分组 Outlying series 本地偏离度排序」
+  按新默认口径重写：每个视口从无偏好的干净态开始、
+  断言默认 `outlying` 且 URL 无排序键、切 `Name [A-Z]` 后
+  偏好落 localStorage 且刷新还原、切回写 `bdSort=outlying`、
+  再用 `bdSort=name-desc` 证明 URL 覆盖本地偏好。
+- 新护栏 `/tmp/b164-verify.mjs`（28 项）与真实页面护栏
+  `/tmp/b164-verify-real.mjs`（16 项）分别用确定性夹具和真实
+  Ingress 数据交叉判定默认态、偏好持久化、URL 覆盖、深链还原、
+  排序结果与 AA/几何；旧护栏 `b157` / `b159` 的缺省态断言
+  改为同时接受 157/158 两批合法默认值，URL 与面板顺序断言不放松。
+
+### 验证证据
+
+- 真实 Ingress 交互探针 `/tmp/b164-probe.mjs`：无偏好缺省态
+  `sort=outlying` / `gridSort=outlying` / URL 无 `bdSort` /
+  面板 `gamma,alpha,beta`；切 `Name [A-Z]` 后
+  `stored=name`、URL 仍无键、面板 `alpha,beta,gamma`，刷新还原；
+  `bdSort=name-desc` 覆盖本地偏好得 `gamma,beta,alpha`；
+  切回 `Outlying series` 写 `bdSort=outlying`。
+- 自建护栏 `/tmp/b164-verify.mjs` **28/28**（深浅 × 390/1600 × 7 项）
+  与真实页面护栏 `/tmp/b164-verify-real.mjs` **16/16**
+  （4 视口/主题 × 4 项）；截图
+  `grafana-shots/b164-real-default-sort.png` 肉眼复核默认态。
+- 定向 **2 passed（30.3s）**（本批用例 + 157 批隔离用例）、
+  `b164` 28/28、`b164-verify-real` 16/16、
+  `go test ./...` 42 包 0 FAIL、`go build ./...`、
+  `npx tsc --noEmit`、`git diff --check`、`src`/`tests`
+  关键词扫描 0 命中；Tempo 兼容端点
+  `/api/v2/tempo/api/echo`、`/search/tags`、`/search` 全 200。
+- 正向部署字节：入口 HTML `c617312b…`，
+  16 个 `dist/assets` 与 Ingress sha256 逐一相等。
+
+### 负向验证
+
+用户随后要求「立即验证，然后提交一下」，因此本批**没有**跑完
+86 护栏整轮、干净全量 e2e 与精确退回的负向部署链：
+已发出的 `/tmp/b164-chain.sh` 在正向护栏 44/86 时被主动停止
+（`/tmp/b164-chain.log`），没有把未完成的结果写成通过。
+本批的定向、自建护栏、真实页面护栏与静态检查均已实际执行并通过，
+未执行的完整链如实记在「本批边界」；同一镜像上的 ES 修复
+负向部署与恢复复验见 159 批。
+
+### 如实记录的工具自查
+
+- 首个真实页面护栏 `/tmp/b164-verify-real.mjs` 直接抛
+  `locator.waitFor: Timeout 25000ms`：BASE 没带 `app_id`，
+  真实 `/api/v2/apps` 默认落到没有该 bucket 指标的应用；
+  按已有真实护栏口径补 `app_id=z1l8pFk0vpogGHVL` 后 16/16，
+  断言没有放宽。
+- 旧护栏 `b157` 的缺省态断言改用 `sortOk()` 同时接受 157/158
+  两批合法默认值，`b159` 的 `name` 模式按实际默认值判定对应
+  面板顺序，并把交互改成先切 `name` 再切 `outlying`，
+  保证两次都是真实 `onChange`；URL、几何与 AA 断言未放松，
+  单跑 `b157` 132/132、`b159` 132/132、`b159-verify-real` 16/16。
+- 历史真实页面护栏 `b157-verify-real` / `b158-verify-real-search`
+  在当前集群上分别 0/16、0/12，原因是四组件拓扑上线后真实
+  `server_address` 多了 `otel-collector` 取值，旧脚本写死了
+  两个取值的顺序；这两个历史探针不在 86 个护栏清单里，
+  如实记为数据漂移，没有改写它们去掩盖真实数据。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批镜像构建后对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`（写进 `/tmp/b164-deploy.sh`）。
+Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
+没有把凭据写进文档或代码；Tempo 兼容端点未改。
+
+### 本批边界（如实记录）
+
+- 86 护栏整轮、干净全量 e2e 与「精确退回 157 批」的负向部署链
+  因用户要求立即提交而中止，本批只有上述定向与专项证据；
+  后续若恢复 `/loop 继续严苛` 应优先补齐。
+- Grafana 用 `*.breakdown.sortby` 存偏好且完全不写 URL；本仓库
+  保持既有「URL 即状态」约定，选择时同时写本地偏好与显式
+  `bdSort`，URL 显式值优先。离群检测仍是 154 批的本地时序
+  偏离度近似，不宣称复刻 Grafana 的 WASM DBSCAN。
+- 默认 `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
+  Dashboard 视图的 bucket 热力图语义、trace 抽屉的
+  `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
+  四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项。

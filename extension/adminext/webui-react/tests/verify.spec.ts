@@ -13652,7 +13652,7 @@ test('Metrics Breakdown 分组 View Single 与多面板互斥', async ({ page })
 
 /**
  * Grafana 的 Sort by 默认 Outlying series（WASM DBSCAN，按离群区间数排序）。
- * 本批补上显式选项，用本地时序偏离度近似；无离群时保持名称序。
+ * 本批把默认口径与本地偏好对齐，URL 显式值优先；离群检测仍是本地时序偏离度近似。
  */
 test('Metrics Breakdown 分组 Outlying series 本地偏离度排序', async ({ page }) => {
   test.setTimeout(120_000);
@@ -13687,13 +13687,27 @@ test('Metrics Breakdown 分组 Outlying series 本地偏离度排序', async ({ 
     for (const width of [390, 1600]) {
       await page.setViewportSize({ width, height: 950 });
       await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
+      // 每个视口从无偏好的干净态开始：Grafana 默认 Outlying series，偏好存本地而非 URL。
+      await page.evaluate(() => localStorage.removeItem('otel_admin_breakdown_sort'));
+      await page.reload();
       const sort = page.locator('[data-slot="metric-breakdown-value-sort"]');
       await expect(page.locator('[data-slot="metric-breakdown-value-grid"]')).toHaveAttribute('data-count', '3', { timeout: 15_000 });
       await expect(sort).toHaveAttribute('data-sort-options', 'outlying,name,name-desc');
       await expect(sort.locator('option')).toHaveText(['Outlying series', 'Name [A-Z]', 'Name [Z-A]']);
-      await expect(sort).toHaveValue('name');
-      expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
+      await expect(sort).toHaveValue('outlying');
+      await expect(page).not.toHaveURL(/bdSort=/);
+      expect(await values()).toEqual(['gamma', 'alpha', 'beta']);
       await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('本地近似');
+      await expect(page.locator('[data-slot="metric-breakdown-sort-hint"]')).toContainText('默认选中 Outlying series');
+
+      // 先切到 Name [A-Z] 再切回，确保两次都是真实 onChange，而非选中态没变。
+      await sort.selectOption('name');
+      await expect(page).not.toHaveURL(/bdSort=/);
+      expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
+      expect(await page.evaluate(() => localStorage.getItem('otel_admin_breakdown_sort'))).toBe('name');
+      await page.reload();
+      await expect(sort).toHaveValue('name', { timeout: 15_000 });
+      expect(await values()).toEqual(['alpha', 'beta', 'gamma']);
 
       await sort.selectOption('outlying');
       await expect(page).toHaveURL(/bdSort=outlying/);
@@ -13702,6 +13716,12 @@ test('Metrics Breakdown 分组 Outlying series 本地偏离度排序', async ({ 
       await page.reload();
       await expect(sort).toHaveValue('outlying', { timeout: 15_000 });
       expect(await values()).toEqual(['gamma', 'alpha', 'beta']);
+
+      // URL 显式值优先于本地偏好：name-desc 覆盖本地保存的 outlying。
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2&bdSort=name-desc');
+      await expect(sort).toHaveValue('name-desc', { timeout: 15_000 });
+      expect(await values()).toEqual(['gamma', 'beta', 'alpha']);
+      await page.goto('/ui/metrics?tab=browser&breakdown=active_requests&byLabel=component&app_id=app-2');
 
       // 搜索在排序前过滤：3 条仍按离群重排；只剩 1 条时退化为名称序。
       await page.locator('[data-slot="metric-breakdown-value-search"]').fill('a');

@@ -46,6 +46,17 @@ type TabType = 'dashboard' | 'query' | 'browser';
 /** 结果图高度跟随视口：1000px 以上仍是 360 契约，矮视口/高缩放按比例收短。 */
 const QUERY_CHART_HEIGHT = 'clamp(240px, 38vh, 360px)';
 
+/** Grafana Metrics Drilldown 的 Sort by 默认 Outlying series，偏好存本地而不写 URL。 */
+const BREAKDOWN_SORT_KEY = 'otel_admin_breakdown_sort';
+type BreakdownSort = 'outlying' | 'name' | 'name-desc';
+function readBreakdownSort(): BreakdownSort {
+  try {
+    const saved = localStorage.getItem(BREAKDOWN_SORT_KEY);
+    if (saved === 'outlying' || saved === 'name' || saved === 'name-desc') return saved;
+  } catch { /* 隐私模式下退到默认 */ }
+  return 'outlying';
+}
+
 export default function MetricsPage() {
   const { theme } = useThemeContext();
   const dark = theme === 'dark';
@@ -88,9 +99,10 @@ export default function MetricsPage() {
   const breakdownStat: 'heatmap' | 'percentiles' = searchParams.get('bdStat') === 'percentiles' ? 'percentiles' : 'heatmap';
   /** 分组视图的取值搜索与排序（Grafana 的 Search label value / Sort by） */
   const breakdownSearch = searchParams.get('bdSearch') ?? '';
-  const breakdownSort: 'name' | 'name-desc' | 'outlying' = (() => {
+  const breakdownSort: BreakdownSort = (() => {
     const v = searchParams.get('bdSort');
-    return v === 'name-desc' || v === 'outlying' ? v : 'name';
+    // URL 显式值 > 本地偏好 > Grafana 默认 Outlying series。
+    return v === 'name-desc' || v === 'outlying' || v === 'name' ? v : readBreakdownSort();
   })();
   /** Grafana 三段页签（Breakdown / Related metrics / Related logs）同样落在 URL */
   const breakdownTab: 'breakdown' | 'related' | 'logs' = (() => {
@@ -202,8 +214,10 @@ export default function MetricsPage() {
   const changeBreakdownStat = useCallback((value: 'heatmap' | 'percentiles') =>
     patch({ bdStat: value === 'heatmap' ? null : value }), [patch]);
   const changeBreakdownSearch = useCallback((value: string) => patch({ bdSearch: value || null }), [patch]);
-  const changeBreakdownSort = useCallback((value: 'name' | 'name-desc' | 'outlying') =>
-    patch({ bdSort: value === 'name' ? null : value }), [patch]);
+  const changeBreakdownSort = useCallback((value: BreakdownSort) => {
+    try { localStorage.setItem(BREAKDOWN_SORT_KEY, value); } catch { /* 退化为 URL 即状态 */ }
+    patch({ bdSort: value === 'name' ? null : value });
+  }, [patch]);
   const changeBreakdownTab = useCallback((value: 'breakdown' | 'related' | 'logs') =>
     patch({ bdTab: value === 'breakdown' ? null : value }), [patch]);
   /** 相关日志出路：带当前时间范围与 Service 筛选打开 Logs，不做假的标签关联。 */

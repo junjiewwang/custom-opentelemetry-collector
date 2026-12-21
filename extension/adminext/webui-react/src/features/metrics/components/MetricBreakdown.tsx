@@ -266,7 +266,7 @@ function GroupedValuePanels({ dim, values, series, isBucket, stat, step, layout,
       </div>
       <p className="mb-3 text-[11px] text-ink-muted" role="status" data-slot="metric-breakdown-sort-hint">
         Outlying series 按时序偏离度近似排序（本地近似，不宣称复刻 Grafana 的 WASM DBSCAN）；
-        无离群区间时保持名称序
+        无离群区间时保持名称序。默认选中 Outlying series，偏好本地保存，URL 显式值优先
       </p>
       <div className={layout === 'grid' ? 'grid grid-cols-1 gap-4 lg:grid-cols-3' : 'flex flex-col gap-4'}
         role="group" aria-label={`${dim.key} 取值面板`} data-slot="metric-breakdown-value-grid"
