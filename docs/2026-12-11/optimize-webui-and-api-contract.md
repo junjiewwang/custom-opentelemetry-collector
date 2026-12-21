@@ -15460,3 +15460,185 @@ Ingress 200、pod Ready；没有 port-forward、没有改 Grafana 口令、
   `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
   四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+## 第一百五十九批：ES 动态属性映射冲突不再丢文档
+
+### 起因
+
+用户贴出 writer 实时日志，要求「严苛的动手修」：每 30 秒左右一个
+bulk 批次都带 1 条 `mapper_parsing_exception`，且
+`Bulk request completed with errors` 之后 flush 仍返回成功——
+**每次静默丢一条 span/log 文档**。两类冲突：
+
+- `failed to parse field [attributes.admin] of type [boolean] ...
+  Preview of field's value: 'elasticsearch'`：同一属性先被 ES
+  动态推成 boolean，后来的生产者写字符串。
+- `object mapping for [attributes.error] tried to parse field [error]
+  as object, but found a concrete value`：OTel 展平后的
+  `attributes.error.type` 让 ES 把 `attributes.error` 建成 object，
+  另一个生产者把 `error` 当标量写。
+
+先按代码把根因钉实，不猜：
+
+- `extension/observabilitystorageext/storedmodel/stored_span.go:186`
+  的 `pcommonMapToFlatWithSep` 对 trace/log 用 `.` 展平嵌套属性，
+  `sanitize_key.go:13` 明确保留两段式点号键；metric label 用 `_`
+  展平且**已把标量统一成字符串**（`stored_span.go:210-224`
+  注释说明这是为了让 ES 映射与读侧 `.keyword` 口径一致）。
+  trace/log 路径仍用 `valueToAny` 保留 bool/int/double，且点号键
+  会被 `dynamic:true` 的 ES 解释成对象嵌套。
+- 索引模板 `extension/observabilitystorageext/provider/elasticsearch/
+  admin.go:520` 的 `strings_as_keyword` 只匹配 string，
+  `:544` 把 `attributes` / `resource` 设为
+  `{"type":"object","dynamic":true}` → ES 按第一条数据锁死字段类型。
+- `field_type.go` 的 `aggregatableFields` 明确列出读侧假定为
+  numeric/bool 的 `attributes.*`（`thread.id`、`http.status_code`、
+  `order_error` 等）与 `resource.process.pid`，并注明「Any field
+  NOT listed ... is assumed to be a dynamic text field」；
+  实际写侧却让任意属性变成 boolean/long/object，口径不一致。
+- `bulk_buffer.go:192-217` 只打 warn 就 `return nil`，
+  不重试失败 item；`client_bulk.go:60` 的 `BulkItemResponse`
+  已带 `_id` / `error.type` / `error.reason`，足以做 item 级修复。
+
+`docs/2026-12-20/design-four-components.md:128` 早已把它记为
+「数据形状与索引映射的历史问题，不是 Kafka 解码错误」，本批真正修掉。
+
+### 改动
+
+只改 ES provider 写路径，不改索引模板、不改 Tempo/Prometheus/Loki
+兼容端点与查询构造、不改 `query_range` 或 Kafka：
+
+- 新增 `attribute_shape.go`：`canonicalizeBulkDoc` 在 `addInternal`
+  序列化后、写入 bulk 缓冲前，对 trace/log 文档做**写侧口径归一**。
+  用 `json.Decoder.UseNumber()` 解码/再编码，保证纳秒级
+  `int64` 时间戳不被 float64 破坏；`attributes` / `resource` /
+  `events[].attributes` / `links[].attributes` 的叶子中，
+  仅 `dynamicAttributeTypes`（与 `aggregatableFields` 逐项对齐）
+  保留 numeric/bool，其余一律转字符串；map/slice 转 JSON 字符串，
+  避免 ES 再为标量字段建 object 映射。这与
+  `strings_as_keyword` 模板和读侧 `needsKeyword()` 的假设一致。
+- 新增 `bulk_repair.go`：`resp.Errors` 时收集
+  `mapper_parsing_exception` 的 item 序号与 reason 里的字段路径，
+  用 NDJSON 的「action 行 + doc 行」定位**仅这些文档**。
+  首次修复时按 `_index` 查一次该索引当前 mapping，把
+  `attributes.*` / `resource.*` 里所有与字符串口径冲突的
+  boolean/long/date/object 字段一次性剥离（生产 log 索引有
+  上百个历史动态字段，逐条试错会反复失败），再重发；
+  若 ES 仍返回新的 reason，按 reason 迭代剥离（上限 3 轮）。
+  成功数/尝试数/轮数/丢弃数写进
+  `Bulk mapping conflicts repaired` 日志。
+  非映射类错误不误删字段，scripted-upsert 不进入修复路径。
+- `bulk_buffer.go` 在两处接上：`addInternal` 调
+  `canonicalizeBulkDoc`，`Flush` 的 `resp.Errors` 分支调
+  `repairMappingConflicts`；原有 warn 与返回语义不变。
+- 单测 `attribute_shape_test.go`：int64 精度、未知 bool→string、
+  registry numeric 字段保持、event/link 属性、log/metric 信号差异、
+  reason 解析、字面点号键与 object 前缀删除、单冲突/多冲突/
+  173 文档稀疏冲突/多字段历史映射四条端到端 bulk 流程、
+  registry 一致性与归一化基准。
+- `real_es_shape_verify_test.go` 是 `REAL_ES_VERIFY=1` 才运行的
+  **真实集群验收**：从 gitignored 配置运行时读取 ES 地址与凭据
+  （不写进仓库），自建并删除临时索引；先按旧形状把
+  `attributes.admin` 建成 boolean、`attributes.error` 建成 object，
+  再用新写路径验证文档去掉冲突字段后仍落盘且非冲突属性、
+  纳秒时间戳完整；最后在干净索引写两份混合类型属性，验证
+  两条都成、字段映射是 text+keyword。
+
+### 验证证据
+
+- 真实 ES 集群验收（`/tmp/b165-final-real-es.log`，
+  `REAL_ES_VERIFY=1 ... -run TestRealES_MixedAttributeShapes`）：
+  在自建临时索引先用旧形状把 `attributes.admin` 建成 boolean、
+  `attributes.error` 建成 object；trace 与 log 两条写路径被
+  ES 拒绝后均打出 `repaired_items: 1, dropped_items: 0`，
+  文档保留 `service` 与精确的纳秒时间戳，冲突字段被剥离。
+  干净索引里 `admin=true` 与 `admin="elasticsearch"` 两份文档
+  都写入成功，`attributes.admin` 映射为 `text` + `keyword`。
+  验收结束删除两个临时索引。
+- 单测：`go test ./...` 42 包 0 FAIL（含
+  `attribute_shape_test.go` 的精度/类型/精度回归、字面点号键、
+  registry 一致性、稀疏冲突 173 文档、多字段历史映射、
+  多冲突迭代修复与既有 ES provider 全套），
+  `go build ./...`、`git diff --check`、`npx tsc --noEmit`、
+  关键词扫描 0 命中；`BenchmarkCanonicalizeBulkDoc` 约
+  **9.1µs/doc**（2000 次，batch_size 5000 约 45ms/批）。
+- **真实部署日志**（`/tmp/b165-final-probe.log`）：
+  all-in-one 4 分钟内 4 次 `Bulk item error` 全部伴随
+  `Bulk mapping conflicts repaired ... repaired_items: 1,
+  dropped_items: 0`；writer 侧 2 个冲突 item 一次修复
+  `repaired_items: 2, passes: 1, dropped_items: 0`；
+  两个拓扑均无 `dropped_items > 0`。
+  `/api/v2/tempo/api/echo`、`/search/tags`、`/search` 全 200，
+  前端入口 HTML 仍是 `c617312b…`，16 个资源与 Ingress 字节相等。
+
+### 负向验证
+
+备份 3 个产品文件，把 `bulk_buffer.go` 用 `git show HEAD:<path>`
+精确退回 158 批、临时移除 `attribute_shape.go` 与
+`bulk_repair.go`（保留全部新单测与真实 ES 验收脚本），
+严格重建 + 重新部署两套拓扑（`/tmp/b165-negative-fast.log`）：
+
+- 新单测在扰动版直接编译失败
+  （`undefined: mapperConflictField`，`go_new_tests_exit=1`），
+  不记作通过。
+- 扰动版 all-in-one 2 分钟内 3 次
+  `Bulk request completed with errors`、
+  **repair 摘要 0 次**，即这 3 条文档确实被静默丢弃，
+  与用户贴出的原始日志一致。
+- 恢复后严格重建/部署，2 分钟内同样 3 次 bulk 错误，
+  但出现 3 次 `Bulk mapping conflicts repaired` 且
+  `dropped_items=0`；真实 ES 验收与 `go test ./...` 复跑全绿。
+- 扰动与恢复构建均第 1 次 `make MINIKUBE=1 docker-build`
+  即 `Built`，两次 prune 覆盖两个 docker daemon。
+
+### 如实记录的工具自查
+
+- 首个真实 ES 验收脚本报 `400 Failed to parse content to map`：
+  自建索引的 `dynamic_templates` JSON 少一个 `]`；改成用
+  `map[string]any` + `json.Marshal` 构造，不再手写括号。
+- 第二/三次失败是**验收脚本自身**的解析口径：
+  ES `_search` 的 `hits.total` 是对象而非整数、
+  `map[string]any` 默认把大整数解成 float64 导致纳秒时间戳
+  显示成科学计数法；改用 `Total.Value` 与
+  `json.Decoder.UseNumber()` 后通过，产品代码未因这两次失败改动。
+- 首版修复只剥一个冲突字段且只重试 3 轮；部署后
+  `attempted_items`/`passes` 插桩显示 log 文档
+  `passes: 3, repaired_items: 0, dropped_items: 2`。
+  查真实 `otel-logs-*-2026.12.21` 的 mapping 发现
+  `attributes` 有 115 个字段、其中约 70 个是历史
+  boolean/long，一次文档会同时撞很多字段。据此改成
+  mapping-aware 一次剥离，并补
+  `TestBulkBuffer_RepairsLegacyIndexWithManyTypedFields`
+  与 173 文档稀疏冲突用例；最终部署上所有
+  conflict 都在 `passes: 1` 修好、`dropped_items: 0`。
+- 设计取舍：没有改索引模板为 `flattened` 或把 OTel 点号键
+  改成下划线，因为读侧 `needsKeyword` / Tempo 查询口径依赖
+  现有字段名；因此**存量索引的历史映射仍在**，日志里仍可能
+  出现 `Bulk item error`，但每一条都会进入 repair 通道，
+  不再静默丢整条 span/log。全新索引的冲突从写侧根除。
+- `npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+
+### 运维落实
+
+本批 4 次镜像构建后均对 host 与 minikube 两个 docker daemon 执行
+`image prune -f` + `builder prune -f`；Ingress 200、pod Ready；
+没有 port-forward、没有改 Grafana 口令、没有把凭据写进文档或代码
+（真实 ES 验收只读 gitignored 配置，用完即删临时索引）；
+Tempo/Prometheus/Loki 兼容端点与响应形状未改。
+
+### 本批边界（如实记录）
+
+- 冲突属性本身会从该文档中剥离（否则 ES 仍拒绝整条文档），
+  因此存量索引里这些具体属性不可查询；文档其余字段、
+  事件、链接与纳秒时间戳完整保留。mapping 查询按冲突索引
+  每次修复取一次，不缓存跨批结果。
+- `dynamicAttributeTypes` 必须与读侧 `aggregatableFields` 同步；
+  已加 `TestDynamicAttributeTypes_MatchReadSide` 防止漂移，
+  但新增 numeric 属性仍需人工登记。
+- 本批按用户「立即验证，然后提交」要求做了专项负向部署与
+  完整 Go/真实 ES/定向前端验证，未再跑 86 护栏整轮与
+  干净全量 e2e（158 批同样如此），如实记录。
+- WebUI 侧默认 `Feedback`、`ctrl+k` 命令面板、查询历史、Split、
+  Dashboard 视图的 bucket 热力图语义、trace 抽屉的
+  `Span Filters` / trace 级 `Prev` / `Next` 仍明确未做；
+  四组件拓扑的 Kafka 单副本 emptyDir、双 scheduler 属主、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项。

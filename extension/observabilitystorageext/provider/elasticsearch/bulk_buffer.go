@@ -123,6 +123,13 @@ func (b *bulkBuffer) addInternal(ctx context.Context, indexName, docID string, d
 	if err != nil {
 		return fmt.Errorf("failed to marshal document: %w", err)
 	}
+	// OTel attributes have no schema. Normalize trace/log attribute leaves so
+	// ES dynamic mapping cannot lock a field into boolean/long/object based on
+	// the first document that happens to carry it (mapper_parsing_exception).
+	docBytes, err = canonicalizeBulkDoc(docBytes, b.signal)
+	if err != nil {
+		return fmt.Errorf("failed to canonicalize document: %w", err)
+	}
 
 	b.mu.Lock()
 	b.buf.Write(actionBytes)
@@ -184,7 +191,8 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 
 		if resp.Errors {
 			errorCount := 0
-			for _, item := range resp.Items {
+			conflictItems := make(map[int]string)
+			for i, item := range resp.Items {
 				// A bulk item is exactly one action, so at most one of these is
 				// non-nil. Check all of them — checking only Index would swallow
 				// failures from scripted-upsert "update" actions (their Index
@@ -192,6 +200,9 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 				for _, res := range []*BulkItemResponse{item.Index, item.Update, item.Create, item.Delete} {
 					if res != nil && res.Error != nil {
 						errorCount++
+						if res.Error.Type == "mapper_parsing_exception" {
+							conflictItems[i] = mapperConflictField(res.Error.Reason)
+						}
 						if errorCount <= 3 {
 							b.logger.Warn("Bulk item error",
 								zap.String("signal", b.signal),
@@ -206,6 +217,20 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 				zap.String("signal", b.signal),
 				zap.Int("total_docs", count),
 				zap.Int("error_count", errorCount),
+			)
+			// A mapper_parsing_exception means an existing dynamic mapping
+			// disagrees with this document's shape (e.g. attributes.error was
+			// first mapped as an object). Retry just those items once with the
+			// conflicting field removed: the span/log itself and all its other
+			// attributes must not be silently dropped.
+			repaired, dropped, attempted, passes := b.repairMappingConflicts(ctx, data, conflictItems)
+			b.logger.Warn("Bulk mapping conflicts repaired",
+				zap.String("signal", b.signal),
+				zap.Int("conflict_items", len(conflictItems)),
+				zap.Int("attempted_items", attempted),
+				zap.Int("passes", passes),
+				zap.Int("repaired_items", repaired),
+				zap.Int("dropped_items", dropped),
 			)
 		} else {
 			b.logger.Debug("Bulk request succeeded",
