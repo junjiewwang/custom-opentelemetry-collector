@@ -615,7 +615,18 @@ func (e *ObservabilityStorage) buildLifecycleScheduler(host component.Host) *lif
 	// In-process mode: adminext injects the AppRetentionProvider later. Remote
 	// mode: controller pushes overrides through the neutral query contract.
 	if e.config.Scheduler.RetentionStoreMode == "remote" {
-		e.retentionStore = lifecycle.NewInMemoryRetentionStore()
+		// Persist the remote snapshot in Redis so query-api restarts do not
+		// fall back to platform defaults while waiting for controller's next
+		// reconciliation tick. Fall back to the in-memory store only when the
+		// shared Redis client is unavailable (same behavior as before).
+		if rc := e.getRedisClient(host); rc != nil {
+			e.retentionStore = lifecycle.NewRedisRetentionStore(rc, e.logger.Named("retention"))
+			e.logger.Info("Remote retention store persisted in Redis",
+				zap.String("key", lifecycle.RedisRetentionHashKey))
+		} else {
+			e.logger.Warn("Remote retention store has no Redis client, using in-memory snapshot")
+			e.retentionStore = lifecycle.NewInMemoryRetentionStore()
+		}
 	} else {
 		e.retentionStore = newAppRetentionStoreAdapter()
 	}

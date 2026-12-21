@@ -16204,3 +16204,96 @@ Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
   `Split`、`GROUP BY` 之外的口径仍明确未做；分层拓扑的
   remote retention store 内存态、双 scheduler 属主、
   Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十四批：分层拓扑的 remote retention store 消除重启窗口
+
+### 起因
+
+`docs/2026-12-21/design-controller-query-layer.md` 的「边界更新」如实记录了：
+`remote` store 是内存态，query-api 重启后会短暂使用平台默认，由 controller
+在下一个同步周期（≤30s）回填；「若要求零窗口，需要把策略同步做成持久化
+而不是快照对账」。这是四组件分层之后**清理行为**的真实正确性窗口，
+不是页面风格问题；本轮按用户的架构预期「严苛验证确保符合预期」直接补齐。
+
+### 改动
+
+- 新增 `lifecycle/retention_store_redis.go`：共享 Redis hash
+  `otel:lifecycle:retention:app_overrides`，字段 `<appID>|<signal>` →
+  纳秒十进制；实现 `RetentionStore` 四个方法，坏字段/坏值跳过并告警、
+  拒绝空 appID 与非正时长、Redis 错误原样上抛。query-api 只存不透明
+  策略数值，App 的业务含义仍归 controller。
+- `observabilitystorageext/extension.go`：`remote` 模式改用
+  `getRedisClient(host)` 构造持久化 store（沿用既有
+  `scheduler.storage_extension` / `redis_name`），Redis 不可用时
+  退回内存快照并打 Warn；`in_process` 模式与 all-in-one 完全不变。
+- `deploy/components/verify.sh` 增 1 项：query-api 启动日志声明
+  `Remote retention store persisted in Redis`（27/27 → 28/28）。
+- 新增 6 个 miniredis 单测：set/get/delete、按 App 分组、
+  **重启后仍在**、坏数据容错、非法写入拒绝、Redis 故障上抛。
+  中性契约、生成器 `client_gen.go`、能力握手均不改（`go generate` 幂等）。
+
+### 验证证据
+
+- `go test ./...`（61 个包通过）、`go build ./...`、
+  `go generate ./internal/querybridge/...` 后 `client_gen.go` 零 diff、
+  4 个角色模板 `template-render` 成功、`git diff --check`、
+  禁用前端关键字 0 命中。
+- 真链路 `/tmp/b172-retention-restart.sh` **9/9**：经 `split.local` 设
+  72h 覆盖 → query-api purger store 出现 `259200000000000` ns →
+  **把 controller 缩到 0 副本、重启 query-api**，立即再查同一覆盖仍在
+  （零窗口，不依赖 30s 同步）；启动日志有持久化声明、无内存回退；
+  恢复 controller 后删除覆盖、远端清理并回落 `source=platform`。
+- 回归：干净全量 e2e **`312 passed (19.5m)`**、
+  `/tmp/b167-retention-verify.sh` **7/7**、
+  `VERIFY_SUMMARY pass=28 fail=0`、`/tmp/b168-assets.sh` **34/34**、
+  正向 HTML `9a4ff42955409b7b`（本批不改前端，与 163 批一致）。
+- 严格构建/部署：本批 3 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；6 个 Deployment
+  `rollout restart` + `rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b172-negative.sh` 精确 `git show HEAD:extension/observabilitystorageext/extension.go`
+退回产品文件（sha256 `c952ad76…`），保留新 store、新单测与新校验，
+严格 `go build` + 镜像构建 + 重部署：
+
+- 重启探针 **7/9（2 FAIL，完整 SUMMARY）**：controller 停机时重启
+  query-api 后覆盖消失、启动日志没有持久化声明；
+  `VERIFY_SUMMARY pass=27 fail=1`（新增校验唯一红项）。
+- 前端产物没有变化，正向 HTML 仍是 `9a4ff42955409b7b`，因此用
+  Go 构建、真实集群重启探针与分层验收作为负向证据，不伪造前端哈希差异。
+- `/tmp/b172-restore.sh` 恢复后严格重建/重部署：重启探针 9/9、
+  b167 链路 7/7、分层 verify 28/28、资源 34/34，并再跑干净全量 e2e。
+
+### 如实记录的工具自查
+
+- 首次部署后立刻跑 `/tmp/b168-assets.sh` 得到 `pass=28 fail=6`、
+  HTML `b429e25e…`：6 个 Deployment 正在滚动重启，Ingress 把 503/中间页
+  当成字节算了哈希。等 rollout 落定 8s 后复测 HTML 回到
+  `9a4ff429…`、资源 34/34；把这次瞬态记在这里而不是当成功证据。
+- 新单测首轮编译失败：`miniredis.HKeys` 返回 `([]string, error)`，
+  以及 hash 不存在时返回 `ERR no such key`；按双返回值与「空结果」语义修正。
+- 重启探针首轮 8/9：`kubectl exec deploy/query-api` 打在正在终止的旧 pod
+  上（`container ... is not running`），JSON 解析报错。改成按
+  `app.kubernetes.io/name=query-api` 选 `1/1 Running` pod、重试并校验
+  JSON 后 9/9；没有放宽任何覆盖断言。
+- KEY 只在 `/tmp/b172-*.sh` 内从 `config/build/config.yaml` 读取，
+  不写进代码、文档或日志；Grafana/凭据与 Tempo 兼容端点均未改动。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点。`npm run lint` 仍是 ESLint 9
+缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 持久化依赖共享 Redis：Redis 完全不可用时显式告警并退回内存快照，
+  此时仍有 ≤30s 回填窗口；controller 的差量对账依然负责配置的
+  新增/变更/删除同步，不因为持久化而取消。
+- 分层拓扑的 remote retention store 内存态窗口本批已消除（不再列为遗留项）；
+  all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本 emptyDir、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项；WebUI 侧
+  `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做。

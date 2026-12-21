@@ -260,3 +260,43 @@ Applications 页面配置的按 App 保留策略覆盖**不会影响清理行为
   若要求零窗口，需要把策略同步做成持久化而不是快照对账。
 - all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本、
   collector 保留 admin 控制面 API 等边界不变。
+
+---
+
+## 追加：remote retention store 持久化，消除 query-api 重启窗口（继续严苛）
+
+### 起因与改动
+
+上一节「边界更新」记录了 `remote` store 内存态、query-api 重启后 ≤30s
+回落平台默认。本轮把 `remote` 模式的可写 store 从
+`lifecycle.InMemoryRetentionStore` 换成
+`lifecycle.RedisRetentionStore`（共享 Redis hash
+`otel:lifecycle:retention:app_overrides`），沿用既有
+`scheduler.storage_extension` / `redis_name` 取 Redis client；
+Redis 不可用时告警并保留内存快照作退路。`in_process` 模式、all-in-one、
+中性查询契约的 53 个方法与能力握手都不变。
+
+### 验证证据
+
+- `go test ./...`、`go build ./...`、`go generate` 零 diff、
+  4 角色模板渲染、`git diff --check`；6 个 miniredis 新单测覆盖
+  set/get/delete、分组、重启后仍在、坏数据容错、非法写入与 Redis 故障。
+- 真链路 `/tmp/b172-retention-restart.sh` **9/9**：设置 72h 覆盖 →
+  controller 缩到 0 副本 → 重启 query-api → **立即**读到同一覆盖
+  （没有 30s 窗口），启动日志明确使用持久化 store；恢复后删除覆盖、
+  同步清理并回落平台默认。
+- `VERIFY_SUMMARY pass=28 fail=0`（新增持久化启动日志断言）、
+  b167 链路 7/7、静态资源 34/34、干净全量 e2e
+  `312 passed (19.5m)` 零回归。
+- 负向：精确退回 `observabilitystorageext/extension.go` 后重启探针
+  7/9（覆盖消失 + 无持久化声明）、verify 27/28；恢复后全部转绿。
+  本批不改前端，负向/正向 HTML 同为 `9a4ff429…`，不伪造前端哈希差异。
+
+### 边界更新
+
+- ~~`remote` store 是内存态，重启后 ≤30s 使用平台默认~~ **已补齐**：
+  Redis 可用时持久化，controller 停机 + query-api 重启也零窗口；
+  Redis 完全不可用时仍显式退回内存快照（如实记录该退路）。
+- all-in-one 与 query-api 双 scheduler 属主（靠 Redis 分布式协调）、
+  Kafka 单副本 KRaft + `emptyDir`、collector 保留 admin 控制面 API
+  等边界不变；正式上线仍应只保留一个 scheduler 属主。

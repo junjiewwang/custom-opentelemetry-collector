@@ -30,6 +30,8 @@ ck "$(kubectl get deploy console -o jsonpath='{.spec.template.spec.containers[0]
 ck "$(printf '%s' "$QA_CFG" | grep -c 'retention_store: remote')" 1 "query-api 使用可写远程 retention store"
 ck "$(printf '%s' "$CT_CFG" | grep -c 'retention_sync_enabled: true')" 1 "controller 启用按 App 保留策略同步"
 ck "$(kubectl exec deploy/controller -- curl -s --max-time 8 http://query-api:8090/internal/v1/capabilities | grep -c '"retention.SetForApp":true')" 1 "中性契约暴露 retention.SetForApp"
+QA_PERSIST=$(kubectl logs deploy/query-api --since=30m 2>/dev/null | grep -c 'Remote retention store persisted in Redis' | awk '{print ($1>0)?1:0}')
+ck "${QA_PERSIST:-0}" 1 "query-api 远程 retention store 持久化到 Redis"
 
 echo "=== topic 分区 ==="
 for t in otel-traces otel-metrics otel-logs; do
