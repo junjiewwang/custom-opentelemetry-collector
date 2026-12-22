@@ -399,3 +399,12 @@ Redis 不可用时告警并保留内存快照作退路。`in_process` 模式、a
   exporter/kafka/traces/traces` 与 `writer receiver/kafka/traces/
   TraceDataReceived` 仍是各自孤立 root span；console 与存储 exporter
   未插桩。要覆盖遥测写链仍需 Kafka carrier + Span Links 级改造。
+
+### 追加复验：跨组件 trace 的页面口径（继续严苛）
+
+真实浏览器对 8 spans / 3 services 的注入 trace 检查 Trace 详情
+Timeline / Graph / Statistics：24/24，Graph 正确显示
+`controller → query-api` 一条依赖、`customcol` 孤立节点与 3 色图例；
+并新增确定性 e2e 用例固化该口径（浅/深 × 390/1600）。
+产品代码未改，Kafka 遥测写链边界不变。
+新增用例后干净全量 e2e `316 passed (20.2m)` 零回归。

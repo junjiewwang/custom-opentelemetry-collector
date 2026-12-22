@@ -16760,3 +16760,31 @@ apply 5 个 ConfigMap / `npm run build` / `make MINIKUBE=1 docker-build` /
   `npm run build`（HTML `6d0fb78e08f07490`）、`git diff --check`
   与禁用关键字扫描全绿。本轮产品代码未变，改动仅为可复现验证脚本、
   一处用例竞态修复与如实记录。
+
+### 第一百六十八批追加复验二：跨组件 trace 的详情分析视图口径
+
+- 起因：W3C 传播让自监控 trace 首次出现多 service 父子链，需确认
+  Trace 详情的 Timeline / Graph / Statistics 不是只按单 service 假设渲染。
+- 真实浏览器探针 `/tmp/b179-graph.mjs`（1458 浅/深 + 390 窄屏）
+  对注入产生的 8 spans / 3 services trace 得到 **24/24**：
+  Graph 显示 `3 services · 1 dependencies`（`controller → query-api`，
+  2 次桥调用）与 3 色图例，Statistics 同时列出 controller / query-api，
+  无横向溢出、无异常、API 全 2xx；截图
+  `grafana-shots/b179-graph.png` 目视确认节点/边/图例一致。
+- 把该口径固化成确定性 e2e 用例 `Trace 详情跨组件 trace 的
+  Timeline / Graph / Statistics 口径`：8 span fixture 还原
+  `ingress → controller SERVER → controller CLIENT → query-api SERVER`
+  两次调用 + 一条 customcol 分支，浅/深 × 390/1600 四组合断言
+  `8 spans`、`3 services`、`POST /internal/v1/query`、
+  Graph 的 `3 services · 1 dependencies` 与 `controller(5)` /
+  `query-api(2)` 图例、Statistics 的跨组件 service、无溢出与 AA 对比度。
+- 工具自查：首版探针用 `getByRole('tab',{name:'Graph'})` 命中
+  Graph/Flamegraph 两个 tab（strict mode），改用精确
+  `#trace-view-tab-graph`；新增用例首版把图例写成 `controller (5)`，
+  实际 DOM 是 `controller(5)`（`ml-1` 是 margin 不是空格），
+  修正期望后定向重复 3/3 通过。两处都是探针/用例问题，不是产品缺陷。
+- 边界不变：本轮未新增产品功能，只把新 trace 形态的页面口径写进
+  回归用例；Kafka 遥测写链仍是如实记录的遗留边界。
+- 新增用例后的干净全量 e2e `316 passed (20.2m)` 零回归；
+  `npx tsc --noEmit`、`npm run build`（HTML `6d0fb78e08f07490`）、
+  静态资源 34/34、`git diff --check` 与真实浏览器探针 24/24 全绿。

@@ -14789,3 +14789,85 @@ test('Metric Query 的 Split 双面板独立查询、热力图语义与还原', 
     }
   }
 });
+
+/**
+ * 第一百六十八批复验：W3C 传播串起来的跨组件自监控 trace，
+ * 在 Trace 详情的 Timeline / Graph / Statistics 三个分析视图里
+ * 必须保持同一份 service 与父子链口径（不依赖线上真实数据）。
+ */
+test('Trace 详情跨组件 trace 的 Timeline / Graph / Statistics 口径', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const tid = 'ccdd001122334455ccdd001122334455';
+  const now = Date.now() * 1_000_000;
+  const span = (id: string, parent: string, name: string, kind: string, svc: string,
+    offsetMs: number, durationMs: number) => ({
+    traceId: tid, spanId: id, parentSpanId: parent, name, kind,
+    startTimeUnixNano: String(now + offsetMs * 1_000_000),
+    endTimeUnixNano: String(now + (offsetMs + durationMs) * 1_000_000),
+    serviceName: svc, status: { code: 'STATUS_CODE_UNSET' }, attributes: [],
+  });
+  // 真实链路形状：ingress → controller SERVER → controller CLIENT →
+  // query-api SERVER（两次桥调用），外加一条从同一 traceparent 派生的
+  // all-in-one customcol SERVER；共 8 spans / 3 services / 1 条跨服务依赖。
+  const fixture = {
+    traceId: tid, durationNano: '90000000', spanCount: 8, serviceCount: 3,
+    rootServiceName: 'controller', rootSpanName: 'GET /api/v2/observability/traces/services',
+    spans: [
+      span('c1', 'ingress-root', 'GET /api/v2/observability/traces/services', 'SPAN_KIND_SERVER', 'controller', 0, 9),
+      span('c2', 'c1', 'POST /internal/v1/query', 'SPAN_KIND_CLIENT', 'controller', 1, 9),
+      span('q1', 'c2', 'POST /internal/v1/query', 'SPAN_KIND_SERVER', 'query-api', 1.5, 8),
+      span('c3', 'ingress-root', 'GET /api/v2/observability/traces', 'SPAN_KIND_SERVER', 'controller', 30, 35),
+      span('c4', 'c3', 'POST /internal/v1/query', 'SPAN_KIND_CLIENT', 'controller', 30.5, 34),
+      span('q2', 'c4', 'POST /internal/v1/query', 'SPAN_KIND_SERVER', 'query-api', 31, 33),
+      span('c5', 'ingress-root', 'GET /api/v2/tenants', 'SPAN_KIND_SERVER', 'controller', 70, 1),
+      span('u1', 'ingress-root', 'GET /api/v2/observability/traces/services', 'SPAN_KIND_SERVER', 'customcol', 75, 12),
+    ],
+  };
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [fixture], total: 1 }) });
+    }
+    if (/^\/api\/v2\/observability\/traces\/[^/]+$/.test(u.pathname)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-1","name":"alpha"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto(`/ui/traces?traceID=${tid}`);
+      await expect(page.locator('[data-slot="trace-span-filters"]')).toBeVisible({ timeout: 15_000 });
+      // DetailDrawer 有 250ms slide-in；几何/文本断言等有限次 CSS 动画结束。
+      await page.evaluate(async () => {
+        const finite = document.getAnimations().filter(a => Number.isFinite(a.effect?.getTiming().iterations));
+        await Promise.all(finite.map(a => a.finished.catch(() => {})));
+      });
+      const body = page.locator('body');
+      await expect(body).toContainText('8 spans');
+      await expect(body).toContainText('POST /internal/v1/query');
+      await expect(body).toContainText('query-api');
+      if (width >= 1280) {
+        await expect(body).toContainText('3 services');
+        await expect(body).toContainText('customcol');
+      }
+      await page.locator('#trace-view-tab-graph').click();
+      await expect(body).toContainText('3 services · 1 dependencies');
+      await expect(body).toContainText('controller(5)');
+      await expect(body).toContainText('query-api(2)');
+      await page.locator('#trace-view-tab-statistics').click();
+      await expect(body).toContainText('query-api');
+      await expect(body).toContainText('controller');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+    }
+  }
+});
