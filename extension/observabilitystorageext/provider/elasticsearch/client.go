@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/storagetrace"
 	"go.uber.org/zap"
 )
 
@@ -125,6 +126,10 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 	if c.username != "" {
 		req.SetBasicAuth(c.username, c.password)
 	}
+	// Continue the caller's W3C/B3 context to the storage boundary. ES ignores
+	// the header, but this makes the storage CLIENT span's outgoing request
+	// verifiable and keeps the option of an instrumented backend open.
+	storagetrace.Inject(ctx, req.Header)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

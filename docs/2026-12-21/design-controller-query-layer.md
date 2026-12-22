@@ -419,3 +419,65 @@ Timeline / Graph / Statistics：24/24，Graph 正确显示
 近 3h 告警后，ES 映射冲突 314 次全部 `dropped_items: 0`
 （159 批 item 级修复生效），其余为客户端断开/外部依赖既有噪声。
 只在探针前补注释说明预期噪声，产品行为未改。
+
+---
+
+## 追加：query-api 暴露真实存储路由与存储查询 span（继续严苛）
+
+### 起因
+
+168 批把 HTTP 请求链串起来后，query-api 的 SERVER span 仍把底层
+ES / VictoriaMetrics 查询包成黑盒：真实 trace 的属性只有 HTTP 语义字段，
+没有 `db.*`、index、后端名，也没有存储层 span；Graph 只到 query-api。
+用户明确要求「通用查询层的 query-api 要能看到查询的存储路由，以及
+存储的查询 Span，全链路 trace 覆盖」。
+
+### 改动
+
+- `observabilitystorageext.StorageRoutes()` 从 hybrid provider 的
+  `TraceBackend/MetricBackend/LogBackend/AdminBackend` 读**真实路由**
+  （不按接口名猜），按中性契约的 7 个 iface 输出；`retention` 按
+  scheduler 模式标 `redis` / `in_process`。
+- `querybridge.Server` 持有 routes，新增只读
+  `/internal/v1/routing`（沿用 bridge key 鉴权）；`handleQuery` 在
+  `otelhttp` SERVER span 之下、反射调用之外起一个 INTERNAL
+  「storage route `<iface>.<method> → <backend>`」span，打
+  `storage.route.iface/method/backend`、`db.system`、`db.operation`、
+  `peer.service`；SERVER span 也补 `storage.route.backend`/`db.system`
+  便于按属性检索。错误路径统一 `RecordError` + `codes.Error`。
+- 新增 `observabilitystorageext/storagetrace` 共享插桩缝：ES
+  `Search` / `MultiSearch`、VM `promGet`（覆盖 query/query_range/
+  labels/series/metadata）起 CLIENT span，带 `db.system`、
+  `db.operation`、`db.namespace`(ES index)、`url.path`、响应码、
+  请求体/查询参数数量，并用全局 propagator 把 `traceparent` 注入
+  对 ES/VM 的 HTTP 请求；ES `Client.doRequest` 同样注入。
+  ctx 本来就从 `handleQuery` 的 `r.Context()` 一路传下来，因此存储
+  span 自动成为路由 span 的子节点，不改中性契约 53 个方法与响应语义。
+- 新增单测：路由 span/父子链/路由端点、ES 与 VM CLIENT span 属性与
+  traceparent 注入；`verify.sh` 新增 4 条真实链路检查（路由端点 2 条、
+  ES/VM span 与父子链 2 条），`VERIFY_SUMMARY` 变 40/40。
+
+### 验证证据
+
+- 真实注入 traceparent 走 5 个查询（trace services、trace search、
+  metric names、metric query_range、all-in-one services）后，一条 trace
+  **21 spans / 2 services** 呈 5 层：
+  `controller SERVER → controller CLIENT → query-api SERVER →
+  storage route … → elasticsearch.search / victoriametrics.query`。
+  路由端点返回 `trace/log/admin/provider/storage=elasticsearch`、
+  `metric=victoriametrics`、`retention=redis`。
+- WebUI 真实页面：瀑布逐层缩进可见，点开路由 span 的键值明细显示
+  `db.operation=GetServices`、`db.system=elasticsearch`、
+  `storage.route_backend=elasticsearch`、`peer.service` 与 Parent；
+  截图 `grafana-shots/b181-storage-route.png` / `b181-guard-storage.png`。
+- `/tmp/b181-verify.sh` **8/8**、`/tmp/b181-ui.mjs` **36/36**
+  （浅/深/窄屏）、168 批护栏 9/9、Graph 探针 24/24、
+  静态资源 34/34、`go test ./...` 45 包全绿、`go build ./...`、
+  `npm run build`、`git diff --check`、禁用关键字扫描 0 命中。
+
+### 负向验证与全量回归（继续严苛）
+
+精确退回 6 个产品文件并严格重建部署后，护栏 3/8、
+`VERIFY_SUMMARY pass=37 fail=3`、UI 护栏 14/28、新增单测失败；
+恢复后 8/8、40/40、36/36、`go test ./...` 45 包全绿。
+干净全量 e2e `316 passed (20.6m)` 零回归，详见优化文档同批节。

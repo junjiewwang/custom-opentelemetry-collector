@@ -102,6 +102,39 @@ print(1 if d.get("traceId")==sys.argv[1] and {"controller","query-api"} <= svc a
 done
 ck "$LINK" 1 "一条 trace 串联 controller 与 query-api 且带父子链"
 
+ck "$(kubectl exec deploy/controller -- curl -s --max-time 8 http://query-api:8090/internal/v1/routing | grep -c '\"metric\":\"victoriametrics\"')" 1 "中性契约暴露真实 metric 存储路由"
+ck "$(kubectl exec deploy/controller -- curl -s --max-time 8 http://query-api:8090/internal/v1/routing | grep -c '\"trace\":\"elasticsearch\"')" 1 "中性契约暴露真实 trace 存储路由"
+
+echo "=== 存储路由与存储查询 Span ==="
+RTID=$(python3 -I -c 'import secrets;print(secrets.token_hex(16))')
+RSID=$(python3 -I -c 'import secrets;print(secrets.token_hex(8))')
+NOW=$(date +%s)
+RBAD=0
+for U in 'http://split.local/api/v2/observability/traces/services' "http://split.local/api/v2/observability/metrics/names?start=$((NOW-3600))&end=$NOW"; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $KEY" -H "traceparent: 00-$RTID-$RSID-01" "$U")" = 200 ] || RBAD=1
+done
+ck "$RBAD" 0 "trace/metric 两条真实查询均 200"
+ROK=0
+for i in $(seq 1 15); do
+  sleep 3
+  curl -s -H "X-API-Key: $KEY" "http://collector.local/api/v2/observability/traces/$RTID" > /tmp/b181-verify-routing.json
+  ROK=$(python3 -I -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: print(0); raise SystemExit
+sp=d.get("spans") or []
+ids={s.get("spanId") for s in sp}
+def attrs(s): return {a["key"]:str(list(a["value"].values())[0]) for a in (s.get("attributes") or [])}
+routes=[s for s in sp if s.get("name","").startswith("storage route") and attrs(s).get("storage.route_backend") in ("elasticsearch","victoriametrics")]
+es=[s for s in sp if s.get("name")=="elasticsearch.search" and s.get("kind")=="SPAN_KIND_CLIENT"]
+vm=[s for s in sp if s.get("name")=="victoriametrics.query" and s.get("kind")=="SPAN_KIND_CLIENT"]
+linked=all(s.get("parentSpanId") in ids for s in routes+es+vm)
+print(1 if d.get("traceId")==sys.argv[1] and routes and es and vm and linked else 0)
+' "$RTID" < /tmp/b181-verify-routing.json)
+  [ "$ROK" = 1 ] && break
+done
+ck "$ROK" 1 "一条 trace 含 ES/VM 路由 span 与两类存储 CLIENT span（父子链完整）"
+
 echo "=== W3C 传播贯通 OTLP ingest 且业务数据口径不变 ==="
 ITID=$(python3 -I -c 'import secrets;print(secrets.token_hex(16))')
 IROOT=$(python3 -I -c 'import secrets;print(secrets.token_hex(8))')

@@ -44,6 +44,11 @@ type fakeReader struct {
 }
 
 func (f *fakeReader) ListMetricNames(ctx context.Context, r observabilitystorageext.TimeRange) ([]string, error) {
+	// Stand in for the concrete provider's storage CLIENT span; with the
+	// default no-op global provider this is harmless for other tests.
+	_, span := otel.Tracer("fake-storage-provider").Start(ctx, "victoriametrics.query",
+		trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
 	f.calls++
 	f.window = r
 	f.tenant = tenantctx.TenantIDFromContext(ctx)
@@ -365,4 +370,81 @@ func TestBridgeInjectionFollowsConfiguredPropagator(t *testing.T) {
 	require.NoError(t, call())
 	require.Contains(t, got, root.TraceID().String())
 	require.Contains(t, got, "-01")
+}
+
+func bridgeSpanAttrs(sp tracetest.SpanStub) map[string]string {
+	out := map[string]string{}
+	for _, a := range sp.Attributes {
+		out[string(a.Key)] = a.Value.Emit()
+	}
+	return out
+}
+
+func TestBridgeStorageRouteSpanAndChildStorageSpan(t *testing.T) {
+	exp, ctx, root := traceFixture(t)
+	srv, reader, ts := testServer(t, "secret")
+	srv.routes = map[string]string{"metric": "victoriametrics", "trace": "elasticsearch"}
+	defer ts.Close()
+	c := testClient(ts.URL, "secret")
+	require.NoError(t, c.refreshCapabilities(ctx))
+	_, err := c.ListMetricNames(ctx, observabilitystorageext.TimeRange{End: time.Now()})
+	require.NoError(t, err)
+	require.Equal(t, 1, reader.calls)
+
+	spans := exp.GetSpans()
+	var route, server, storage, client *tracetest.SpanStub
+	for i := range spans {
+		sp := &spans[i]
+		switch {
+		case strings.HasPrefix(sp.Name, "storage route metric.ListMetricNames"):
+			route = sp
+		case sp.Name == "POST "+QueryPath && sp.SpanKind == trace.SpanKindServer:
+			server = sp
+		case sp.Name == "POST "+QueryPath && sp.SpanKind == trace.SpanKindClient:
+			client = sp
+		case sp.Name == "victoriametrics.query":
+			storage = sp
+		}
+	}
+	require.NotNil(t, client)
+	require.NotNil(t, server)
+	require.NotNil(t, route, "query-api must emit a storage route span")
+	require.NotNil(t, storage, "storage reader must emit a CLIENT span under the route span")
+	for _, sp := range []*tracetest.SpanStub{server, route, storage, client} {
+		require.Equal(t, root.TraceID(), sp.SpanContext.TraceID(), "%s must stay in the caller's trace", sp.Name)
+	}
+	attrs := bridgeSpanAttrs(*route)
+	require.Equal(t, "victoriametrics", attrs["storage.route.backend"])
+	require.Equal(t, "ListMetricNames", attrs["storage.route.method"])
+	require.Equal(t, "metric", attrs["storage.route.iface"])
+	require.Equal(t, "victoriametrics", attrs["db.system"])
+	require.Equal(t, "victoriametrics", attrs["peer.service"])
+	require.Equal(t, trace.SpanKindInternal, route.SpanKind)
+	require.Equal(t, server.SpanContext.SpanID(), route.Parent.SpanID(), "route span is a child of the query-api SERVER span")
+	require.Equal(t, route.SpanContext.SpanID(), storage.Parent.SpanID(), "storage CLIENT span is a child of the route span")
+	serverAttrs := bridgeSpanAttrs(*server)
+	require.Equal(t, "victoriametrics", serverAttrs["storage.route.backend"], "SERVER span also carries routing for attribute search")
+}
+
+func TestBridgeRoutingEndpointReportsRealBackends(t *testing.T) {
+	srv, _, ts := testServer(t, "secret")
+	srv.routes = map[string]string{"trace": "elasticsearch", "metric": "victoriametrics"}
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + RoutingPath)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	req, err := http.NewRequest(http.MethodGet, ts.URL+RoutingPath, nil)
+	require.NoError(t, err)
+	req.Header.Set(BridgeKeyHeader, "secret")
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var routes map[string]string
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&routes))
+	require.Equal(t, "elasticsearch", routes["trace"])
+	require.Equal(t, "victoriametrics", routes["metric"])
 }

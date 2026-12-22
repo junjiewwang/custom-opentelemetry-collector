@@ -287,6 +287,30 @@ func (e *ObservabilityStorage) GetProvider() *elasticsearch.Provider {
 	return e.esProvider
 }
 
+// StorageRoutes reports the real backend routing of the storage extension,
+// keyed by the neutral query contract's interface names. The hybrid provider
+// decides the backend per signal (see hybrid.Provider.*Backend()), so the
+// query-api can put the actual route on the trace instead of guessing it from
+// the interface name. Returns nil when routing is not hybrid.
+func (e *ObservabilityStorage) StorageRoutes() map[string]string {
+	if e.config.Type != "hybrid" || e.hybridProvider == nil {
+		return nil
+	}
+	retention := "in_process"
+	if e.config.Scheduler.RetentionStoreMode == "remote" {
+		retention = "redis"
+	}
+	return map[string]string{
+		"trace":     e.hybridProvider.TraceBackend(),
+		"metric":    e.hybridProvider.MetricBackend(),
+		"log":       e.hybridProvider.LogBackend(),
+		"admin":     e.hybridProvider.AdminBackend(),
+		"storage":   e.hybridProvider.AdminBackend(),
+		"provider":  "elasticsearch", // GetProvider returns the ES provider
+		"retention": retention,
+	}
+}
+
 // GetStorageAdmin returns the StorageAdmin interface.
 func (e *ObservabilityStorage) GetStorageAdmin() StorageAdmin {
 	if e.config.Type == "hybrid" {

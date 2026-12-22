@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/http"
 
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/storagetrace"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/tenantctx"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // ErrESIndexNotFound indicates the target index does not exist (ES returns 404
@@ -87,7 +89,7 @@ func searchTenantID(ctx context.Context, req *SearchRequest) string {
 	return tenantctx.TenantIDFromContext(ctx)
 }
 
-func (c *Client) Search(ctx context.Context, indexPattern string, req *SearchRequest) (*SearchResponse, error) {
+func (c *Client) Search(ctx context.Context, indexPattern string, req *SearchRequest) (out *SearchResponse, err error) {
 	if tenantID := searchTenantID(ctx, req); tenantID != "" {
 		req.Query = withTenantFilter(req.Query, tenantID)
 	}
@@ -97,11 +99,25 @@ func (c *Client) Search(ctx context.Context, indexPattern string, req *SearchReq
 	}
 
 	path := fmt.Sprintf("/%s/_search", indexPattern)
+	ctx, span := storagetrace.Start(ctx, "elasticsearch.search", storagetrace.Attrs{
+		System: "elasticsearch", Operation: "search", Path: path, Method: http.MethodPost,
+		BodySize: len(body),
+		Extra: []attribute.KeyValue{
+			attribute.String("db.namespace", indexPattern),
+			attribute.Int("storage.query.size", req.Size),
+		},
+	})
+	statusCode := 0
+	defer func() {
+		storagetrace.Finish(span, statusCode, err)
+		span.End()
+	}()
 	resp, err := c.doRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, fmt.Errorf("search request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	statusCode = resp.StatusCode
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -127,7 +143,7 @@ func (c *Client) Search(ctx context.Context, indexPattern string, req *SearchReq
 }
 
 // MultiSearch executes multiple search requests in a single call (msearch API).
-func (c *Client) MultiSearch(ctx context.Context, requests []MultiSearchItem) ([]SearchResponse, error) {
+func (c *Client) MultiSearch(ctx context.Context, requests []MultiSearchItem) (out []SearchResponse, err error) {
 	var ndjson []byte
 	for _, item := range requests {
 		header, err := json.Marshal(map[string]any{"index": item.Index})
@@ -144,11 +160,22 @@ func (c *Client) MultiSearch(ctx context.Context, requests []MultiSearchItem) ([
 		ndjson = append(ndjson, '\n')
 	}
 
+	ctx, span := storagetrace.Start(ctx, "elasticsearch.msearch", storagetrace.Attrs{
+		System: "elasticsearch", Operation: "msearch", Path: "/_msearch", Method: http.MethodPost,
+		BodySize: len(ndjson),
+		Extra:    []attribute.KeyValue{attribute.Int("storage.query.requests", len(requests))},
+	})
+	statusCode := 0
+	defer func() {
+		storagetrace.Finish(span, statusCode, err)
+		span.End()
+	}()
 	resp, err := c.doRequest(ctx, http.MethodPost, "/_msearch", ndjson)
 	if err != nil {
 		return nil, fmt.Errorf("msearch request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	statusCode = resp.StatusCode
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {

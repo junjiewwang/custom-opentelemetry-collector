@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,7 @@ const tracerName = "go.opentelemetry.io/collector/custom/internal/querybridge"
 const (
 	QueryPath        = "/internal/v1/query"
 	CapabilitiesPath = "/internal/v1/capabilities"
+	RoutingPath      = "/internal/v1/routing"
 	HealthPath       = "/healthz"
 	TenantHeader     = "X-Tenant-Id"
 	ImpersonateHdr   = "X-Tenant-Impersonating"
@@ -222,12 +224,13 @@ func (c *Client) call(ctx context.Context, iface, method string, out any, args .
 type Server struct {
 	readers map[string]any
 	allowed map[string]bool
+	routes  map[string]string
 	key     string
 	logger  *zap.Logger
 }
 
 func NewServer(storage *observabilitystorageext.ObservabilityStorage, key string, logger *zap.Logger) *Server {
-	return newServerWithReaders(map[string]any{
+	s := newServerWithReaders(map[string]any{
 		"trace":    storage.GetTraceReader(),
 		"metric":   storage.GetMetricReader(),
 		"log":      storage.GetLogReader(),
@@ -239,6 +242,8 @@ func NewServer(storage *observabilitystorageext.ObservabilityStorage, key string
 		// controlplane extension (business logic stays out of query-api).
 		"retention": storage.GetRetentionStore(),
 	}, key, logger)
+	s.routes = storage.StorageRoutes()
+	return s
 }
 
 // newServerWithReaders is the DI seam used by tests; production readers always
@@ -255,6 +260,12 @@ func newServerWithReaders(readers map[string]any, key string, logger *zap.Logger
 	return &Server{readers: readers, allowed: allowed, key: key, logger: logger}
 }
 
+// dbSystemForBackend maps the storage provider's backend name onto the OTel
+// db.system attribute. Hybrid routing already uses the provider names
+// (elasticsearch / postgresql / victoriametrics), and "unresolved" is kept
+// literal so a missing routing decision is visible rather than relabelled.
+func dbSystemForBackend(backend string) string { return backend }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(HealthPath, func(w http.ResponseWriter, _ *http.Request) {
@@ -262,6 +273,7 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc(CapabilitiesPath, s.handleCapabilities)
+	mux.HandleFunc(RoutingPath, s.handleRouting)
 	mux.HandleFunc(QueryPath, s.handleQuery)
 	var handler http.Handler = mux
 	if s.key != "" {
@@ -309,6 +321,16 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, caps, s.logger)
 }
 
+// handleRouting exposes the real storage routing of the neutral contract.
+// Read-only and covered by the same bridge key as the query endpoint.
+func (s *Server) handleRouting(w http.ResponseWriter, _ *http.Request) {
+	routes := s.routes
+	if routes == nil {
+		routes = map[string]string{}
+	}
+	writeJSON(w, http.StatusOK, routes, s.logger)
+}
+
 func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -319,22 +341,55 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, response{Error: "bad request: " + err.Error()}, s.logger)
 		return
 	}
+	// Storage routing is resolved from the real hybrid provider (see
+	// observabilitystorageext.StorageRoutes), not guessed from the iface name.
+	// The route span sits between the query-api HTTP SERVER span and the
+	// storage CLIENT span, so the waterfall shows exactly where the query went.
+	backend := s.routes[req.Iface]
+	if backend == "" {
+		backend = "unresolved"
+	}
+	ctx, routeSpan := otel.Tracer(tracerName).Start(r.Context(),
+		"storage route "+req.Iface+"."+req.Method+" → "+backend,
+		trace.WithSpanKind(trace.SpanKindInternal),
+		trace.WithAttributes(
+			attribute.String("storage.route.iface", req.Iface),
+			attribute.String("storage.route.method", req.Method),
+			attribute.String("storage.route.backend", backend),
+			attribute.String("db.system", dbSystemForBackend(backend)),
+			attribute.String("db.operation", req.Method),
+			attribute.String("peer.service", backend),
+		))
+	defer routeSpan.End()
+	fail := func(msg string) {
+		routeSpan.RecordError(errors.New(msg))
+		routeSpan.SetStatus(codes.Error, msg)
+	}
+	if serverSpan := trace.SpanFromContext(r.Context()); serverSpan.IsRecording() {
+		serverSpan.SetAttributes(
+			attribute.String("storage.route.backend", backend),
+			attribute.String("storage.route.method", req.Method),
+			attribute.String("db.system", dbSystemForBackend(backend)),
+		)
+	}
 	obj, ok := s.readers[req.Iface]
 	if !ok {
+		fail("unknown interface " + req.Iface)
 		writeJSON(w, http.StatusNotFound, response{Error: "unknown interface " + req.Iface}, s.logger)
 		return
 	}
 	v := reflect.ValueOf(obj)
 	if !s.allowed[req.Method] {
+		fail("method outside query contract: " + req.Method)
 		writeJSON(w, http.StatusNotImplemented, response{Error: "method outside query contract: " + req.Method}, s.logger)
 		return
 	}
 	m := v.MethodByName(req.Method)
 	if !m.IsValid() {
+		fail("unsupported method " + req.Iface + "." + req.Method)
 		writeJSON(w, http.StatusNotImplemented, response{Error: "unsupported method " + req.Iface + "." + req.Method}, s.logger)
 		return
 	}
-	ctx := r.Context()
 	if tenant := r.Header.Get(TenantHeader); tenant != "" {
 		ctx = tenantctx.WithTenantID(ctx, tenant)
 	}
@@ -355,13 +410,17 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		start = 1
 	}
 	if mt.NumIn()-start != len(req.Args) {
-		writeJSON(w, http.StatusBadRequest, response{Error: fmt.Sprintf("arg count mismatch: want %d got %d", mt.NumIn()-start, len(req.Args))}, s.logger)
+		msg := fmt.Sprintf("arg count mismatch: want %d got %d", mt.NumIn()-start, len(req.Args))
+		fail(msg)
+		writeJSON(w, http.StatusBadRequest, response{Error: msg}, s.logger)
 		return
 	}
 	for i := start; i < mt.NumIn(); i++ {
 		p := reflect.New(mt.In(i))
 		if err := json.Unmarshal(req.Args[i-start], p.Interface()); err != nil {
-			writeJSON(w, http.StatusBadRequest, response{Error: fmt.Sprintf("arg %d: %v", i-start, err)}, s.logger)
+			msg := fmt.Sprintf("arg %d: %v", i-start, err)
+			fail(msg)
+			writeJSON(w, http.StatusBadRequest, response{Error: msg}, s.logger)
 			return
 		}
 		args = append(args, p.Elem())
@@ -370,7 +429,9 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if len(results) > 0 {
 		last := results[len(results)-1]
 		if last.Type() == reflect.TypeOf((*error)(nil)).Elem() && !last.IsNil() {
-			writeJSON(w, http.StatusInternalServerError, response{Error: last.Interface().(error).Error()}, s.logger)
+			msg := last.Interface().(error).Error()
+			fail(msg)
+			writeJSON(w, http.StatusInternalServerError, response{Error: msg}, s.logger)
 			return
 		}
 	}
@@ -383,6 +444,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	resultBytes, err := json.Marshal(result)
 	if err != nil {
+		fail("result encode: " + err.Error())
 		writeJSON(w, http.StatusInternalServerError, response{Error: "result encode: " + err.Error()}, s.logger)
 		return
 	}

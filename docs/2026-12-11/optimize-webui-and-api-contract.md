@@ -16820,3 +16820,63 @@ warn，问「这是什么问题」。按代码 + 真实日志逐项归因，没�
   可见；改成与 Grafana 检查同样的 10×3s 轮询、断言不变，
   连跑 3 次均 9/9。`VERIFY_SUMMARY 36/36`、UI 31/31、
   `bash -n`、`git diff --check` 全绿。
+
+## 第一百六十九批：query-api 存储路由与存储查询 Span 的全链路覆盖
+
+### 起因
+
+用户指出 168 批之后仍缺「底层存储查询的 trace 覆盖」，期望通用查询层
+query-api 能看到查询的存储路由与存储的查询 Span。真实数据是：
+注入 trace 的 query-api SERVER span 只有 HTTP 语义属性，整条 trace
+没有 `db.*` / index / 后端名 / 存储层子节点，59ms 无法拆分是否耗在 ES。
+
+### 改动
+
+- `StorageRoutes()` 依据 hybrid provider 的四个 `*Backend()` 输出真实
+  路由；`/internal/v1/routing` 只读暴露；`handleQuery` 加
+  「storage route `<iface>.<method> → <backend>`」INTERNAL span 并给
+  SERVER span 补 `db.system` 等属性。
+- `storagetrace` 共享缝给 ES `Search`/`MultiSearch` 与 VM `promGet`
+  加 CLIENT span（index/API 路径、响应码、错误状态），并把 W3C
+  `traceparent` 注入对 ES/VM 的请求；不改 Tempo/Prometheus/Loki
+  兼容端点与中性查询契约。
+- 新增路由/ES/VM 三组单测与 `verify.sh` 4 条真实链路检查。
+
+### 验证证据
+
+见 `docs/2026-12-21/design-controller-query-layer.md` 同批追加节：
+真实一条 trace 21 spans / 2 services 的五层链、路由端点实际后端、
+WebUI 键值明细与截图、护栏 8/8 + 36/36 + 9/9 + 24/24、
+`VERIFY_SUMMARY 40/40`、静态资源 34/34、Go 45 包全绿、
+干净全量 e2e `316 passed (20.6m)` 零回归。
+
+### 负向验证
+
+精确用 `git show HEAD:<path>` 退回 6 个产品实现文件（`StorageRoutes`、
+ES/VM 插桩、`bridge.go` 路由 span、`go.mod`），保留新单测、
+`storagetrace` 包、护栏与 `verify.sh` 的新检查；严格重建镜像并滚动
+6 个 Deployment 后：护栏 **3/8**（路由端点、五层链、路由/存储属性
+共 5 条转红）、`VERIFY_SUMMARY pass=37 fail=3`、UI 护栏 **14/28**、
+新增单测在扰动版直接编译失败/失败（`go test` fails=9）。
+恢复后同样严格重建部署：护栏 8/8、`VERIFY_SUMMARY 40/40`、
+UI 护栏 36/36、`go test ./...` 45 包全绿、静态资源 34/34、
+定向 e2e 1 passed，正向 HTML 仍为 `6d0fb78e08f07490`。
+
+### 集成与全量验证
+
+`npm run build`（HTML `6d0fb78e08f07490`）、`go build ./...`、
+`npx tsc --noEmit`、`git diff --check`、禁用关键字扫描 0 命中、
+静态资源 34/34、干净全量 e2e **`316 passed (20.6m)`** 零回归。
+
+### 如实记录的工具自查
+
+- 首个探针把指标区间查询参数写成 `query=`，实际契约是 `metric=`
+  （`api/client.ts:582-595`），导致 500 / VM 422；改用 `metric=go_goroutines&step=60s`
+  后 200 且拿到 5 层链，不是放宽断言。
+- ES 写入侧会把属性键里的点号展平成下划线（159 批既有口径）：
+  SDK 侧 `storage.route.backend` 落到 trace 里是
+  `storage.route_backend`，`storage.query.size` 是 `storage.query_size`。
+  护栏按展平后的真实键断言，单测按 SDK 侧原始键断言，两边都记录。
+- VM span 的 `url.path` 首版误填了完整 URL，改成路径
+  `/api/v1/...` 并把完整 URL 放 `url.full`（OTel 语义口径），
+  为此又做了一次严格重建/部署。

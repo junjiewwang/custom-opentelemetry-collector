@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/storagetrace"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // max64 returns the larger of two int64 values.
@@ -322,17 +325,31 @@ func (c *httpVMClient) Health(ctx context.Context) error {
 
 // promGet issues a GET against the read endpoint and decodes the Prometheus
 // envelope {"status","data"} into out.
-func (c *httpVMClient) promGet(ctx context.Context, path string, q url.Values, out any) error {
+func (c *httpVMClient) promGet(ctx context.Context, path string, q url.Values, out any) (err error) {
 	u := c.readPath(path) + "?" + q.Encode()
+	ctx, span := storagetrace.Start(ctx, "victoriametrics.query", storagetrace.Attrs{
+		System: "victoriametrics", Operation: path, Path: path, Method: http.MethodGet,
+		Extra: []attribute.KeyValue{
+			attribute.Int("storage.query.params", len(q)),
+			attribute.String("url.full", u),
+		},
+	})
+	statusCode := 0
+	defer func() {
+		storagetrace.Finish(span, statusCode, err)
+		span.End()
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
 	}
+	storagetrace.Inject(ctx, req.Header)
 	resp, err := c.readClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("vm %s request failed: %w", path, err)
 	}
 	defer resp.Body.Close()
+	statusCode = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("vm %s failed (status %d): %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
