@@ -14675,6 +14675,17 @@ test('Trace 详情多视口点击目标、标题几何与过滤面板审计', as
       await page.setViewportSize({ width, height });
       await page.goto(`/ui/traces?traceID=${TRACE}`);
       await expect(page.locator('[data-slot="trace-span-filters-toggle"]')).toBeVisible({ timeout: 15_000 });
+      // DetailDrawer slides in for 250ms; toBeVisible resolves while the
+      // transform is still in flight, so geometry audits must wait for CSS
+      // animations to settle rather than measure a translated drawer.
+      // Infinite animations (the status dot's animate-pulse) never finish.
+      await page.evaluate(async () => {
+        const finite = document.getAnimations().filter(a => {
+          const iterations = a.effect?.getTiming().iterations;
+          return Number.isFinite(iterations) && a.playState === 'running';
+        });
+        await Promise.all(finite.map(a => a.finished.catch(() => {})));
+      });
       if (zoom !== 1) await page.evaluate(z => { document.documentElement.style.zoom = String(z); }, zoom);
       let s = await page.evaluate(AUDIT);
       expect(s.tiny, `${tag} 点击目标 ≥24px`).toEqual([]);

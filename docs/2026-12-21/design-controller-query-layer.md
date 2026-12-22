@@ -378,3 +378,24 @@ Redis 不可用时告警并保留内存快照作退路。`in_process` 模式、a
   `observabilitystorageexporter` 写入 ES/VM 也未插桩。要让遥测写链
   也串起来，需要给 Kafka 消息加 W3C carrier 并用 Span Links 关联，
   属于上游 exporter 级改造，不在本批内假造父子关系。
+
+---
+
+## 追加复验：ingest 链路与业务数据口径（继续严苛）
+
+- 真实 OTLP 请求带 `traceparent` 打到 `split.local/v1/traces` 后，业务
+  span 与 collector 的 `/v1/traces` SERVER、`receiver/agent_gateway/
+  TraceDataReceived` 在同一 trace（2 services / 3 spans），业务 span 的
+  spanId/parent 未变；不带 traceparent 的对照请求仍是单 service 1 span。
+  `deploy/components/verify.sh` 已把该口径固化为 2 条检查（36/36），
+  并把 retention 启动日志检查改成读当前 Pod 全量日志（原来只有
+  `--since=30m` 窗口），消除「Pod 跑久后误报红」的时间依赖。
+- 新状态复验：护栏 9/9、UI 护栏 31/31、静态资源 34/34、
+  `VERIFY_SUMMARY 36/36`；全量 e2e 首轮暴露一处用例动画竞态
+  （314 passed / 1 failed），修用例后干净全量 `315 passed (20.2m)` 零回归；
+  query-api 15min 采样里 `/healthz` 探针 span 69 条均为无父 root，
+  状态码全 200，五个组件无导出失败/覆盖告警/panic。
+- 边界不变：Kafka exporter 无 header 传播，`collector
+  exporter/kafka/traces/traces` 与 `writer receiver/kafka/traces/
+  TraceDataReceived` 仍是各自孤立 root span；console 与存储 exporter
+  未插桩。要覆盖遥测写链仍需 Kafka carrier + Span Links 级改造。

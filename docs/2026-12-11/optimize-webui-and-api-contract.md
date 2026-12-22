@@ -16706,3 +16706,57 @@ apply 5 个 ConfigMap / `npm run build` / `make MINIKUBE=1 docker-build` /
   `receiver/kafka/traces/TraceDataReceived` 仍各自是单服务 root span；
   console 无 SDK 导出器、自定义 processor 与存储 exporter 未插桩。
   护栏对 Kafka 边界做的是「未伪造串联」的如实断言，不把它写成已解决。
+
+### 第一百六十八批追加复验（继续严苛）
+
+- 新一轮干净状态复验：HEAD `33d3c88` 工作树干净、6 个组件 Pod 全
+  `1/1 Running`；护栏 9/9、`VERIFY_SUMMARY 34/34`、真实浏览器 UI 护栏
+  31/31，注入新 traceparent 后仍得到跨组件父子链，无部署漂移。
+- **新发现的正向效果**：配置 W3C propagator 后，给 `/v1/traces` 的 OTLP
+  请求带 `traceparent`，业务 span 与 collector 的 `/v1/traces` SERVER +
+  `receiver/agent_gateway/TraceDataReceived` 落在同一个 trace
+  （2 services / 3 spans），业务 span 的 `spanId`/`parentSpanId` 与
+  Tempo 兼容查询口径完全不变；不带 `traceparent` 的对照请求仍是单服务
+  1 span（`NO_COLLECTOR_SPAN=true`）。即「自监控串联」没有污染业务数据，
+  被插桩的 OTLP 客户端反而多了一段真实跨组件链路。
+- 因此给 `deploy/components/verify.sh` 补 2 条可复现检查（带 traceparent
+  的 OTLP 200、业务 span 与 collector ingest span 同一 trace 且业务
+  spanId/parent 不变），`VERIFY_SUMMARY` 变成 **36/36**。
+- 同时修掉一个时间依赖的既有脆弱检查：`query-api 远程 retention store
+  持久化到 Redis` 原来只看 `--since=30m`，Pod 启动日志超过 30 分钟后
+  会误报红（本轮真实触发 `got=0 want=1`）；改成读当前 Pod 全量
+  `kubectl logs deploy/query-api`（无时间窗口，重启后旧日志自动消失），
+  不降低口径。
+- 自监控 span 体量与错误审计：query-api 最近 15min 100 条采样 trace 中
+  `GET /healthz` 69 条（存活探针的无父 root，符合预期）、
+  `POST /internal/v1/query` 30 条、capabilities 1 条；状态码属性全为
+  200，无 4xx/5xx；5 个 Deployment 近 20min 无 TracerProvider 覆盖告警、
+  导出失败或 panic。
+- 工具自查：新增 ingest 检查首轮 `got=0` 是因为 ES 索引只先落了
+  business + receiver span，`/v1/traces` SERVER span 尚未可见；
+  把轮询从 10 次无首延迟改为 15 次、每次先 `sleep 3`（约 45s）
+  后 36/36，不是放宽断言（仍要求 SERVER span 的 parent 等于注入 root）。
+- 同一轮 UI 护栏曾 28/31：浅色视口读到 6 spans 时深色/手机已读到
+  索引补齐后的 8 spans。`b177-ui.mjs` 改为先轮询 detail 直到 span 数
+  连续 5 次稳定且 ≥6 再定期望值，复跑 31/31；产品代码未变。
+- 边界不变：Kafka 两侧仍为孤立单服务 root span，console / 自定义
+  processor / 存储 exporter 未插桩；本轮未改任何产品代码，只加固
+  可复现验证与如实记录。
+- 复验全量 e2e 首轮出现 `314 passed / 1 failed`（`Trace 详情多视口点击目标、
+  标题几何与过滤面板审计`，`dark=true 390x844 zoom=1 过滤面板不越界`）。
+  定位为 166 批用例自身的**动画竞态**：`DetailDrawer` 用
+  `animate-slide-in-right`（`translateX(100%)→0`，250ms），
+  `toBeVisible()` 在 transform 未完成时就返回，随后立刻量
+  `getBoundingClientRect()` 会把整个抽屉的临时位移当成面板越界；
+  定向单跑 4/4 通过也印证是偶发。修法是在该用例的几何审计前等待
+  **有限次** CSS 动画结束（`document.getAnimations()` 过滤
+  `Number.isFinite(iterations)`，排除状态点的 `animate-pulse` 无限动画），
+  不改产品组件、不放宽任何断言；定向重复 4/4 通过。
+  首版直接用 `Promise.all(getAnimations().map(a => a.finished))` 被无限
+  pulse 挂住导致 180s 超时，已如实记录这个自查过程。
+- 修用例后的干净全量 e2e `315 passed (20.2m)` 零回归；
+  `VERIFY_SUMMARY 36/36`、护栏 9/9、UI 护栏 31/31、静态资源 34/34、
+  `go test ./...` 45 包、`go build ./...`、`npx tsc --noEmit`、
+  `npm run build`（HTML `6d0fb78e08f07490`）、`git diff --check`
+  与禁用关键字扫描全绿。本轮产品代码未变，改动仅为可复现验证脚本、
+  一处用例竞态修复与如实记录。

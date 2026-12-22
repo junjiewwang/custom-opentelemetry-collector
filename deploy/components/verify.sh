@@ -30,7 +30,10 @@ ck "$(kubectl get deploy console -o jsonpath='{.spec.template.spec.containers[0]
 ck "$(printf '%s' "$QA_CFG" | grep -c 'retention_store: remote')" 1 "query-api 使用可写远程 retention store"
 ck "$(printf '%s' "$CT_CFG" | grep -c 'retention_sync_enabled: true')" 1 "controller 启用按 App 保留策略同步"
 ck "$(kubectl exec deploy/controller -- curl -s --max-time 8 http://query-api:8090/internal/v1/capabilities | grep -c '"retention.SetForApp":true')" 1 "中性契约暴露 retention.SetForApp"
-QA_PERSIST=$(kubectl logs deploy/query-api --since=30m 2>/dev/null | grep -c 'Remote retention store persisted in Redis' | awk '{print ($1>0)?1:0}')
+# 当前 Pod 的全量启动日志：不依赖「恰好最近 N 分钟内有重启」。
+# kubectl logs deploy/ 只看当前 Pod，重启后旧日志自然消失，因此读到
+# 持久化声明就等于当前进程用了 Redis store，没有时间窗口误报。
+QA_PERSIST=$(kubectl logs deploy/query-api 2>/dev/null | grep -c 'Remote retention store persisted in Redis' | awk '{print ($1>0)?1:0}')
 ck "${QA_PERSIST:-0}" 1 "query-api 远程 retention store 持久化到 Redis"
 
 echo "=== topic 分区 ==="
@@ -98,6 +101,38 @@ print(1 if d.get("traceId")==sys.argv[1] and {"controller","query-api"} <= svc a
   sleep 3
 done
 ck "$LINK" 1 "一条 trace 串联 controller 与 query-api 且带父子链"
+
+echo "=== W3C 传播贯通 OTLP ingest 且业务数据口径不变 ==="
+ITID=$(python3 -I -c 'import secrets;print(secrets.token_hex(16))')
+IROOT=$(python3 -I -c 'import secrets;print(secrets.token_hex(8))')
+ISID=$(python3 -I -c 'import secrets;print(secrets.token_hex(8))')
+IM="ingest-verify-$(date +%s)"
+python3 -I - "$ITID" "$IROOT" "$ISID" "$IM" <<'PY'
+import json,sys,time
+tid,root,sid,m=sys.argv[1:5]; ns=int(time.time()*1e9)
+res=[{"key":"service.name","value":{"stringValue":m}}]
+traces={"resourceSpans":[{"resource":{"attributes":res},"scopeSpans":[{"spans":[{"traceId":tid,"spanId":sid,"parentSpanId":root,"name":"verify-ingest-span","kind":1,"startTimeUnixNano":str(ns-1000000000),"endTimeUnixNano":str(ns)}]}]}]}
+open('/tmp/b178-verify-ingest.json','w').write(json.dumps(traces))
+PY
+ck "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" -H "traceparent: 00-$ITID-$IROOT-01" --data-binary @/tmp/b178-verify-ingest.json http://split.local/v1/traces)" 200 "带 traceparent 的 OTLP /v1/traces 返回 200"
+IHIT=0
+for i in $(seq 1 15); do
+  sleep 3
+  curl -s -H "X-API-Key: $KEY" "http://collector.local/api/v2/observability/traces/$ITID" > /tmp/b178-verify-ingest-detail.json
+  IHIT=$(python3 -I -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: print(0); raise SystemExit
+tid,root,sid,m=sys.argv[1:5]
+sp=d.get("spans") or []
+biz=[s for s in sp if s.get("serviceName")==m]
+coll=[s for s in sp if s.get("serviceName")=="collector" and s.get("parentSpanId")==root]
+print(1 if d.get("traceId")==tid and biz and biz[0].get("spanId")==sid and biz[0].get("parentSpanId")==root and coll else 0)
+' "$ITID" "$IROOT" "$ISID" "$IM" < /tmp/b178-verify-ingest-detail.json)
+  [ "$IHIT" = 1 ] && break
+  sleep 3
+done
+ck "$IHIT" 1 "业务 span 与 collector ingest span 同一 trace，业务 spanId/parent 不变"
 
 echo "=== WebSocket 反代 ==="
 WST=$(curl -s -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' -d '{"purpose":"arthas_terminal"}' http://split.local/api/v2/auth/ws-token | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("token",""))')
