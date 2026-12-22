@@ -641,6 +641,9 @@ service:
     #
     # For production — uses the main agent_gateway with built-in self-monitoring token:
     traces:
+      # W3C tracecontext ties adminext/bridge spans across processes into one
+      # end-to-end trace. Core's default is an empty (no-op) propagator.
+      propagators: [tracecontext]
       processors:
         - batch:
             exporter:

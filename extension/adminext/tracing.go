@@ -33,7 +33,9 @@ const maxBodyBytes = 65536 // 64KB
 //   - HTTP metadata (method, path, status, remote IP)
 //   - Full request body (truncated at 64KB, only for text-like Content-Types)
 //   - Full query string
-//   - Trace context propagation via W3C TraceContext
+//   - Trace context propagation via the global propagator configured by
+//     service.telemetry.traces.propagators (W3C tracecontext / b3); with the
+//     core default empty propagator this is intentionally a no-op.
 //
 // Downstream handlers can enrich spans with domain-specific attributes
 // (e.g., PromQL expressions) via: trace.SpanFromContext(r.Context()).

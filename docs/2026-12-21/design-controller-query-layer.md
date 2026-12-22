@@ -300,3 +300,81 @@ Redis 不可用时告警并保留内存快照作退路。`in_process` 模式、a
 - all-in-one 与 query-api 双 scheduler 属主（靠 Redis 分布式协调）、
   Kafka 单副本 KRaft + `emptyDir`、collector 保留 admin 控制面 API
   等边界不变；正式上线仍应只保留一个 scheduler 属主。
+
+---
+
+## 追加：W3C 传播贯通自监控全链路 trace（继续严苛）
+
+### 起因
+
+分层之后 5 个角色都通过 `service.telemetry.{logs,metrics,traces}.processors`
+把自身 span 导出到 collector 的 4318，再走 Kafka→writer→ES，但真实数据里
+**100 条 trace 全部是单服务**：`collector`/`customcol` 只有进程内 2 段父子链，
+`controller` 的 `/api/v2/*` 是孤立单 span root，`writer` 只有 kafka receiver
+单 span，`query-api` 与 `console` 一条自监控 trace 都没有。根因链：
+
+1. core `service@v0.120.0/telemetry/tracer.go` 用
+   `textMapPropagatorFromConfig(cfg.Traces.Propagators)` 设置全局 propagator；
+   5 份配置全没有 `propagators:`，空 composite 让 adminext
+   `NewTracingMiddleware()` 的 `Extract` 变成 no-op（注释却写着 W3C）。
+2. `querybridge.Client` 用裸 `http.Client`，只写租户/账号/bridge key 头，
+   没有 `traceparent` 注入，也没有 client span。
+3. query-api 不装配 `admin` 扩展（业务 API 留在 controller），因此没人调
+   `otel.SetTracerProvider`；`Server.Handler()` 是裸 mux，没有服务端插桩。
+
+### 改动
+
+- 5 份 tracked 模板（all-in-one + 4 角色）在 `service.telemetry.traces`
+  下加 `propagators: [tracecontext]`，`template-render` → `config/build/*` →
+  5 个线上 ConfigMap 全量生效。
+- `internal/querybridge/bridge.go`：`call` 起一个 `SPAN_KIND_CLIENT` span
+  （`POST /internal/v1/query`，带 `query.bridge.iface`/`method`、
+  `server.address`、响应码与错误状态），所有出站请求用
+  `otel.GetTextMapPropagator().Inject` 写 W3C 头；`Server.Handler()` 用
+  `otelhttp.NewHandler` 包住 mux 与 auth wrapper，span 名与 adminext 一致。
+- `queryapiext.Start` / `queryclientext.Start` 发布 collector SDK 的
+  TracerProvider（queryclient 先于 adminext 启动，保证握手/RPC 有 span），
+  adminext 注释改成如实描述全局 propagator 由配置决定。
+- 新增 2 个单测：client/server 跨进程父子链、空 propagator 时不注入且
+  配好后注入同一 traceID；`deploy/components/verify.sh` 新增 4 条
+  propagator 检查 + 1 条「真实请求带 traceparent → 一条 trace 同时含
+  controller/query-api 且带父子链」检查，并把原先按行号取自监控 token
+  的脆弱写法改成锚定缩进的正则。
+
+### 验证证据
+
+- 真实注入唯一 `traceparent` 走 `split.local` 的 3 个桥查询 API 与
+  `collector.local` 的 1 个 API：WebUI 自己用的
+  `/api/v2/observability/traces/{id}` 由 **0 条**变成一条
+  `8 spans / 3 services` 的 trace（`controller` 5、`query-api` 2、
+  `customcol` 1），链路为
+  `ingress → controller SERVER → controller CLIENT → query-api SERVER`；
+  Tempo 兼容端点与 Grafana `Collector-Traces` 只读代理同样按该 traceID
+  返回多个 `resourceSpans`。
+- 真实浏览器（`/tmp/b177-ui.mjs`，1458 浅/深 + 390 窄屏共 31/31）
+  打开 `?traceID=` 深链：头部 span/service 数、service 图例、瀑布行、
+  桥 RPC 与跨组件 service 名、无横向溢出/无异常/API 全 2xx；截图
+  `grafana-shots/b177-trace-stitched.png` 可见三层缩进与 3 色 service。
+- `go test ./...`（45 包全绿）、`go build ./...`、`npm run build`、
+  `npx tsc --noEmit`、`git diff --check`、静态资源 34/34、
+  `VERIFY_SUMMARY pass=34 fail=0`、干净全量 e2e `315 passed (20.4m)` 零回归。
+- 负向：精确退回 10 个产品文件并严格重建部署后，护栏 3/9、
+  `VERIFY_SUMMARY pass=29 fail=5`、UI 护栏 0/3；恢复后 9/9、
+  34/34、31/31 全部转绿（详见优化文档同批「负向验证」节）。
+
+### 边界更新
+
+- ~~分层后自监控 trace 完全不串联~~ **已补齐 HTTP 请求链**：
+  console 反代默认透传 `traceparent`，controller 提取、查询桥注入、
+  query-api 提取并生成服务端 span；业务 trace 数据本身仍是完整单服务
+  父子链，Tempo/Prometheus/Loki 兼容端点与响应语义未改。
+- **仍存在的真实边界**：官方 contrib `kafkaexporter@v0.120.0` 只发
+  `otlp_proto` 消息体、没有 Kafka header 传播能力，`kafkareceiver` 的
+  `header_extraction` 无从提取 `traceparent`，因此 collector 的
+  `exporter/kafka/traces/traces` 与 writer 的
+  `receiver/kafka/traces/TraceDataReceived` 仍是各自单服务 root span；
+  护栏里如实断言「未伪造串联」。console 是纯 `net/http` 反代，没有
+  SDK/导出器，不产生自身 span；自定义 processor 与
+  `observabilitystorageexporter` 写入 ES/VM 也未插桩。要让遥测写链
+  也串起来，需要给 Kafka 消息加 W3C carrier 并用 Span Links 关联，
+  属于上游 exporter 级改造，不在本批内假造父子关系。

@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/extension"
 	"go.opentelemetry.io/collector/extension/extensioncapabilities"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
 
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
@@ -54,15 +55,16 @@ func NewFactory() extension.Factory {
 			if err := c.Validate(); err != nil {
 				return nil, err
 			}
-			return &Extension{config: c, logger: set.Logger}, nil
+			return &Extension{config: c, logger: set.Logger, telemetry: set.TelemetrySettings}, nil
 		},
 		component.StabilityLevelDevelopment,
 	)
 }
 
 type Extension struct {
-	config *Config
-	logger *zap.Logger
+	config    *Config
+	logger    *zap.Logger
+	telemetry component.TelemetrySettings
 
 	mu       sync.Mutex
 	server   *http.Server
@@ -84,6 +86,12 @@ func (e *Extension) Start(_ context.Context, host component.Host) error {
 	defer e.mu.Unlock()
 	if e.started {
 		return nil
+	}
+	// query-api loads no adminext (business APIs stay on controller), so the
+	// collector SDK's TracerProvider must be published here for the bridge
+	// server's otelhttp handler to emit query-api spans.
+	if e.telemetry.TracerProvider != nil {
+		otel.SetTracerProvider(e.telemetry.TracerProvider)
 	}
 	storageType := component.MustNewType(e.config.StorageExtension)
 	var storage *observabilitystorageext.ObservabilityStorage

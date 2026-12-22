@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/extension"
 	"go.opentelemetry.io/collector/extension/extensioncapabilities"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
 
 	"go.opentelemetry.io/collector/custom/extension/adminext"
@@ -60,17 +61,18 @@ func NewFactory() extension.Factory {
 			if err := c.Validate(); err != nil {
 				return nil, err
 			}
-			return &Extension{config: c, logger: set.Logger}, nil
+			return &Extension{config: c, logger: set.Logger, telemetry: set.TelemetrySettings}, nil
 		},
 		component.StabilityLevelDevelopment,
 	)
 }
 
 type Extension struct {
-	config *Config
-	logger *zap.Logger
-	client *querybridge.Client
-	cancel context.CancelFunc
+	config    *Config
+	logger    *zap.Logger
+	telemetry component.TelemetrySettings
+	client    *querybridge.Client
+	cancel    context.CancelFunc
 }
 
 var (
@@ -93,6 +95,11 @@ func (e *Extension) Dependencies() []component.ID {
 }
 
 func (e *Extension) Start(_ context.Context, host component.Host) error {
+	// queryclient starts before adminext: publish the SDK TracerProvider now so
+	// the capabilities handshake and bridge RPCs can emit controller spans.
+	if e.telemetry.TracerProvider != nil {
+		otel.SetTracerProvider(e.telemetry.TracerProvider)
+	}
 	client, err := querybridge.NewClient(e.config.Upstream, e.config.AuthKey, e.logger)
 	if err != nil {
 		return fmt.Errorf("queryclient: %w", err)

@@ -23,11 +23,19 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext/tenantctx"
 )
+
+const tracerName = "go.opentelemetry.io/collector/custom/internal/querybridge"
 
 const (
 	QueryPath        = "/internal/v1/query"
@@ -78,6 +86,14 @@ func NewClient(upstream, key string, logger *zap.Logger) (*Client, error) {
 	return nil, fmt.Errorf("query-api capabilities unavailable at %s: %w", c.upstream, err)
 }
 
+// propagateTraceContext injects the configured propagator's fields into an
+// outgoing bridge request. service.telemetry.traces.propagators decides the
+// format (W3C tracecontext / b3); an unset propagator stays a no-op, so the
+// neutral query contract itself is unchanged.
+func propagateTraceContext(ctx context.Context, header http.Header) {
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(header))
+}
+
 // SetAccountResolver installs controller's tenant→VM account mapping. The
 // resolved account travels as an opaque header so query-api stays generic.
 func (c *Client) SetAccountResolver(resolve tenantctx.AccountResolver) { c.account = resolve }
@@ -90,6 +106,7 @@ func (c *Client) refreshCapabilities(ctx context.Context) error {
 	if c.key != "" {
 		req.Header.Set(BridgeKeyHeader, c.key)
 	}
+	propagateTraceContext(ctx, req.Header)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
@@ -117,6 +134,16 @@ func (c *Client) cap(iface, method string) bool {
 }
 
 func (c *Client) call(ctx context.Context, iface, method string, out any, args ...any) error {
+	// A bridge RPC is one client span in the caller's trace; propagateTraceContext
+	// below then turns it into the server span's parent on the query-api side.
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "POST "+QueryPath,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("query.bridge.iface", iface),
+			attribute.String("query.bridge.method", method),
+			attribute.String("server.address", c.upstream),
+		))
+	defer span.End()
 	payload := request{Iface: iface, Method: method}
 	for _, a := range args {
 		raw, err := json.Marshal(a)
@@ -153,11 +180,18 @@ func (c *Client) call(ctx context.Context, iface, method string, out any, args .
 	if tenantctx.ImpersonatingFromContext(ctx) {
 		req.Header.Set(ImpersonateHdr, "true")
 	}
+	propagateTraceContext(ctx, req.Header)
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("query-api %s.%s: %w", iface, method, err)
 	}
 	defer resp.Body.Close()
+	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+	if resp.StatusCode >= 400 {
+		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
@@ -173,6 +207,7 @@ func (c *Client) call(ctx context.Context, iface, method string, out any, args .
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))
 		}
+		span.SetStatus(codes.Error, msg)
 		return fmt.Errorf("query-api %s.%s (status %d): %s", iface, method, resp.StatusCode, msg)
 	}
 	if out != nil && len(outResp.Result) > 0 && string(outResp.Result) != "null" {
@@ -228,8 +263,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc(CapabilitiesPath, s.handleCapabilities)
 	mux.HandleFunc(QueryPath, s.handleQuery)
+	var handler http.Handler = mux
 	if s.key != "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != HealthPath && r.Header.Get(BridgeKeyHeader) != s.key {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 				return
@@ -237,7 +273,13 @@ func (s *Server) Handler() http.Handler {
 			mux.ServeHTTP(w, r)
 		})
 	}
-	return mux
+	// Extract W3C/B3 context into a query-api server span. The propagator and
+	// TracerProvider are the collector SDK's globals (see queryapiext.Start), so
+	// a controller client span becomes this span's parent instead of a new root.
+	return otelhttp.NewHandler(handler, tracerName,
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			return r.Method + " " + r.URL.Path
+		}))
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {

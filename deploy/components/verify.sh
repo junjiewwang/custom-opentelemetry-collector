@@ -4,7 +4,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 KEY=$(python3 -I -c "import re;print(re.search(r'keys:\s*\[\s*\"([^\"]+)\"',open('config/build/config.yaml').read()).group(1))")
-TOK=$(python3 -I -c "print(open('config/build/config.yaml').read().split(chr(10))[1043].split('\"')[1])")
+TOK=$(python3 -I -c "import re;print(re.search(r'^      token: \"([^\"]+)\"',open('config/build/config.yaml').read(),re.M).group(1))")
 PASS=0; FAIL=0
 ck(){ if [ "$1" = "$2" ]; then echo "PASS $3"; PASS=$((PASS+1)); else echo "FAIL $3 got=$1 want=$2"; FAIL=$((FAIL+1)); fi; }
 KT="/opt/kafka/bin/kafka-topics.sh"
@@ -75,6 +75,29 @@ for i in $(seq 1 10); do
   sleep 3
 done
 ck "$HIT" 1 "Tempo 兼容 API 查到真实 marker"
+
+echo "=== 自监控全链路 trace 串联 ==="
+for cm in otel-collector-config otel-controller-config otel-query-api-config otel-writer-config; do
+  ck "$(kubectl get configmap "$cm" -o jsonpath='{.data.config\.yaml}' | grep -c 'propagators: \[tracecontext\]')" 1 "$cm 启用 W3C propagator"
+done
+TID=$(python3 -I -c 'import secrets;print(secrets.token_hex(16))')
+SID=$(python3 -I -c 'import secrets;print(secrets.token_hex(8))')
+ck "$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $KEY" -H "traceparent: 00-$TID-$SID-01" http://split.local/api/v2/observability/traces/services)" 200 "带 traceparent 的走查询桥业务 API 200"
+LINK=0
+for i in $(seq 1 10); do
+  D=$(curl -s -H "X-API-Key: $KEY" "http://collector.local/api/v2/observability/traces/$TID")
+  LINK=$(python3 -I -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: print(0); raise SystemExit
+sp=d.get("spans") or []
+svc={x.get("serviceName") for x in sp}
+print(1 if d.get("traceId")==sys.argv[1] and {"controller","query-api"} <= svc and any(x.get("parentSpanId") for x in sp) else 0)
+' "$TID" <<< "$D")
+  [ "$LINK" = 1 ] && break
+  sleep 3
+done
+ck "$LINK" 1 "一条 trace 串联 controller 与 query-api 且带父子链"
 
 echo "=== WebSocket 反代 ==="
 WST=$(curl -s -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' -d '{"purpose":"arthas_terminal"}' http://split.local/api/v2/auth/ws-token | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("token",""))')

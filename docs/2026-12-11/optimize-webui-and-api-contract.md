@@ -16610,3 +16610,99 @@ Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
   `GROUP BY` 之外的口径仍明确未做；分层拓扑的
   all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本 emptyDir、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十八批：自监控全链路 trace 串联（W3C + 查询桥插桩）
+
+### 起因
+
+上一批之后用户要求分析「这些组件的自监控 trace 有没有串联起来，即全链路
+的 trace 可观测」。真实探针给出的答案是否定的：最近 2h 的 100 条 trace
+跨服务数为 0；注入唯一 `traceparent` 到 `split.local` / `collector.local`
+后新出现的 20 条 controller API trace 全是孤立单 span root；Kafka 两侧
+6 条采样各自是单 span root；`query-api` 与 `console` 的自监控 trace 为 0。
+Grafana `Collector-Traces` 只读代理与 API 结果一致。详见
+`docs/2026-12-21/design-controller-query-layer.md` 的同批追加节。
+
+### 改动
+
+- 5 份配置模板加 `service.telemetry.traces.propagators: [tracecontext]`
+  并重新渲染到 5 个线上 ConfigMap；adminext 的 W3C 注释改成如实说明
+  「由全局 propagator 决定」。
+- `internal/querybridge/bridge.go` 给每次桥 RPC 加 client span、错误状态、
+  响应码以及 `otel.GetTextMapPropagator().Inject`；`Server.Handler()` 用
+  `otelhttp.NewHandler` 提取上下文并生成 query-api server span。
+- `queryapiext` / `queryclientext` 在 `Start` 里注册 collector SDK 的
+  TracerProvider（query-api 无 adminext，queryclient 比 adminext 先启动）。
+- `internal/querybridge/bridge_test.go` 新增 2 个跨进程传播单测；
+  `deploy/components/verify.sh` 把 token 读取从行号改成正则，并新增
+  4 条 propagator + 1 条真实串联检查；`go.mod` 把 `otelhttp` 提升为直接依赖。
+
+### 验证证据
+
+- `/tmp/b177-verify.sh` **9/9**：5 份渲染配置/5 个线上 ConfigMap/all-in-one
+  Pod 运行时配置、4 个带 traceparent 的真实请求、注入 traceID 的
+  `controller SERVER → CLIENT → query-api SERVER` 父子链、Tempo 兼容端点
+  多 resourceSpans、Grafana 只读代理可见、业务 trace 仍是完整单服务
+  父子链、Kafka 两侧孤立 span 如实断言。
+- `/tmp/b177-ui.mjs` **31/31**（真实浏览器 1458 浅/深 + 390 窄屏）：
+  `?traceID=` 深链显示 `8 spans / 3 services`（controller 5、query-api 2、
+  customcol 1），瀑布含 `POST /internal/v1/query` 与跨组件 service，
+  无横向溢出/未捕获异常、真实 API 全 2xx；截图
+  `grafana-shots/b177-guard-stitched.png`。
+- `go test ./...` 45 包全绿（含 2 个新单测）、`go build ./...`、
+  `npm run build`（HTML `6d0fb78e08f07490` 与上批一致）、`npx tsc --noEmit`、
+  `git diff --check`、`src/`+`tests/` 无禁用关键字、静态资源 34/34、
+  `VERIFY_SUMMARY pass=34 fail=0`、干净全量 e2e `315 passed (20.4m)` 零回归。
+
+### 负向验证
+
+精确用 `git show HEAD:<path>` 退回 10 个产品实现文件（5 份模板、
+`bridge.go`、2 个 extension、adminext 注释、`go.mod`），**保留**新单测、
+`verify.sh` 的新检查与全部护栏；重新 `template-render` / `k8s-convert` /
+apply 5 个 ConfigMap / `npm run build` / `make MINIKUBE=1 docker-build` /
+6 个 Deployment 全量 rollout 后：`/tmp/b177-verify.sh` **3/9**
+（propagator 配置、串联链、Tempo/Grafana 多 service 共 6 条转红）、
+`VERIFY_SUMMARY pass=29 fail=5`、真实浏览器 UI 护栏 **0/3**。
+定向 e2e `跨信号下钻：traceID 深链打开 Trace 详情并保留 referer`
+仍 `1 passed`：该用例是确定性 route mock 且本批没有改前端产品代码，
+如实记录而不是把它写成负向证据。恢复 10 个文件并同样严格重建部署后：
+护栏 9/9、verify 34/34、UI 31/31、静态资源 34/34、定向 e2e 1 passed，
+正向 HTML 仍为 `6d0fb78e08f07490`，不伪造前端哈希差异。
+
+### 如实记录的工具自查
+
+- 首个注入探针选了 `/api/v2/apps`，该端点走 controlplane 而非查询桥，
+  只看到 controller SERVER span；改用
+  `/api/v2/observability/traces/services` 等真实桥查询端点后才出现
+  controller CLIENT / query-api SERVER。`verify.sh` 首轮 33/34 正是
+  同一原因，改用桥端点后 34/34，不是放宽断言。
+- 护栏首轮 6/9：两处 `python3 -I - ... <<'PY'` 把 heredoc 当成 stdin，
+  覆盖了 `< file` 重定向，另外 `head -c 2000` 截断 JSON；改成
+  `python3 -I -c '...' < file` 与整文件解析后 9/9。
+- UI 护栏首轮 18/23：读的是护栏轮询时的旧 JSON（6 spans/2 services），
+  页面加载时 ES 已补齐到 8/3；窄屏 `[data-slot="trace-id"]` 隐藏导致
+  `waitFor visible` 超时。改为实时取同一后端 detail 计算期望值、
+  等待手机可见的 `trace-span-filters`、用 `textContent()` 读隐藏 traceID，
+  窄屏只断言可见的 span 数与瀑布行，得到 31/31。
+- 构建期线上 all-in-one 的 `config.yaml` 来自
+  `custom-otlp-collector-cm0` ConfigMap 而非镜像内文件；第一遍只改了
+  4 个角色 ConfigMap 后 Pod 仍是旧配置，补做 `make k8s-convert` +
+  apply 该 ConfigMap 并重启，运行时 grep 才为 1。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档、
+没有重置 Grafana 口令。构建后在 host 与 minikube 两个 docker daemon
+都执行了 `image prune -f` + `builder prune -f`。
+
+### 本批边界（如实记录）
+
+- 打通的是 **HTTP 请求链**（console 透传 → controller → query-api），
+  并且 all-in-one `customcol` 也接受同一个上游 traceparent。业务 trace
+  数据本身、Tempo 兼容查询口径、UI 组件与交互均未改。
+- 官方 `kafkaexporter` 无 Kafka header 传播能力，collector 的
+  `exporter/kafka/traces/traces` 与 writer 的
+  `receiver/kafka/traces/TraceDataReceived` 仍各自是单服务 root span；
+  console 无 SDK 导出器、自定义 processor 与存储 exporter 未插桩。
+  护栏对 Kafka 边界做的是「未伪造串联」的如实断言，不把它写成已解决。

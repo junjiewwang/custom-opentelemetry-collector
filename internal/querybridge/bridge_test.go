@@ -20,6 +20,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"go.opentelemetry.io/collector/custom/extension/observabilitystorageext"
@@ -281,4 +286,83 @@ func TestBridgeAuthKeyExemptsHealth(t *testing.T) {
 	authorized := testClient(ts.URL, "secret")
 	require.NoError(t, authorized.refreshCapabilities(context.Background()))
 	require.True(t, authorized.UsesDottedMetricNames())
+}
+
+// traceFixture mirrors the production setup: core's newTracerProvider publishes
+// the collector SDK's TracerProvider plus the W3C propagator from
+// service.telemetry.traces.propagators before extensions start.
+func traceFixture(t *testing.T) (*tracetest.InMemoryExporter, context.Context, trace.SpanContext) {
+	t.Helper()
+	oldTP, oldProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() {
+		otel.SetTracerProvider(oldTP)
+		otel.SetTextMapPropagator(oldProp)
+		_ = tp.Shutdown(context.Background())
+	})
+	ctx, root := tp.Tracer("ingress").Start(context.Background(), "ingress")
+	return exp, ctx, root.SpanContext()
+}
+
+func TestBridgeStitchesClientAndServerSpans(t *testing.T) {
+	exp, ctx, root := traceFixture(t)
+	_, reader, ts := testServer(t, "")
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	require.NoError(t, c.refreshCapabilities(ctx))
+	_, err := c.ListMetricNames(ctx, observabilitystorageext.TimeRange{End: time.Now()})
+	require.NoError(t, err)
+	require.Equal(t, 1, reader.calls)
+
+	spans := exp.GetSpans()
+	require.GreaterOrEqual(t, len(spans), 3)
+	for _, sp := range spans {
+		require.Equal(t, root.TraceID(), sp.SpanContext.TraceID(), "span %s must stay in the caller's trace", sp.Name)
+	}
+	var client, server, capabilities *tracetest.SpanStub
+	for i := range spans {
+		sp := &spans[i]
+		switch {
+		case sp.Name == "POST "+QueryPath && sp.SpanKind == trace.SpanKindClient:
+			client = sp
+		case sp.Name == "POST "+QueryPath && sp.SpanKind == trace.SpanKindServer:
+			server = sp
+		case sp.Name == "GET "+CapabilitiesPath && sp.SpanKind == trace.SpanKindServer:
+			capabilities = sp
+		}
+	}
+	require.NotNil(t, client, "bridge RPC must emit a controller client span")
+	require.NotNil(t, server, "otelhttp must emit a query-api server span")
+	require.NotNil(t, capabilities, "capabilities handshake must emit a server span")
+	require.Equal(t, root.SpanID(), client.Parent.SpanID(), "client span is a child of the extracted ingress span")
+	require.Equal(t, client.SpanContext.SpanID(), server.Parent.SpanID(), "server span is a child of the client span")
+	require.Equal(t, root.SpanID(), capabilities.Parent.SpanID(), "capabilities also carries the injected context")
+}
+
+func TestBridgeInjectionFollowsConfiguredPropagator(t *testing.T) {
+	_, ctx, root := traceFixture(t)
+	var got string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("traceparent")
+		_, _ = w.Write([]byte(`{"result":[]}`))
+	}))
+	defer ts.Close()
+	c := testClient(ts.URL, "")
+	call := func() error {
+		return c.call(ctx, "metric", "ListMetricNames", nil, observabilitystorageext.TimeRange{End: time.Now()})
+	}
+
+	// core's default empty propagator: contract stays unchanged, no header.
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	require.NoError(t, call())
+	require.Empty(t, got)
+
+	// With tracecontext configured the outgoing request carries the same trace.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	require.NoError(t, call())
+	require.Contains(t, got, root.TraceID().String())
+	require.Contains(t, got, "-01")
 }
