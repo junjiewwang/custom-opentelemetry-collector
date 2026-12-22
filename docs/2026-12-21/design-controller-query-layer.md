@@ -408,3 +408,14 @@ Timeline / Graph / Statistics：24/24，Graph 正确显示
 并新增确定性 e2e 用例固化该口径（浅/深 × 390/1600）。
 产品代码未改，Kafka 遥测写链边界不变。
 新增用例后干净全量 e2e `316 passed (20.2m)` 零回归。
+
+### 追加复验：运行日志噪声归因（继续严苛）
+
+用户贴出的 `WebSocket missing method parameter` warn 已归因：
+`deploy/components/verify.sh` 的裸 Upgrade 探针先拿到 101、
+再由 `arthastunnelext` 按缺 `method` 关闭（close 2000），
+时间戳与探针运行一一对应；真实终端带 `method=connectArthas`
+时日志是 `WebSocket connection established`。审计 6 个组件
+近 3h 告警后，ES 映射冲突 314 次全部 `dropped_items: 0`
+（159 批 item 级修复生效），其余为客户端断开/外部依赖既有噪声。
+只在探针前补注释说明预期噪声，产品行为未改。

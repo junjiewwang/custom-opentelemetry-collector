@@ -16788,3 +16788,35 @@ apply 5 个 ConfigMap / `npm run build` / `make MINIKUBE=1 docker-build` /
 - 新增用例后的干净全量 e2e `316 passed (20.2m)` 零回归；
   `npx tsc --noEmit`、`npm run build`（HTML `6d0fb78e08f07490`）、
   静态资源 34/34、`git diff --check` 与真实浏览器探针 24/24 全绿。
+
+### 第一百六十八批追加复验三：运行日志噪声归因与护栏稳定性
+
+起因：用户贴出 controller 多次 `WebSocket missing method parameter`
+warn，问「这是什么问题」。按代码 + 真实日志逐项归因，没有改服务端：
+
+- `deploy/components/verify.sh` 的 WebSocket 反代探针故意只带
+  `token` 做 Upgrade 握手；`arthastunnelext/arthasuri_compat.go:432`
+  是**先 Upgrade（101）再检查 method**，缺失时 warn + close 2000
+  "missing method"。7 条 warn 时间戳与 verify.sh 运行日志毫秒级
+  一一对应（11:48:21 / 12:16:26 / 12:19:27 / 12:21:28 /
+  12:25:00 / 12:28:16 / 13:44:59），`10.244.15.178` 是 console Pod，
+  XFF `192.168.58.1, 10.244.12.207` 是 minikube 宿主 + Ingress Pod；
+  同窗口 `WebSocket connection established` 计数为 0。
+  对照握手（带 `method=connectArthas&id=...`，与
+  `TerminalPanel.tsx:365-372` 一致）返回 101 且日志为
+  "WebSocket connection established"，不产生该 warn。
+  `token=<redacted>` 是 `sanitizeRequestURIForLog` 正常脱敏。
+- 顺带审计 6 个 Deployment 近 3h 的 warn/error：all-in-one 有
+  314 组 ES `mapper_parsing_exception` 修复日志，全部
+  `repaired_items: 1 / dropped_items: 0`，即 159 批已落地的
+  item 级修复正常工作、没有丢文档；3 条 `Failed to encode JSON
+  response ... broken pipe` 是客户端提前断开；3 条 controlplane
+  启动时外部配置 403 属既有外部依赖问题；其余组件无 error。
+- 因此只在 `verify.sh` 探针前补一段解释性注释（不改行为），
+  避免以后把预期噪声误判为鉴权/连接故障；服务端保留对真正
+  畸形客户端的 warn 是合理的。
+- 工具自查：本轮护栏曾 8/9，唯一失败是 Tempo 兼容端点检查
+  在 admin detail 刚达标时立即取一次，resourceSpans 尚未全部
+  可见；改成与 Grafana 检查同样的 10×3s 轮询、断言不变，
+  连跑 3 次均 9/9。`VERIFY_SUMMARY 36/36`、UI 31/31、
+  `bash -n`、`git diff --check` 全绿。

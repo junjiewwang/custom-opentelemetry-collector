@@ -135,6 +135,11 @@ done
 ck "$IHIT" 1 "业务 span 与 collector ingest span 同一 trace，业务 spanId/parent 不变"
 
 echo "=== WebSocket 反代 ==="
+# 只验证 console→controller 的 Upgrade 101，不发完整终端协议参数：
+# 不带 method 的握手会由 arthas_tunnel 在 Upgrade 成功后先打
+# "WebSocket missing method parameter" warn、再以 close 2000 关闭。
+# 这是本探针的预期噪声，不是鉴权/连接故障；真实终端会带
+# method=connectArthas&id=...，日志是 "WebSocket connection established"。
 WST=$(curl -s -X POST -H "X-API-Key: $KEY" -H 'Content-Type: application/json' -d '{"purpose":"arthas_terminal"}' http://split.local/api/v2/auth/ws-token | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("token",""))')
 WS=$(curl -s -o /dev/null -w '%{http_code}' --include --max-time 8 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://split.local/api/v2/arthas/ws?token=$WST")
 ck "$WS" 101 "console 反代 WebSocket 101"
