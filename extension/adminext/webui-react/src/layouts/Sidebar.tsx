@@ -163,7 +163,7 @@ export default function Sidebar() {
                 </div>
                 <button
                   onClick={toggleTheme}
-                  className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-400 transition-colors"
+                  className="flex min-h-[28px] items-center gap-1.5 rounded-md px-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                   title={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
                   aria-label="Toggle theme"
                 >
@@ -172,7 +172,7 @@ export default function Sidebar() {
                 </button>
                 <button
                   onClick={logout}
-                  className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-400 transition-colors"
+                  className="flex min-h-[28px] items-center gap-1.5 rounded-md px-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                   title="Logout"
                 >
                   <i className="fas fa-sign-out-alt" />

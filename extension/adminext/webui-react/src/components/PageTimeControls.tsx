@@ -46,17 +46,17 @@ export function PageTimeControls({
         role="group" aria-label="时间范围平移与缩放" data-slot="page-time-nav">
         <button type="button" data-slot="page-time-back" onClick={() => onChange(shiftTimeRange(value, -1))}
           title="时间范围后退半窗" aria-label="时间范围后退半窗"
-          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          className={`min-w-[28px] rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
           <i aria-hidden="true" className="fas fa-chevron-left text-[10px]" />
         </button>
         <button type="button" data-slot="page-time-forward" onClick={() => onChange(shiftTimeRange(value, 1))}
           title="时间范围前进半窗" aria-label="时间范围前进半窗"
-          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          className={`min-w-[28px] rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
           <i aria-hidden="true" className="fas fa-chevron-right text-[10px]" />
         </button>
         <button type="button" data-slot="page-time-zoom" onClick={() => onChange(zoomOutTimeRange(value))}
           title="时间范围放大一倍" aria-label="时间范围放大一倍"
-          className={`rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
+          className={`min-w-[28px] rounded-md px-2 py-1.5 text-xs text-ink-soft hover:bg-line-strong ${RING}`}>
           <i aria-hidden="true" className="fas fa-search-minus text-[10px]" />
         </button>
       </div>

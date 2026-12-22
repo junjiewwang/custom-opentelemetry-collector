@@ -2529,8 +2529,7 @@ test('Metrics 交互体验：后退前进还原、焦点不被遮挡与反馈语
   await expect(page.locator('span.rounded-full.border').filter({ hasText: label })).toBeVisible();
   // 页内点击目标不小于 24px
   const tiny = await page.evaluate(() => [...document.querySelectorAll('button,select,input')]
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24 &&
-      !['Toggle theme','Logout'].includes((e.getAttribute('aria-label')||e.textContent?.trim()||'')); })
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24; })
     .map(e => (e.getAttribute('data-slot') || e.textContent?.trim()).slice(0, 30)));
   expect(tiny).toEqual([]);
 });
@@ -2596,8 +2595,7 @@ test('Logs 生效条件与结果行：草稿不冒充条件、键盘展开与反
   await expect(row).toHaveAttribute('aria-expanded', 'true');
   // 页内点击目标不小于 24px
   const tiny = await page.evaluate(() => [...document.querySelectorAll('button,input,select')]
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24 &&
-      !['Dark','Logout'].includes(e.textContent?.trim() || ''); })
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 24; })
     .map(e => e.getAttribute('data-slot') || e.textContent?.trim()));
   expect(tiny).toEqual([]);
 });
@@ -14555,4 +14553,79 @@ test('ctrl+k 命令面板检索、键盘导航与跨页动作', async ({ page })
       await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
     }
   }
+});
+
+/**
+ * 第一百六十五批：Metrics Query 页的多视口交互/布局审计（不新增功能）。
+ * 真实浏览器逐视口量点击目标、横向溢出、对比度、浮层几何与长表达式截断；
+ * 覆盖上两批新增的 Query history 抽屉与 ctrl+k 命令面板，以及 125% 缩放。
+ */
+test('Metrics Query 多视口点击目标、对比度与浮层几何审计', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const AUDIT = () => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element): number[] => { let n: Element | null = e;
+      while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+      return [255, 255, 255]; };
+    const r = document.querySelector('[data-slot="command-palette"],[data-slot="query-history-dialog"]')?.getBoundingClientRect();
+    return {
+      sw: document.documentElement.scrollWidth, iw: innerWidth,
+      tiny: [...document.querySelectorAll('button,select,input')]
+        .filter(e => { const q = e.getBoundingClientRect(); return q.width > 0 && q.height > 0 && (q.height < 24 || q.width < 24); })
+        .map(e => e.getAttribute('data-slot') || e.getAttribute('aria-label') || e.textContent?.trim().slice(0, 20)),
+      dialog: r ? { x: r.x, w: r.width, bottom: r.bottom, vh: innerHeight } : null,
+      footer: (() => { const f = document.querySelector('[data-slot="command-palette-footer"],[data-slot="query-history-clear"]');
+        return f ? Math.round(f.getBoundingClientRect().bottom) : null; })(),
+    };
+  };
+  const audit = async (tag: string, width: number) => {
+    const s = await page.evaluate(AUDIT);
+    expect(s.tiny, `${tag} 点击目标 ≥24px`).toEqual([]);
+    expect(s.sw, `${tag} 无横向溢出`).toBeLessThanOrEqual(width + 2);
+    expect(await page.evaluate(STATE_CONTRAST), `${tag} 可见文本达 AA`).toEqual([]);
+    if (s.dialog) {
+      expect(s.dialog.x).toBeGreaterThanOrEqual(0);
+      expect(s.dialog.w).toBeLessThanOrEqual(width + 2);
+      expect(s.dialog.bottom).toBeLessThanOrEqual(s.dialog.vh + 2);
+      expect(s.footer).toBeLessThanOrEqual(s.dialog.vh + 2);
+    }
+  };
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const [width, height, zoom] of [[390, 844, 1], [1280, 720, 1], [1600, 1000, 1], [1280, 720, 1.25]]) {
+      const tag = `dark=${dark} ${width}x${height} zoom=${zoom}`;
+      await page.setViewportSize({ width, height });
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines');
+      await expect(page.locator('[data-slot="query-history-toggle"]')).toBeVisible({ timeout: 15_000 });
+      if (zoom !== 1) await page.evaluate(z => { document.documentElement.style.zoom = String(z); }, zoom);
+      await audit(`${tag} base`, width);
+      // 侧栏页脚两个既有小按钮不再需要测试豁免
+      const themeBtn = page.getByRole('button', { name: 'Toggle theme' }).first();
+      const box = await themeBtn.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(24);
+
+      await page.locator('input[aria-label="指标名称"]').fill('http_server_request_duration_seconds_bucket_with_a_very_long_label_name_for_truncation');
+      await page.locator('[data-slot="metric-query-bar"] button').filter({ hasText: 'Run Query' }).first().click();
+      await page.locator('[data-slot="query-history-toggle"]').click();
+      const code = page.locator('[data-slot="query-history-item"] code').first();
+      await expect(code).toBeVisible();
+      expect(await code.evaluate(e => e.scrollWidth > e.clientWidth && !!e.getAttribute('title'))).toBe(true);
+      await audit(`${tag} history`, width);
+      await page.locator('[data-slot="query-history-dialog"] button[aria-label="Close"]').click();
+
+      await page.keyboard.press('Control+k');
+      await expect(page.locator('[data-slot="command-palette"]')).toBeVisible();
+      await audit(`${tag} palette`, width);
+      await page.keyboard.press('Escape');
+    }
+  }
+  expect(errors).toEqual([]);
 });

@@ -16297,3 +16297,108 @@ Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
   all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本 emptyDir、
   `scripts/verify/compose.yaml` 缺失仍是架构遗留项；WebUI 侧
   `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做。
+
+## 第一百六十五批：Metrics Query 页逐视口交互/布局打磨（不堆功能）
+
+### 起因
+
+连续四批补齐 Span Filters、Query history、ctrl+k 命令面板与分层持久化后，
+按「一个页面精细分析打磨，关注布局、样式、交互」的口径，对新增控件最集中的
+**Metrics Query 页**做一次逐视口审计，而不是继续堆功能。
+`/tmp/b173-audit.mjs` 在真实 `collector.local` 上跑
+8 组视口/主题/缩放（1600×1000 深浅、1280×720 矮屏、1024×768 深色、
+768×1024、390×844 深浅、1280×720 + 125% zoom）×
+3 种状态（基础页 / Query history 抽屉 / ctrl+k 浮层），量
+`scrollWidth`、右侧裁切、可见文本对比度、交互目标尺寸、浮层几何与页脚可达性。
+审计发现 3 个真实缺陷：
+
+- 侧栏页脚 `Toggle theme` / `Logout` 只有 16px 高；既有两处用例甚至写了
+  `!['Toggle theme','Logout']` / `!['Dark','Logout']` 的 ≥24px 豁免。
+- 页头 `时间范围后退半窗` / `前进半窗` 只有 22px 宽。
+- `command-palette-input` 只有 20px 高；125% zoom 下浮层
+  `max-h-[min(70vh,560px)]` 列表 + `pt-[10vh]` 顶距使浮层底边到 846px
+  （视口 720px），键盘提示页脚不可达。
+
+### 改动
+
+- `Sidebar.tsx`：两个页脚按钮加 `min-h-[28px]`、内边距、圆角、
+  `hover:bg-gray-800` 与 `focus-visible:ring-primary-500`；
+  `PageTimeControls.tsx`：时间平移/缩放三个按钮 `min-w-[28px]`。
+- `CommandPalette.tsx`：输入框 `min-h-[28px]`；浮层改为
+  `flex flex-col max-h-[68vh]`，列表 `min-h-0 flex-1 overflow-y-auto`，
+  让 header/list/footer 作为一个整体受视口约束、列表自己滚动。
+- 删除两处既有 ≥24px 用例的豁免（**收紧**而非放宽口径）。
+  新增 `tests/verify.spec.ts` 定向用例，覆盖深浅色 ×
+  390/1280×720/1600/1280×720@125% zoom，断言无小点击目标、
+  无横向溢出、`STATE_CONTRAST` 为空、两个浮层的几何与页脚可达、
+  长历史表达式 `truncate` + `title`、无 pageerror。
+- 新增真实浏览器护栏 `/tmp/b173-verify.mjs`：8 组配置 × 3 状态，
+  同时断言抽屉/浮层几何、长表达式截断、真实 API 全 2xx 与 AA 对比度。
+
+### 验证证据
+
+- 干净全量 e2e **`313 passed (19.6m)`**，零回归；护栏 **152/152**；
+  定向 e2e `1 passed`。
+  8 组配置在 3 种状态下均无横向溢出、无右侧裁切、无低对比可见文本、
+  无 <24px 交互目标、无未捕获异常，真实 `/api/v2/*` 全 2xx。
+- 逐张目视复核 `grafana-shots/b173-audit-*` 截图：
+  125% zoom 下浮层底边回到视口内、页脚可见、列表自然滚动；
+  长表达式在历史行里截断且保留 `title`；深浅色语义令牌一致。
+- 正向 HTML `60b805cd97924609`（两个 Ingress 一致）；
+  `/tmp/b168-assets.sh` **34/34**：16 个 `dist/assets` 在两个 host 上
+  sha256 全等；主 CSS `index-CGc4wU04.css` `6dc83e13…`、
+  入口 `index-Crzkzj5z.js` `4c09976d…`、
+  lazy `MetricsPage-orbtA-3K.js` `3ccc1d3e…`。
+- `npm run build`（`✓ built`）、`npx tsc --noEmit`、
+  `go test ./...`、`go build ./...`、`git diff --check`、
+  禁用前端关键字 0 命中、`VERIFY_SUMMARY pass=28 fail=0`。
+- 严格构建/部署：本批 5 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；6 个 Deployment
+  `rollout restart` + `rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b173-negative.sh` 精确 `git show HEAD:<path>` 退回 3 个已跟踪产品文件
+（`Sidebar.tsx` / `PageTimeControls.tsx` / `CommandPalette.tsx`），
+保留新增用例与护栏，严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `9a4ff42955409b7b`（即 163 批产物），与本批正向
+  `60b805cd97924609` 不同。
+- 护栏 **126/152（26 FAIL，完整 SUMMARY）**：全部 24 个状态的
+  点击目标断言重现 16/20/22px 的小控件，125% zoom 的浮层几何
+  与页脚可达断言也变红。
+- 定向 e2e **1 failed**（`点击目标 ≥24px` 不成立）。
+- `/tmp/b173-restore.sh` 恢复后严格重建/重部署：正向 HTML 回到
+  `60b805cd97924609`、护栏 152/152、资源 34/34、分层 verify 28/28、
+  定向 1 passed，并跑出干净全量 e2e `313 passed`。
+
+### 如实记录的工具自查
+
+- 审计脚本首轮把「左侧负坐标的 off-canvas 侧栏」算成裁切（768/390 视口）。
+  那是移动端抽屉刻意的 `-translate-x-full`，不是布局缺陷；
+  护栏改为只判右侧越界（并排除可横向滚动祖先）后不再误报。
+- 首轮护栏 129/152 暴露上述问题；第一次只把浮层改成
+  `max-h-[84vh]`，125% zoom 仍报 `h=756, bottom=846 > 720`：
+  CSS zoom 会把 `vh` 换算后的像素再放大，顶距 `pt-[10vh]` 也要一起算。
+  按 `(68vh + 10vh) × 1.25 ≤ 720` 定为 `68vh` 后才 152/152。
+- 定向用例与护栏都未给侧栏页脚留任何豁免；既有两处用例的豁免同步删除，
+  属于收紧既有口径，不是为了让新用例通过而放宽。
+- `tiny` 审计把 off-canvas 抽屉里的控件也算进去，因此移动端抽屉中的
+  小控件同样受 ≥24px 约束，没有用「在屏幕外」当借口跳过。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 本批只做单页交互/布局打磨，不新增功能、不新增后端接口、不改
+  Query history / 命令面板的行为语义；≥24px 契约覆盖审计过的
+  Metrics Query 页三种状态与 8 组视口/缩放，其它页面尚未逐视口全量审计。
+- `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
+  分层拓扑的 all-in-one 与 query-api 双 scheduler 属主、
+  Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。

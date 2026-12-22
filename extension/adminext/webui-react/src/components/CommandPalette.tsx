@@ -158,7 +158,7 @@ export default function CommandPalette() {
       <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" aria-hidden="true" />
       <div role="dialog" aria-modal="true" aria-label="Command palette"
         data-slot="command-palette" onClick={e => e.stopPropagation()}
-        className="relative w-full max-w-[min(92vw,1100px)] overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
+        className="relative flex max-h-[68vh] w-full max-w-[min(92vw,1100px)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <i aria-hidden="true" className="fas fa-search text-sm text-ink-muted" />
           <input ref={inputRef} type="text" value={query} onChange={e => { setQuery(e.target.value); setActive(0); }}
@@ -166,12 +166,12 @@ export default function CommandPalette() {
             aria-activedescendant={activeId ? `command-palette-option-${activeId}` : undefined}
             aria-label="Search or jump to..." placeholder="Search or jump to..." autoComplete="off" spellCheck={false}
             data-slot="command-palette-input"
-            className={`min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted ${RING}`} />
+            className={`min-h-[28px] min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted ${RING}`} />
           <kbd className="hidden rounded border border-line bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted sm:inline">esc</kbd>
         </div>
         <div id="command-palette-listbox" role="listbox" aria-label="Commands"
           data-slot="command-palette-listbox" data-count={flat.length}
-          className="max-h-[min(70vh,560px)] overflow-y-auto py-2">
+          className="min-h-0 flex-1 overflow-y-auto py-2">
           {flat.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-ink-muted" role="status"
               data-slot="command-palette-empty">No commands found</p>
