@@ -16402,3 +16402,103 @@ Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
 - `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
   分层拓扑的 all-in-one 与 query-api 双 scheduler 属主、
   Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十六批：Trace 详情页逐视口交互/布局打磨
+
+### 起因
+
+上批对 Metrics Query 页做了逐视口审计，本批按同一「单页精细打磨」口径审计
+交互最密集的 **Trace 详情抽屉**（含 161 批的 Span Filters）。
+`/tmp/b174-audit.mjs` 在真实 `collector.local` 上跑 8 组视口/主题/缩放
+（1600×1000 深浅、1280×720 矮屏、1024×768 深色、768×1024、
+390×844 深浅、1280×720 + 125% zoom）× 4 种状态
+（折叠 / 展开过滤 / 已选 service / Statistics 页签），使用真实 trace
+`63e038575a7a9c6471b531f0af899c94`（4 spans）。量出 4 个真实缺陷：
+
+- `复制 Trace ID` 按钮 27×20；span 行 `Collapse span children` 20×20；
+  `Show matches only` 原生 checkbox 13×13 且包裹 label 仅 17px 高。
+- 平板宽度（768/1024）头部在 `sm:`（640px）就切回横向排布，
+  右上角操作区占去 ~420px：768px 时 h3 被压到 154×84，
+  服务名截成 `springboot-j...`、`/` 单独占一行，
+  `2 error spans` 徽标还压到视图页签上（截图
+  `grafana-shots/b174-audit-filters-768-tablet.png`）。
+
+### 改动
+
+- `TraceDetail.tsx`：`trace-id-copy` 按钮 `min-h-[28px] min-w-[28px]`；
+  折叠按钮与占位 `w-5 h-5` → `w-6 h-6`；`Show matches only` 的
+  label `min-h-[28px]`、checkbox `h-4 w-4`，让点击目标由可点 label 提供。
+- 头部布局断点 `sm:` → `xl:`（1280px）：窄于 1280 一律纵向堆叠，
+  标题两行完整、徽标与操作区各自成行；1280 及以上维持原来的单行
+  标题 + 右侧操作区（逐张截图核对不变）。
+- 新增真实浏览器护栏 `/tmp/b174-verify.mjs`（8 组 × 4 状态，
+  **256/256**）与 `tests/verify.spec.ts` 定向用例，断言
+  ≥24px 点击目标、无横向溢出、`STATE_CONTRAST`、窄屏标题几何、
+  过滤面板边界、鸟瞰图细条键盘可达、真实 API 2xx 与无 pageerror。
+  不新增功能、不新增后端接口。
+
+### 验证证据
+
+- 干净全量 e2e **`314 passed (19.9m)`**，零回归；护栏 **256/256**；
+  定向 e2e `1 passed`。
+  逐张目视复核 `grafana-shots/b174-guard-filters-*`：
+  768px 下标题恢复 `springboot-jdk8u202-otel-demo` 与
+  `GET /es/items/{id}` 两行、错误徽标不再压页签，过滤区 2 列、
+  行内尺寸、深浅色语义令牌一致。
+- 正向 HTML `a8dcbf576a5d8912`（两个 Ingress 一致）；
+  `/tmp/b168-assets.sh` **34/34**：16 个 `dist/assets` 在两个 host 上
+  sha256 全等；主 CSS `index-CGTaC08M.css` `85b1a122…`、
+  入口 `index-DQvlWeIB.js` `6356444e…`、
+  lazy `TracesPage-D92YaVZg.js` `91412ec2…`。
+- `npm run build`（`✓ built`）、`npx tsc --noEmit`、
+  `go test ./...`、`go build ./...`、`git diff --check`、
+  禁用前端关键字 0 命中、`VERIFY_SUMMARY pass=28 fail=0`。
+- 严格构建/部署：本批 3 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；6 个 Deployment
+  `rollout restart` + `rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b174-negative.sh` 精确 `git show HEAD:extension/adminext/webui-react/src/components/TraceDetail.tsx`
+退回产品文件，保留新增用例与护栏，严格 `npm run build` + 镜像构建 + 重部署：
+
+- 扰动版正向 HTML `60b805cd97924609`（即 165 批产物），与本批正向
+  `a8dcbf576a5d8912` 不同。
+- 护栏 **225/256（31 FAIL，完整 SUMMARY）**：20/13/17px 的小控件与
+  768/1024 的窄标题几何断言全部变红。
+- 定向 e2e **1 failed**（`点击目标 ≥24px` 不成立）。
+- `/tmp/b174-restore.sh` 恢复后严格重建/重部署：正向 HTML 回到
+  `a8dcbf576a5d8912`、护栏 256/256、资源 34/34、分层 verify 28/28、
+  定向 1 passed，并跑出干净全量 e2e `314 passed`。
+
+### 如实记录的工具自查
+
+- 审计首轮也报 `trace-minimap-bar` 6px 的细条。它是 28px 高鸟瞰图里
+  按 4 个 depth 行叠放的密集时间轴标记，放大到 24px 会让条带互相遮挡、
+  还要把鸟瞰图抬高近百像素（161 批曾为列表高度 0.5px 折腾）。
+  因此**显式豁免**该 `data-slot`，但护栏额外断言它们仍是带
+  `title` 与 `focus-visible:ring` 的 `<button>`，键盘/读屏可达；
+  这不是把所有小鸟瞰条当不存在。
+- 原生 checkbox 的尺寸按「可点 label 的矩形」计算（WCAG 的有效目标），
+  并把 label 真的加高到 28px，不是只改测量口径。
+- 1280×720 + 125% zoom 下虚拟列表滚动区只剩 132px、展开过滤时
+  首屏渲染 0 行：这是密集缩放下的已知视口边界，护栏只断言
+  无溢出/无低对比/浮层几何与 API 成功，不假装首屏一定有行。
+- 左侧负坐标的 off-canvas 侧栏仍按上批口径排除在右侧裁切之外。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- 本批只做单页交互/布局打磨，不改 Span Filters 的匹配语义、
+  不新增功能或接口；≥24px 契约覆盖审计过的 Trace 详情 4 种状态与
+  8 组视口/缩放，其它页面尚未逐视口全量审计。
+- `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
+  分层拓扑的 all-in-one 与 query-api 双 scheduler 属主、
+  Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。

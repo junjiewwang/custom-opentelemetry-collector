@@ -361,17 +361,17 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
     <div className="h-full flex flex-col bg-canvas text-ink">
       {/* 顶部摘要 + 操作 */}
       <div className="flex-shrink-0 border-b border-line bg-surface/95 backdrop-blur-sm shadow-sm">
-        <div className="px-5 lg:px-6 pt-5 pb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <div className="min-w-0 w-full max-h-[160px] overflow-y-auto pr-1 sm:w-auto sm:flex-1">
+        <div className="px-5 lg:px-6 pt-5 pb-4 flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-start xl:justify-between">
+          <div className="min-w-0 w-full max-h-[160px] overflow-y-auto pr-1 xl:w-auto xl:flex-1">
             <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
               <i className="fas fa-wave-square text-primary-500" />
               Trace Detail
             </div>
             <div className="mt-2 flex items-center gap-2 flex-wrap min-w-0">
               <h3 className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 text-lg lg:text-xl font-semibold text-ink">
-                <span className="min-w-0 max-w-full basis-full truncate sm:basis-auto" title={rootServiceName}>{rootServiceName}</span>
-                <span className="hidden flex-shrink-0 text-ink-muted sm:inline">/</span>
-                <span className="min-w-0 max-w-full basis-full truncate text-ink-soft sm:basis-auto" title={rootOperationName}>{rootOperationName}</span>
+                <span className="min-w-0 max-w-full basis-full truncate xl:basis-auto" title={rootServiceName}>{rootServiceName}</span>
+                <span className="hidden flex-shrink-0 text-ink-muted xl:inline">/</span>
+                <span className="min-w-0 max-w-full basis-full truncate text-ink-soft xl:basis-auto" title={rootOperationName}>{rootOperationName}</span>
               </h3>
               <span className="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-700">
                 {formatDuration(traceDurationNano)}
@@ -406,7 +406,7 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
               <button type="button" data-slot="trace-id-copy"
                 aria-label={`复制 Trace ID ${trace.traceId}`} title="复制 Trace ID"
                 onClick={() => void copyText(trace.traceId)}
-                className="inline-flex shrink-0 items-center rounded-lg border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                className="inline-flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-lg border border-line bg-canvas px-2 py-1 text-[11px] text-ink-soft hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                 <i aria-hidden="true" className="fas fa-copy text-[10px]" />
               </button>
               <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-canvas px-2 py-1">
@@ -665,9 +665,10 @@ export default function TraceDetail({ trace, onClose, layout = 'side', onLayoutC
                   className="rounded-md border border-line bg-canvas px-2 py-1.5 text-[11px] text-ink-soft hover:bg-line disabled:opacity-40">
                   Clear
                 </button>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+                <label className="inline-flex min-h-[28px] items-center gap-1.5 pr-1 text-[11px] text-ink-muted">
                   <input type="checkbox" checked={matchesOnly} data-slot="span-filter-matches-only"
                     aria-label="Show matches only switch"
+                    className="h-4 w-4"
                     onChange={e => { setMatchesOnly(e.target.checked); setCurrentMatchIndex(0); }} />
                   Show matches only
                 </label>
@@ -882,13 +883,13 @@ function VirtualSpanRow({
                 e.stopPropagation();
                 onToggleCollapse(span.spanId);
               }}
-              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-ink-muted hover:text-ink-soft hover:bg-canvas flex-shrink-0 transition"
+              className="w-6 h-6 rounded-md inline-flex items-center justify-center text-ink-muted hover:text-ink-soft hover:bg-canvas flex-shrink-0 transition"
               aria-label={isCollapsed ? 'Expand span children' : 'Collapse span children'}
             >
               <i className={`fas fa-chevron-${isCollapsed ? 'right' : 'down'} text-[10px]`} />
             </button>
           ) : (
-            <span className="w-5 h-5 flex-shrink-0" />
+            <span className="w-6 h-6 flex-shrink-0" />
           )}
           <span
             className="w-2.5 h-2.5 rounded-full flex-shrink-0 shadow-[0_0_0_2px_rgba(255,255,255,0.9)]"

@@ -14629,3 +14629,66 @@ test('Metrics Query 多视口点击目标、对比度与浮层几何审计', asy
   }
   expect(errors).toEqual([]);
 });
+
+/**
+ * 第一百六十六批：Trace 详情的多视口交互/布局打磨（不新增功能）。
+ * 真实浏览器审计 Span Filters 抽屉在 390/768/1024/1280/1600 与 125% zoom 下
+ * 的点击目标、对比度、标题几何与面板边界；鸟瞰图细条是密集时间轴上的
+ * 键盘可达标记（title + focus ring），单独豁免尺寸，其余控件一律 ≥24px。
+ */
+test('Trace 详情多视口点击目标、标题几何与过滤面板审计', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const TRACE = '63e038575a7a9c6471b531f0af899c94';
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const AUDIT = () => {
+    const parse = (c: string) => { const m = c.match(/[\d.]+/g); return m ? [+m[0]!, +m[1]!, +m[2]!] : null; };
+    const lum = (c: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const bg = (e: Element): number[] => { let n: Element | null = e;
+      while (n) { const raw = getComputedStyle(n).backgroundColor, c = parse(raw);
+        if (c && !/rgba?\([^)]*,\s*0\)|transparent/.test(raw)) return c; n = n.parentElement; }
+      return [255, 255, 255]; };
+    const h3 = document.querySelector('[role="dialog"] h3')?.getBoundingClientRect();
+    const panel = document.querySelector('[data-slot="trace-span-filters-panel"]')?.getBoundingClientRect();
+    return {
+      sw: document.documentElement.scrollWidth, iw: innerWidth,
+      tiny: [...document.querySelectorAll('button,select,input[type="checkbox"],input[type="text"],input[type="number"]')]
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.getAttribute('data-slot') !== 'trace-minimap-bar'; })
+        .map(e => { const q = (e.tagName === 'INPUT' && (e as HTMLInputElement).type === 'checkbox' && e.closest('label')) || e;
+          const r = q.getBoundingClientRect();
+          return { h: Math.round(r.height), w: Math.round(r.width), t: e.getAttribute('data-slot') || e.getAttribute('aria-label') || '' }; })
+        .filter(x => x.h < 24 || x.w < 24),
+      h3: h3 ? { w: Math.round(h3.width), h: Math.round(h3.height) } : null,
+      panel: panel ? { x: Math.round(panel.x), right: Math.round(panel.right) } : null,
+      minimapKeyboard: [...document.querySelectorAll('[data-slot="trace-minimap-bar"]')]
+        .every(e => e.tagName === 'BUTTON' && !!e.getAttribute('title') && /focus-visible:ring/.test(e.className)),
+    };
+  };
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const [width, height, zoom] of [[390, 844, 1], [768, 1024, 1], [1024, 768, 1], [1280, 720, 1.25], [1600, 1000, 1]]) {
+      const tag = `dark=${dark} ${width}x${height} zoom=${zoom}`;
+      await page.setViewportSize({ width, height });
+      await page.goto(`/ui/traces?traceID=${TRACE}`);
+      await expect(page.locator('[data-slot="trace-span-filters-toggle"]')).toBeVisible({ timeout: 15_000 });
+      if (zoom !== 1) await page.evaluate(z => { document.documentElement.style.zoom = String(z); }, zoom);
+      let s = await page.evaluate(AUDIT);
+      expect(s.tiny, `${tag} 点击目标 ≥24px`).toEqual([]);
+      expect(s.sw, `${tag} 无横向溢出`).toBeLessThanOrEqual(width + 2);
+      expect(await page.evaluate(STATE_CONTRAST), `${tag} 可见文本达 AA`).toEqual([]);
+      expect(s.minimapKeyboard, `${tag} 鸟瞰图细条键盘可达`).toBe(true);
+      if (width < 1280) expect(s.h3 && s.h3.w >= 250 && s.h3.h <= 60, `${tag} 窄屏标题不被挤窄`).toBe(true);
+      await page.locator('[data-slot="trace-span-filters-toggle"]').click();
+      await expect(page.locator('[data-slot="trace-span-filters-panel"]')).toBeVisible();
+      s = await page.evaluate(AUDIT);
+      expect(s.tiny, `${tag} 展开态点击目标 ≥24px`).toEqual([]);
+      expect(s.panel && s.panel.x >= 0 && s.panel.right <= width + 2, `${tag} 过滤面板不越界`).toBe(true);
+      expect(await page.evaluate(STATE_CONTRAST), `${tag} 展开态可见文本达 AA`).toEqual([]);
+    }
+  }
+  expect(errors).toEqual([]);
+});
