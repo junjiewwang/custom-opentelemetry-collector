@@ -17152,3 +17152,22 @@ HTML 回到 `43a7bdadc67e7411`。干净全量 e2e
   镜像重建后滚动 6 个 Deployment 并逐个 `rollout status`，护栏前等 8s。
 - 新增护栏/负向/恢复脚本为 `/tmp/b172-*.mjs|sh` 临时验证件，不入库；
   新增 Go 单测与 Playwright 用例入库可长期复跑。
+
+### 172 批复验补记：真实页面 JSON Tags 端到端证据
+
+不改产品代码，只补严苛复验护栏 `/tmp/b173-page-tags.mjs`（**36/36**，
+连跑 3 次），钉定有自监控数据的 `app_id=z1l8pFk0vpogGHVL`、
+冻结绝对时间窗，覆盖 `collector.local` 亮/暗与 `split.local` 移动 3 视口：
+
+- 高级条件输入 `{"http.request.method":"GET"}` 点 Run，真实页面
+  `生效条件` chip 回显该 JSON，Span 列表 `命中 20 spans · 来自 20 traces`
+  且服务列全为 `query-api`、命中 span 都有 `http_request_method=GET`；
+  截图 `grafana-shots/b173-json-tags.png`。
+- 换成 legacy `http.request.method:GET` 后命中数与行数完全一致；
+  输入非法 JSON 明确 400 且错误条为 `invalid tags JSON`（断言从
+  「有提示」收紧为精确文案）；0 pageerror、无横向溢出。
+- 与兄弟页面口径核对：`MetricsPage` 用 `!appId`/`appsLoading` 门控、
+  `LogsPage` 用 `appsLoading` 门控，172 批给 `TracesPage` 加的门控与此一致。
+- 提交后全量复验：护栏 38/38、59/59、27/27、36/36，
+  `VERIFY_SUMMARY 40/40`、静态资源 34/34、`go test ./...` 45 包全绿、
+  `git diff --check` 0、工作树干净。
