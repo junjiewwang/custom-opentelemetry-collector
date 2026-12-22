@@ -41,8 +41,9 @@ interface MetricQueryPanelProps {
     labelsAppId?: string; labelsLoading?: boolean; labelCount?: number };
   /** 面板编辑抽屉复用同一组件时把提交语义换成「预览查询」 */
   submitLabel?: string;
-  /** 查询页在 Builder/Code 工具条右侧挂的页级动作（如 Query history） */
+  /** 查询页在 Builder/Code 工具条右侧挂的页级动作（如 Query history / Split） */
   headerActions?: ReactNode;
+  splitAction?: ReactNode;
 }
 
 const EXAMPLE_METRICS = [
@@ -53,7 +54,7 @@ const EXAMPLE_METRICS = [
   { label: 'Goroutines', metric: 'go_goroutines' },
 ];
 
-export default function MetricQueryPanel({ query, metricNames, labelNames, explore, appScope, submitLabel = 'Run Query', headerActions }: MetricQueryPanelProps) {
+export default function MetricQueryPanel({ query, metricNames, labelNames, explore, appScope, submitLabel = 'Run Query', headerActions, splitAction }: MetricQueryPanelProps) {
   const {
     metricInput, setMetricInput,
     serviceFilter, setServiceFilter,
@@ -178,6 +179,7 @@ export default function MetricQueryPanel({ query, metricNames, labelNames, explo
         <div className="flex min-w-0 items-center gap-2">
           <span className="hidden text-[11px] text-ink-muted sm:inline">自有 API 按 metric + labels 查询，Code 支持等价表达式</span>
           {headerActions}
+          {splitAction}
         </div>
       </div>
 

@@ -16502,3 +16502,111 @@ Esc 关闭（`/tmp/b171-grafana-palette.log`、截图
 - `Feedback`、`Split`、`GROUP BY` 之外的口径仍明确未做；
   分层拓扑的 all-in-one 与 query-api 双 scheduler 属主、
   Kafka 单副本 emptyDir、`scripts/verify/compose.yaml` 缺失仍是架构遗留项。
+
+## 第一百六十七批：补齐 Grafana Explore 的 Split 双查询面板
+
+### 起因
+
+`Split` 与 `Feedback`、`GROUP BY` 之外的口径一起被反复写进 130~166 批边界。
+按「已识别的 Grafana 交互缺口要先修」的口径，本批关闭其中最大的一个。
+
+真实 Grafana 12.2.0 对照（`/tmp/b175-grafana-split.mjs`，只读登录、
+未改配置、没重置 admin 密码）：Explore 顶部 `Split` 按钮
+`aria-label="Split the pane"`；点击后 URL 的 `panes` 从 1 份变成 2 份
+独立 `queries`/`range`，左右各一套查询编辑器与结果区，右栏有
+`aria-label="Close split pane"` 和各自的 Run query / 时间控件
+（`/tmp/b175-grafana-split.log`、
+截图 `grafana-shots/b175-grafana-split.png`）。本仓库 Metric Query 页
+此前只有单栏，无法并排比较两个查询。
+
+### 改动
+
+- 新增 `MetricSplitPane.tsx`：B 栏独立持有 `useMetricQuery` 实例、
+  Builder/Code、Legend/Format/Viz；URL 用
+  `q2` / `step2` / `svc2` / `by2` / `fill2` / `queryMode2` /
+  `legend2` / `format2` / `viz2` 独立保存，提交只写 B 栏键，
+  A 栏原有 314 个用例依赖的 DOM 与 URL 口径完全不变。
+  `_bucket` 指标在 B 栏复用 `BucketHeatmap`，不退回折线；
+  页头 Refresh 通过意图事件让两栏一起重取。
+- `MetricQueryPanel.tsx` 增 `splitAction` 插槽；`MetricsPage.tsx` 加
+  `Split`（`aria-label="Split the pane"`），打开时按 Grafana 口径把
+  A 栏当前查询复制为 B 栏起点，`split=1` 走导航级 patch；
+  `xl` 以上并排两列、窄屏顺延堆叠，关闭清掉全部 B 栏 URL 键。
+- 新增 `/tmp/b175-verify.mjs` 真实浏览器护栏（两 Ingress ×
+  浅/深/390px）与 `tests/verify.spec.ts` 定向用例：
+  双栏标签、aria-label、宽屏并排/窄屏堆叠、A/B 独立提交互不污染、
+  B 栏桶指标热力图与 A 栏折线并存、刷新还原双栏、关闭清理、
+  无溢出/AA 对比度/点击目标 ≥24px、真实 API 2xx。
+
+### 验证证据
+
+- 干净全量 e2e **`315 passed (20.2m)`**，零回归；真实浏览器护栏
+  **78/78**；定向 e2e `1 passed`。
+  定向用例用确定性 mock 数据断言更强的图表语义（B 栏
+  `bucket-heatmap` 可见且无 chart canvas、A 栏恰 1 个 canvas），
+  真实护栏用结构化断言避免依赖 1h 内是否有某个指标的数据。
+- 逐张目视复核 `grafana-shots/b175-guard-split-light.png` /
+  `-mobile.png`：两栏各有标签、查询编辑器、结果区，
+  右栏 `Close`；1600px 并排各 644px，390px 堆叠且无横向溢出。
+- 正向 HTML `6d0fb78e08f07490`（两个 Ingress 一致）；
+  `/tmp/b168-assets.sh` **34/34**：16 个 `dist/assets` 在两个 host 上
+  sha256 全等；主 CSS `index-DTBwcXVS.css` `71e67e3d…`、
+  入口 `index-BFKXAWU1.js` `0c55b675…`、
+  lazy `MetricsPage-DqaOdWfv.js` `33a579b9…`。
+- `npm run build`（`✓ built`）、`npx tsc --noEmit`、
+  `go test ./...`、`go build ./...`、`git diff --check`、
+  禁用前端关键字 0 命中、`VERIFY_SUMMARY pass=28 fail=0`。
+- 严格构建/部署：本批 3 次 `make MINIKUBE=1 docker-build` 首次即 `Built`
+  （含扰动版与恢复版），每次后对 host / minikube 两个 docker daemon 执行
+  `image prune -f` + `builder prune -f`；6 个 Deployment
+  `rollout restart` + `rollout status` 全绿。
+
+### 负向验证
+
+`/tmp/b175-negative.sh` 精确 `git show HEAD:<path>` 退回 2 个已跟踪产品文件
+（`MetricsPage.tsx`、`MetricQueryPanel.tsx`），保留新用例、护栏与
+新的 `MetricSplitPane.tsx`（此时不再被引用），严格构建 + 重部署：
+
+- 扰动版正向 HTML `a8dcbf576a5d8912`（即 166 批产物），与本批正向
+  `6d0fb78e08f07490` 不同。
+- 护栏 **0/6（6 FAIL，完整 SUMMARY）**：6 个组合全部在
+  `[data-slot="metric-split-toggle"]` 25s 等待超时。
+- 定向 e2e **1 failed**（`metric-split-toggle` 不可见）。
+- `/tmp/b175-restore.sh` 恢复后严格重建/重部署：正向 HTML 回到
+  `6d0fb78e08f07490`、护栏 78/78、资源 34/34、分层 verify 28/28、
+  定向 1 passed，并跑出干净全量 e2e `315 passed`。
+
+### 如实记录的工具自查
+
+- 护栏首轮 6/12：`page.evaluate` 返回 `new URLSearchParams(...)` 会被
+  序列化成普通对象，Node 侧 `u.get` 不存在。改为返回 `location.search`
+  字符串、在 Node 侧解析后 66/78。
+- 第二轮 66/78：两条断言依赖真实后端 1h 内是否有该指标的数据
+  （`Found N series`、A 栏 chart canvas）。真实护栏改成不依赖数据的
+  结构断言（结果区存在、A 栏不是热力图），更强的图表语义交给
+  有确定性 mock 的定向 e2e 断言，不是降低产品口径。
+- 集成期 `npx tsc --noEmit` 先后报 `TS6133` 未使用组件/
+  `splitAction` 属性不存在，分别通过补完 JSX 与给 `MetricQueryPanel`
+  增加显式插槽解决；没有用 `any` 或忽略类型。
+- `/tmp/b175-smoke.mjs` 先做了开/关/深浅/窄屏的独立探针，
+  确认 URL、面板数量、B 栏 FROM 与 API 再写护栏，避免把探针
+  失败当成产品结论。
+
+### 运维落实
+
+沿用 `deploy/components/apply.sh` / `verify.sh`；没有 port-forward、
+没有改 Tempo/Prometheus/Loki 兼容端点、没有把凭据写进代码或文档。
+`npm run lint` 仍是 ESLint 9 缺 flat config 的既有工程限制。
+`npm run test:e2e` 用 `VERIFY_BASE_URL=http://collector.local` 的真实 Ingress。
+
+### 本批边界（如实记录）
+
+- B 栏是同一页面内的第二个查询面板，共享页头的应用筛选/时间范围/
+  ad hoc Filters 与 A 栏的 Query history；不新增后端接口，
+  没有复刻 Grafana 每个 pane 独立时间范围、`Add to dashboard`、
+  独立 datasource、命令面板的 `Open split view` 动作，也没有把
+  B 栏查询写进查询历史（历史仍只记 A 栏显式提交）。
+- `Split` 本批已补齐（不再列为遗留项）；默认 `Feedback` 与
+  `GROUP BY` 之外的口径仍明确未做；分层拓扑的
+  all-in-one 与 query-api 双 scheduler 属主、Kafka 单副本 emptyDir、
+  `scripts/verify/compose.yaml` 缺失仍是架构遗留项。

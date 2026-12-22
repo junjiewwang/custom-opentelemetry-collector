@@ -14692,3 +14692,89 @@ test('Trace 详情多视口点击目标、标题几何与过滤面板审计', as
   }
   expect(errors).toEqual([]);
 });
+
+/**
+ * 第一百六十七批：补齐 Grafana Explore 的 Split 双查询面板。
+ * 真实 Grafana 12.2 证据：Split 按钮 aria-label="Split the pane"，
+ * 打开后 URL panes 变成两份独立 queries/range，右栏有
+ * "Close split pane"；本批让 B 栏独立持有查询/可视化状态与 URL 键，
+ * 且 _bucket 指标在两栏都走热力图（同类型指标不混用图表语义）。
+ */
+test('Metric Query 的 Split 双面板独立查询、热力图语义与还原', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-a","name":"应用 A"}],"total":1}' }));
+  await page.route('**/api/v2/observability/metrics/names**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["go_goroutines","otelcol_exporter_queue_size","http_server_request_body_size_bucket"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["le","service_name"]}' }));
+  await page.route('**/api/v2/observability/metrics/labels/*/values**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"data":["collector"]}' }));
+  await page.route('**/api/v2/observability/metrics/query_range**', route => {
+    const metric = new URL(route.request().url()).searchParams.get('metric') || 'go_goroutines';
+    const now = Date.now();
+    const times = Array.from({ length: 5 }, (_, i) => now - (4 - i) * 15000);
+    const data = metric.endsWith('_bucket')
+      ? ['0.5', '5', '+Inf'].map((le, li) => ({ metric, labels: { __name__: metric, le },
+        values: times.map((t, i) => ({ timeUnixMilli: String(t), value: (li + 1) * (i + 1) })) }))
+      : [{ metric, labels: { __name__: metric, service_name: 'collector' },
+        values: times.map((t, i) => ({ timeUnixMilli: String(t), value: 10 + i })) }];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+
+  for (const dark of [false, true]) {
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto('/ui/metrics?tab=query&q=go_goroutines');
+      const toggle = page.locator('[data-slot="metric-split-toggle"]');
+      const paneA = page.locator('[data-slot="metric-split-pane"][data-pane="a"]');
+      const paneB = page.locator('[data-slot="metric-split-pane"][data-pane="b"]');
+      await expect(toggle).toHaveAttribute('aria-label', 'Split the pane');
+      await expect(page.locator('[data-slot="metric-split-pane"]')).toHaveCount(0);
+      await toggle.click();
+      await expect(paneB).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-slot="metric-split-layout"]')).toBeVisible();
+      await expect(page.locator('[data-slot="metric-split-close"]')).toHaveAttribute('aria-label', 'Close split pane');
+      await expect(page).toHaveURL(/split=1/);
+      await expect(page).toHaveURL(/q2=go_goroutines/);
+      await expect(paneA.locator('[data-slot="metric-split-pane-label"]')).toHaveText('A · 主查询');
+      await expect(paneB.locator('[data-slot="metric-split-pane-label"]')).toHaveText('B · 独立查询');
+      await expect(paneB.locator('input[aria-label="指标名称"]')).toHaveValue('go_goroutines');
+      const boxes = await page.locator('[data-slot="metric-split-pane"]').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().x)));
+      expect(width >= 1280 ? boxes[0]! < boxes[1]! : boxes[0] === boxes[1]).toBe(true);
+
+      // B 栏显式提交只写 q2，A 栏的 q 不动
+      await paneB.locator('input[aria-label="指标名称"]').fill('otelcol_exporter_queue_size');
+      await paneB.locator('button').filter({ hasText: 'Run Query' }).first().click();
+      await expect(page).toHaveURL(/q2=otelcol_exporter_queue_size/);
+      await expect(page).toHaveURL(/q=go_goroutines/);
+      await expect(paneA.locator('input[aria-label="指标名称"]')).toHaveValue('go_goroutines');
+      await expect(paneB.locator('[data-slot="metric-split-result-toolbar"]')).toContainText('Found 1 series');
+      // A 栏显式提交只写 q，q2 不动
+      await paneA.locator('input[aria-label="指标名称"]').fill('otelcol_exporter_queue_size');
+      await paneA.locator('button').filter({ hasText: 'Run Query' }).first().click();
+      await expect(page).toHaveURL(/q=otelcol_exporter_queue_size/);
+      await expect(page).toHaveURL(/q2=otelcol_exporter_queue_size/);
+      // B 栏 _bucket 走热力图，A 栏非桶指标仍是折线
+      await paneB.locator('input[aria-label="指标名称"]').fill('http_server_request_body_size_bucket');
+      await paneB.locator('button').filter({ hasText: 'Run Query' }).first().click();
+      await expect(paneB.locator('[data-slot="bucket-heatmap"]')).toBeVisible();
+      await expect(paneB.locator('[data-slot="chart-canvas"]')).toHaveCount(0);
+      await expect(paneA.locator('[data-slot="bucket-heatmap"]')).toHaveCount(0);
+      await expect(paneA.locator('[data-slot="chart-canvas"] canvas')).toHaveCount(1);
+      // 刷新还原双栏与两个查询；关闭后清掉 B 栏 URL 键
+      await page.reload();
+      await expect(paneB).toBeVisible({ timeout: 15_000 });
+      await expect(paneB.locator('input[aria-label="指标名称"]')).toHaveValue('http_server_request_body_size_bucket');
+      await expect(paneA.locator('input[aria-label="指标名称"]')).toHaveValue('otelcol_exporter_queue_size');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+      await page.locator('[data-slot="metric-split-close"]').click();
+      await expect(paneB).toHaveCount(0);
+      await expect(page).not.toHaveURL(/split=1/);
+      await expect(page).not.toHaveURL(/q2=/);
+    }
+  }
+});

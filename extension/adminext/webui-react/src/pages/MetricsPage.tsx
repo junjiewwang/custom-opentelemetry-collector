@@ -38,6 +38,7 @@ import { buildExpr, parseExpr } from '@/features/metrics/utils/expr';
 import { useMetricPanels } from '@/features/metrics/hooks/useMetricPanels';
 import { useQueryHistory, type QueryHistoryEntry } from '@/features/metrics/hooks/useQueryHistory';
 import QueryHistoryDrawer from '@/features/metrics/components/QueryHistoryDrawer';
+import MetricSplitPane, { SPLIT_REFRESH_EVENT } from '@/features/metrics/components/MetricSplitPane';
 import { OPEN_QUERY_HISTORY_EVENT, consumeOpenQueryHistoryIntent } from '@/components/CommandPalette';
 import { apiClient } from '@/api/client';
 import { encodeCustomRange } from '@/utils/metric';
@@ -65,8 +66,11 @@ export default function MetricsPage() {
   const dark = theme === 'dark';
   // -- Routing -----------------------------------------------------------
   const navigate = useNavigate();
-  const { searchParams, patch } = useUrlState();
+  const urlState = useUrlState();
+  const { searchParams, patch } = urlState;
   const urlTab = searchParams.get('tab');
+  /** Grafana Explore 式 Split：第二查询面板独立持有查询口径与 URL 键。 */
+  const splitOpen = searchParams.get('split') === '1';
   // 全站共享的单选应用筛选：页头操作区统一，且指标查询按同一 app_id 过滤。
   const { apps, appId, selectApp, loading: appsLoading, error: appsError, retry: retryApps } = useAppFilter();
 
@@ -294,13 +298,14 @@ export default function MetricsPage() {
     if (activeTab === 'query' && metricQuery.metricInput.trim()) {
       metricQuery.executeQuery();
     }
+    if (splitOpen) window.dispatchEvent(new CustomEvent(SPLIT_REFRESH_EVENT));
     if (activeTab === 'dashboard') {
       metricPanels.refresh();
     }
     if (activeTab === 'browser') {
       setBrowserRefreshKey(k => k + 1);
     }
-  }, [activeTab, metricQuery.metricInput, metricQuery.executeQuery, metricPanels.refresh]);
+  }, [activeTab, metricQuery.metricInput, metricQuery.executeQuery, metricPanels.refresh, splitOpen]);
 
   const { interval: refreshInterval, setInterval: setRefreshInterval } = useAutoRefresh(refreshCallback);
 
@@ -370,6 +375,20 @@ export default function MetricsPage() {
       labels: e.labels, aggregation: e.aggregation, step: e.step, service: e.service,
       groupBy: e.groupBy, fill: e.fill });
   }, [patch, metricQuery]);
+
+  /** Split 打开时按 Grafana 口径把 A 栏当前查询复制到 B 栏作为起点。 */
+  const openSplit = useCallback(() => {
+    patch({ split: '1',
+      q2: buildExpr(metricQuery.metricInput, metricQuery.labels, metricQuery.aggregation) || null,
+      step2: metricQuery.step || null, svc2: metricQuery.serviceFilter || null,
+      by2: metricQuery.groupBy || null,
+      fill2: metricQuery.fill && metricQuery.fill !== 'null' ? metricQuery.fill : null,
+      queryMode2: queryMode === 'code' ? 'code' : null }, { replace: false });
+  }, [patch, metricQuery, queryMode]);
+  const closeSplit = useCallback(() => {
+    patch({ split: null, q2: null, step2: null, svc2: null, by2: null, fill2: null,
+      queryMode2: null, legend2: null, format2: null, viz2: null }, { replace: false });
+  }, [patch]);
 
   // ======================================================================
   // Render
@@ -542,8 +561,18 @@ export default function MetricsPage() {
             />
           )}
 
-          {/* 顶部查询栏：query 视图的查询构造器整条常驻 */}
+          {/* 顶部查询栏：query 视图的查询构造器整条常驻；Split 时与 B 栏并排 */}
           {activeTab === 'query' && (
+            <div className={splitOpen ? 'grid gap-4 xl:grid-cols-2' : ''}
+              data-slot={splitOpen ? 'metric-split-layout' : undefined}>
+              <div className="min-w-0" data-slot={splitOpen ? 'metric-split-pane' : undefined}
+                data-pane={splitOpen ? 'a' : undefined} aria-label={splitOpen ? 'Split query pane A' : undefined}>
+                {splitOpen && (
+                  <div className="mb-3 flex items-center justify-between gap-2" data-slot="metric-split-pane-header">
+                    <span className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] font-medium text-ink-soft"
+                      data-slot="metric-split-pane-label">A · 主查询</span>
+                  </div>
+                )}
             <div className="mb-6 [@media(max-height:940px)]:mb-4" data-slot="metric-query-bar">
               <MetricQueryPanel query={metricQuery} metricNames={metricNames} labelNames={labelNames} explore={explore}
                 appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '', namesAppId: metricNamesAppId,
@@ -558,17 +587,16 @@ export default function MetricsPage() {
                     <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] tabular-nums text-ink-muted"
                       data-slot="query-history-count">{history.entries.length}</span>
                   </button>
-                } />
+                }
+                splitAction={!splitOpen ? (
+                  <button type="button" data-slot="metric-split-toggle" aria-label="Split the pane"
+                    onClick={openSplit} title="Split（并排比较两个查询）"
+                    className="inline-flex min-h-[28px] flex-shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-soft hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                    <i aria-hidden="true" className="fas fa-columns text-[11px]" />
+                    <span className="hidden sm:inline">Split</span>
+                  </button>
+                ) : null} />
             </div>
-          )}
-
-          {/* Grafana Explore 式查询历史抽屉：只在 Metric Query 视图出现 */}
-          {activeTab === 'query' && (
-            <QueryHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)}
-              entries={history.entries} appName={apps.find(a => a.id === appId)?.name ?? ''}
-              onRun={runHistoryEntry} onToggleStar={history.toggleStar}
-              onRemove={history.remove} onClear={history.clear} />
-          )}
 
           {/* Query 结果区整宽：指标名只由 FROM 输入，不再叠一层重复的左栏候选列表 */}
           {activeTab === 'query' && <div className="min-w-0" data-slot="metric-query-result">
@@ -683,6 +711,27 @@ export default function MetricsPage() {
               )}
 
             </div>}
+              </div>
+              {splitOpen && (
+                <MetricSplitPane url={urlState} getTimeParams={getParams} appId={appId}
+                  filterKey={filterKey} refreshKey={timeRange} dark={dark}
+                  enabled={!appsLoading && available === true}
+                  metricNames={metricNames} labelNames={labelNames}
+                  appScope={{ appId, appName: apps.find(a => a.id === appId)?.name ?? '',
+                    namesAppId: metricNamesAppId, loading: namesLoading,
+                    labelsAppId: labelNamesAppId, labelsLoading, labelCount: labelNames.length }}
+                  onClose={closeSplit} />
+              )}
+            </div>
+          )}
+
+          {/* Grafana Explore 式查询历史抽屉：只在 Metric Query 视图出现 */}
+          {activeTab === 'query' && (
+            <QueryHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)}
+              entries={history.entries} appName={apps.find(a => a.id === appId)?.name ?? ''}
+              onRun={runHistoryEntry} onToggleStar={history.toggleStar}
+              onRemove={history.remove} onClear={history.clear} />
+          )}
         </>
       )}
     </div>
