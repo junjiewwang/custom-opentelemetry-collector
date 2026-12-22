@@ -17171,3 +17171,23 @@ HTML 回到 `43a7bdadc67e7411`。干净全量 e2e
 - 提交后全量复验：护栏 38/38、59/59、27/27、36/36，
   `VERIFY_SUMMARY 40/40`、静态资源 34/34、`go test ./...` 45 包全绿、
   `git diff --check` 0、工作树干净。
+
+### 172 批复验补记二：兼容端点与兄弟页面横切面
+
+同样不改产品代码，补一轮横切面复验（工作树干净、无新部署）：
+
+- 兼容端点实测：`/api/v2/tempo/api/search`（`traces,metrics`）、
+  `/api/v2/tempo/api/search/tag/service.name/values`（`tagValues,metrics`）、
+  `/api/v2/tempo/api/echo`（`status`）、`/api/v2/tempo/api/v2/search`
+  （`traces,metrics`）、`/api/v2/prometheus/api/v1/query` 与
+  `/query_range`（`status,data`）、`/api/v2/loki/loki/api/v1/labels`
+  （`status,data`）在 `collector.local` 全 200 且响应形态不变；
+  `split.local` 的 Prometheus 查询亦 200；未注册的 `/api/search`、
+  `/api/v1/query`、`/loki/api/v1/labels` 仍 404（部署基线）。
+- 真实浏览器护栏 `/tmp/b173-pages.mjs` **20/20**（连跑 2 次）：
+  `collector.local` 与 `split.local` 的 Metrics/Logs 页（含 390×844
+  移动视口）在钉定应用下应用回显一致、所有带 `app_id` 的数据请求口径
+  一致、无 4xx/5xx、0 pageerror、无横向溢出。
+- 6 个 Deployment 近 45 分钟日志扫描：无命中查询失败、Tags 解析异常、
+  400、panic/FATAL；护栏 59/59、38/38、27/27、36/36、
+  `VERIFY_SUMMARY 40/40`、静态资源 34/34 全绿。
