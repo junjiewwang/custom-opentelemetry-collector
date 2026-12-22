@@ -118,7 +118,10 @@ type LogWriter interface {
 // TraceReader queries trace data from the storage backend.
 type TraceReader interface {
 	// SearchTraces searches for traces matching the query parameters.
-	// Returns full trace data (all spans per trace) for detail views.
+	// Returns full trace data (all spans per trace) for detail views; backends
+	// that can also report which spans satisfied the query should populate
+	// TraceSearchResult.MatchedSpanIDs so span-level lists stay consistent with
+	// the trace discovery predicate. Backends without it keep the full flatten.
 	SearchTraces(ctx context.Context, query TraceQuery) (*TraceSearchResult, error)
 
 	// SearchTraceSummaries searches for traces and returns lightweight summaries.

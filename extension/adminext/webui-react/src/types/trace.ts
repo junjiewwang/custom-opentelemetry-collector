@@ -137,6 +137,8 @@ export interface DependencyLink {
 export interface TraceSearchResult {
   traces: OTelTrace[];
   total: number;
+  /** 后端用同一检索条件算出的命中 span（按 traceId 分组）；缺失时沿用完整 trace 口径 */
+  matchedSpanIds?: Record<string, string[]>;
 }
 
 /** Trace search parameters */

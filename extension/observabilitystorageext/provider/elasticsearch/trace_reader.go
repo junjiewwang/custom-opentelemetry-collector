@@ -463,6 +463,60 @@ func (r *TraceReader) SearchSpans(ctx context.Context, query TraceQuery) ([]Stor
 	return spans, traceIDs, err
 }
 
+// MatchedSpanIDs returns the IDs of spans that actually satisfy the search
+// conditions, grouped by trace ID. SearchSpans uses the same query only to
+// discover trace IDs (step 1 aggregation) and then fetches every span of those
+// traces (step 2), so a span-level result list needs this explicit set to tell
+// matched spans from trace context. Tempo-compatible search does not call it.
+func (r *TraceReader) MatchedSpanIDs(ctx context.Context, query TraceQuery, traceIDs []string) (map[string][]string, error) {
+	matched := make(map[string][]string, len(traceIDs))
+	if len(traceIDs) == 0 {
+		return matched, nil
+	}
+
+	fetchSize := len(traceIDs) * 100
+	if fetchSize > MaxResultWindow {
+		fetchSize = MaxResultWindow
+	}
+	searchReq := &SearchRequest{
+		TenantID: query.TenantID,
+		Query: esq.NewBuilder().
+			Raw(r.buildTraceSearchQuery(query)).
+			Raw(esq.TermsQ(FieldTraceID, traceIDs)).
+			Build(),
+		Size:   fetchSize,
+		Source: []string{"traceId", "spanId"},
+	}
+	resp, err := r.searcher.Search(ctx, r.indexPatternForRange(query.AppID, query.TimeRange.Start, query.TimeRange.End), searchReq)
+	if err != nil {
+		return nil, fmt.Errorf("search matched span ids failed: %w", err)
+	}
+
+	seen := make(map[string]map[string]struct{}, len(traceIDs))
+	for _, hit := range resp.Hits.Hits {
+		var doc struct {
+			TraceID string `json:"traceId"`
+			SpanID  string `json:"spanId"`
+		}
+		if err := json.Unmarshal(hit.Source, &doc); err != nil {
+			r.logger.Warn("Failed to unmarshal matched span id", zap.String("id", hit.ID), zap.Error(err))
+			continue
+		}
+		if doc.TraceID == "" || doc.SpanID == "" {
+			continue
+		}
+		if seen[doc.TraceID] == nil {
+			seen[doc.TraceID] = make(map[string]struct{})
+		}
+		if _, dup := seen[doc.TraceID][doc.SpanID]; dup {
+			continue
+		}
+		seen[doc.TraceID][doc.SpanID] = struct{}{}
+		matched[doc.TraceID] = append(matched[doc.TraceID], doc.SpanID)
+	}
+	return matched, nil
+}
+
 // hitsToStoredSpans converts ES search hits to StoredSpan directly (no local Span conversion).
 func (r *TraceReader) hitsToStoredSpans(hits []SearchHit) ([]StoredSpan, error) {
 	spans := make([]StoredSpan, 0, len(hits))

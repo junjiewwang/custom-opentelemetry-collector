@@ -16956,3 +16956,108 @@ UI 护栏 36/36、`go test ./...` 45 包全绿、静态资源 34/34、
   只是探针期望的是完整链根）。护栏改为等 detail 达到 7 spans 且
   `rootSpanName` 为预期值再稳定 search 与页面，连跑 2 次 23/23，
   断言未放宽。
+
+## 第一百七十一批：Span 列表只列命中 span，详情保留完整 trace（严苛实施修复）
+
+### 起因
+
+用户带 `Service: query-api` 条件看 `/ui/traces` 的 `Spans` 视图，预期列表
+只出现符合条件的行，截图里却有 `POST /internal/v1/query / controller`。
+真实页面复现（Ingress 无 mock）：请求
+`/api/v2/observability/traces?service=query-api&limit=20` 返回
+`Showing 20 traces`、`Span 列表 30 spans`，服务列 `query-api` 25 行、
+`controller` 5 行，与同一份 API 响应的 30 个 span 逐行一致 —— 不是漏传
+条件或串数据。根因是 `SearchSpans` 两阶段：Step 1 用
+`Term(FieldServiceName, ...)` 做 `trace_id` 聚合挑出**命中的 20 条 trace**；
+Step 2 `TermsQ(FieldTraceID, traceIDs)` 拉回这些 trace 的**全部 span**（详情
+瀑布图必须完整）；前端 `spanRows` 又把 `rawTraces[].spans` 无条件平铺，
+`生效条件` chip 只回显已提交条件，于是「按 trace 命中后展开全部 span」被
+当成「Span 结果列表」。与 Grafana/Tempo 口径对照：Tempo `/api/search` 的
+`spanSets` 默认只含命中 span，点开详情才看完整 trace。
+
+### 改动
+
+- `extension/observabilitystorageext/provider/elasticsearch/trace_reader.go`
+  新增 `MatchedSpanIDs`：用**与 Step 1 完全相同**的
+  `buildTraceSearchQuery(query)` 加 `TermsQ(FieldTraceID, traceIDs)`，
+  `_source` 只取 `traceId/spanId`，按 trace 分组、去重返回命中 span ID。
+  不修改 `SearchSpans` 两步的字节，Tempo 兼容层不调用它。
+- `extension/observabilitystorageext/reader_adapter.go` 在 `SearchTraces`
+  里取回命中集合，并与本次完整快照求交：ES 索引可能在两次查询之间推进，
+  响应里的 `matchedSpanIds` 一定是本次返回 span 的子集；
+  `types.go:TraceSearchResult` 增 `matchedSpanIds`（`omitempty` 的可选字段），
+  `/api/v2/observability/traces` 直接回写该结构，其余字段/语义不变。
+- `src/pages/TracesPage.tsx` 存 `matchedSpanIds`，`spanRows` 只保留命中行；
+  详情仍用完整 `rawTraces`（`detailTrace` 未改），Traces/JSON 视图未改；
+  清结果/改 App/查询失败时同步清空，避免旧条件污染新结果。
+- `src/features/traces/SpanResultTable.tsx` 命中态描述改为
+  `命中 N spans · 来自 M traces · 点击行打开完整 Trace`；无命中集合的响应
+  （旧后端/mock/PG 后端）沿用原 `N spans · 点击行打开所属 Trace`。
+- 新增 Go 单测 4 例（同一谓词、空 traceIDs 不查、错误传播、adapter
+  保留完整 trace 且剔除快照外的命中 ID）与确定性 e2e 1 例（只 1 命中行、
+  描述口径、点开详情 minimap 2 个 span、无命中集合时回到 2 行完整平铺）；
+  新增真实浏览器护栏 `/tmp/b171-span-filter.mjs`。
+
+### 验证证据
+
+- 真实页面护栏 **59/59**（连跑 2 次）、3 视口（1458 亮/暗、390 移动）：
+  `collector.local` 与 `split.local` 两个入口的命中 ID 全在返回 trace 内、
+  服务全等于条件、与条件 span 完全一致、仍返回跨服务完整 trace；
+  Tempo `/api/v2/tempo/api/search` 仍是 `traces/metrics` 原形态且
+  `spanSets` 只含命中 span、未注册的 `/api/search` 仍 404；
+  TraceQL 语句与 `Operation` 表单条件的命中集合均由同一谓词算出；
+  页面所有 span 行的服务列等于 `query-api`、行数等于命中集合、描述与
+  `Showing N traces` 一致，点击行后详情 minimap/detai API 仍是完整 trace；
+  无横向溢出、0 pageerror、真实 API 全 2xx。截图
+  `grafana-shots/b171-span-list.png`（生效条件 + 命中 33 spans /
+  来自 20 traces / 服务列全为 query-api）与
+  `grafana-shots/b171-span-filter.png`（详情 3 spans / 2 services）。
+- `go test ./...` 45 包全绿、`go build ./...`、`npx tsc --noEmit`、
+  `npm run build ✓ built`、`git diff --check`、关键字扫描 0 命中、
+  静态资源 `ASSETS_SUMMARY 34/34`、`VERIFY_SUMMARY 40/40`。
+
+### 如实记录的工具自查
+
+- 护栏首版 32/38：把 Tempo 兼容路径误写成未注册的 `/api/search`
+  （部署基线 404），且用 `waitForResponse` 等详情请求 —— 详情其实直接用
+  已取到的完整 trace，没有新请求；同时自监控数据持续写入使页面快照与
+  护栏后发的 API 请求不是同一份数据。
+- 第二轮暴露真实竞态：命中查询可能先看到尚未进入完整快照的 span
+  （`groups=20` 但 `traces=18`）。这不是放宽断言能解决的，于是后端加
+  「命中集合与本响应快照求交」，护栏改用结束于 5 分钟前的绝对时间窗并
+  以页面实际那次搜索响应为准；连跑 2 次 59/59（补 TraceQL/Operation
+  一致性检查），断言逐项未放宽。
+
+### 本批边界（如实记录）
+
+- 只把「Span 结果列表」改成命中 span 口径，详情瀑布图、Traces 视图、
+  JSON 视图、trace 数据、Tempo/Prometheus/Loki 兼容端点与中性查询契约
+  全部不变；`matchedSpanIds` 是可选增量字段，旧客户端忽略即可。
+- PostgreSQL 存储后端未实现 `MatchedSpanIDs`，该后端下 Span 列表沿用
+  完整平铺口径（接口注释已写明）；当前部署是 hybrid/ES，两个 Ingress
+  入口已实测命中口径一致。
+- 命中集合是独立的一次轻量 ES 查询（只取 2 个字段、按返回 trace 数
+  ×100 封顶），没有改动 trace 聚合与完整取数两步的查询。
+
+### 负向验证与全量回归
+
+精确用 `git show HEAD:<path>` 退回 6 个产品文件（`SpanResultTable.tsx`、
+`TracesPage.tsx`、`types/trace.ts`、`trace_reader.go`、`reader_adapter.go`、
+`types.go`），保留新单测/e2e/护栏；严格重建镜像并滚动 6 个 Deployment 后：
+真实浏览器护栏 **39/59**（8 项命中集合类断言全红）、新增 Go 单测在扰动版
+直接编译失败（`result.MatchedSpanIDs undefined`）、定向 e2e **1 failed**；
+扰动版 HTML `c5ec516bf8293ff8`、正向 `cf20cae1455fd464`（前端确有改动，
+不伪造哈希差异）。恢复后同样严格重建部署：护栏 **59/59**、
+`go test ./...` 45 包全绿、`go build ./...`、`npx tsc --noEmit`、
+`git diff --check`、静态资源 34/34、`VERIFY_SUMMARY 40/40`、
+定向 e2e 1 passed、HTML 回到 `cf20cae1455fd464`。
+干净全量 e2e **`318 passed (20.8m)`**（317 既有 + 1 新增）零回归。
+
+### 运维落实
+
+- 每次 `npm run build` / `make MINIKUBE=1 docker-build` 后，host 与 minikube
+  两个 docker daemon 均执行 `image prune -f` + `builder prune -f`；
+  镜像重建后滚动 6 个 Deployment 并逐个 `rollout status` 等就绪，
+  护栏前等待 8s 让 Ingress 后端稳定。
+- 新增护栏/负向/恢复脚本均为 `/tmp/b171-*.mjs|sh` 临时验证件，
+  不入库；新增 Go 单测与 Playwright 用例入库，可长期复跑。

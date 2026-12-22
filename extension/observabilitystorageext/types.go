@@ -146,6 +146,10 @@ type TraceQuery struct {
 type TraceSearchResult struct {
 	Traces []Trace `json:"traces"`
 	Total  int64   `json:"total"`
+	// MatchedSpanIDs groups, by trace ID, the spans that actually satisfy the
+	// search conditions. Traces always carry their full span set for the detail
+	// waterfall; a span-level result list uses this to show matched rows only.
+	MatchedSpanIDs map[string][]string `json:"matchedSpanIds,omitempty"`
 }
 
 // TraceSummary is a lightweight search result entry — just enough to identify

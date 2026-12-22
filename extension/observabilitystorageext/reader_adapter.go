@@ -80,15 +80,42 @@ func toStoredTraceQuery(query TraceQuery) storedmodel.TraceQuery {
 
 func (a *traceReaderAdapter) SearchTraces(ctx context.Context, query TraceQuery) (*TraceSearchResult, error) {
 	q := toStoredTraceQuery(query)
-	spans, _, err := a.inner.SearchSpans(ctx, q)
+	spans, traceIDs, err := a.inner.SearchSpans(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	// Same predicate as step 1, restricted to the returned trace IDs. The UI
+	// uses it to list only matched spans while traces keep their full span set.
+	matchedSpanIDs, err := a.inner.MatchedSpanIDs(ctx, q, traceIDs)
 	if err != nil {
 		return nil, err
 	}
 
 	// Group spans by trace_id
 	traceMap := make(map[string][]StoredSpan)
+	known := make(map[string]map[string]struct{}, len(spans))
 	for _, ss := range spans {
 		traceMap[ss.TraceID] = append(traceMap[ss.TraceID], ss)
+		if known[ss.TraceID] == nil {
+			known[ss.TraceID] = make(map[string]struct{})
+		}
+		known[ss.TraceID][ss.SpanID] = struct{}{}
+	}
+	// ES indexing can advance between the full-trace fetch and the matched-ID
+	// query: keep only IDs that exist in this response's own snapshot, so the
+	// span list is always filtered against spans the UI can actually show.
+	for tid, ids := range matchedSpanIDs {
+		kept := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if _, ok := known[tid][id]; ok {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == 0 {
+			delete(matchedSpanIDs, tid)
+		} else {
+			matchedSpanIDs[tid] = kept
+		}
 	}
 
 	// Keep original order
@@ -103,7 +130,7 @@ func (a *traceReaderAdapter) SearchTraces(ctx context.Context, query TraceQuery)
 		}
 	}
 
-	return &TraceSearchResult{Traces: traces, Total: int64(len(seen))}, nil
+	return &TraceSearchResult{Traces: traces, Total: int64(len(seen)), MatchedSpanIDs: matchedSpanIDs}, nil
 }
 
 // earlierStartNano compares decimal nanosecond timestamps exactly: these

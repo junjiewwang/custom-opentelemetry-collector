@@ -96,16 +96,22 @@ const COLUMNS: SpanColumn[] = [
 export interface SpanResultTableProps {
   rows: SpanRow[];
   columns: string[];
+  /** 行已按生效条件裁剪：描述里说清「命中」与完整 Trace 详情的关系 */
+  matchedOnly?: boolean;
   onColumnsChange: (keys: string[]) => void;
   onPick: (traceId: string) => void;
 }
 
-export function SpanResultTable({ rows, columns, onColumnsChange, onPick }: SpanResultTableProps) {
+export function SpanResultTable({ rows, columns, matchedOnly = false, onColumnsChange, onPick }: SpanResultTableProps) {
   const visible = COLUMNS.filter(c => columns.includes(c.key));
+  const traceCount = new Set(rows.map(r => r.traceId)).size;
+  const description = matchedOnly
+    ? `命中 ${rows.length} spans · 来自 ${traceCount} traces · 点击行打开完整 Trace`
+    : `${rows.length} spans · 点击行打开所属 Trace`;
   return (
     <PanelCard
       title="Span 列表"
-      description={`${rows.length} spans · 点击行打开所属 Trace`}
+      description={description}
       actions={<ColumnSetting options={SPAN_COLUMNS} selected={columns} onChange={onColumnsChange} placement="bottom" />}
       flush
     >

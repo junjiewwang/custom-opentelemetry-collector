@@ -16,7 +16,7 @@ import { useAutoRefresh } from '@/features/metrics/hooks/useAutoRefresh';
 import { DRILLDOWN, customRangeFromParams } from '@/lib/drilldown';
 import { useUrlState } from '@/hooks/useUrlState';
 import { normalizeError } from '@/hooks/useAsync';
-import type { OTelTrace, OTelSpan, TraceListItem, TraceSearchParams } from '@/types/trace';
+import type { OTelTrace, OTelSpan, TraceListItem, TraceSearchParams, TraceSearchResult } from '@/types/trace';
 import TraceDetail, { type TraceDetailLayout } from '@/components/TraceDetail';
 import DetailDrawer from '@/components/DetailDrawer';
 import EmptyState from '@/components/EmptyState';
@@ -157,6 +157,8 @@ export default function TracesPage() {
   // 结果
   const [traces, setTraces] = useState<TraceListItem[]>([]);
   const [rawTraces, setRawTraces] = useState<OTelTrace[]>([]);
+  // 后端按生效条件算出的命中 span；详情/JSON 仍用完整的 rawTraces。
+  const [matchedSpanIds, setMatchedSpanIds] = useState<TraceSearchResult['matchedSpanIds']>(undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -390,7 +392,7 @@ export default function TracesPage() {
     const hasCondition = Boolean(selectedService || statement || advanced.tags || advanced.minDuration || advanced.maxDuration);
     if (!hasCondition) {
       // 条件被清空时同步清掉结果与 URL 上的残留参数，不留旧数据误导用户。
-      setTraces([]); setRawTraces([]); setError(''); setSelectedTraceID(null);
+      setTraces([]); setRawTraces([]); setMatchedSpanIds(undefined); setError(''); setSelectedTraceID(null);
       patch({
         [DRILLDOWN.service]: null, operation: null, tags: null,
         minDuration: null, maxDuration: null, q: null,
@@ -429,6 +431,7 @@ export default function TracesPage() {
       if (seq !== searchSeqRef.current) return; // 已有更新的查询提交
 
       setRawTraces(data);
+      setMatchedSpanIds(resp.matchedSpanIds);
       setTraces(data.map(traceToListItem).sort((a, b) => b.startTimeMs - a.startTimeMs));
       setAppliedAdvanced(advanced);
 
@@ -453,6 +456,7 @@ export default function TracesPage() {
           : (e.message === '请求超时，请重试' ? e.message : '链路查询失败，请重试'));
         setTraces([]);
         setRawTraces([]);
+        setMatchedSpanIds(undefined);
       }
     } finally {
       if (seq === searchSeqRef.current) setLoading(false);
@@ -514,6 +518,7 @@ export default function TracesPage() {
     setSelectedTraceID(null);
     setTraces([]);
     setRawTraces([]);
+    setMatchedSpanIds(undefined);
     setError('');
     setLoading(false);
     setPendingAutoSearch(false);
@@ -633,6 +638,7 @@ export default function TracesPage() {
     setPendingAutoSearch(false);
     setTraces([]);
     setRawTraces([]);
+    setMatchedSpanIds(undefined);
     setError('');
     setLoading(false);
   }, [patch]);
@@ -646,14 +652,23 @@ export default function TracesPage() {
     [traces, sortOrder],
   );
 
-  /** Span 视图：把同一批真实 traces 平铺成 span 行，点击仍打开所属 Trace 详情。 */
+  /**
+   * Span 视图只列命中生效条件的 span（由后端用同一检索条件给出），点击行仍
+   * 打开完整 Trace 详情：瀑布图必须保留跨服务上下文，不能跟着列表一起被裁掉。
+   * 后端未提供命中集合时（旧版本/无条件的 mock）沿用完整 trace 平铺口径。
+   */
   const spanRows = useMemo(() => {
     const rows: { traceId: string; span: OTelSpan }[] = [];
     for (const trace of rawTraces) {
-      for (const span of trace.spans ?? []) rows.push({ traceId: trace.traceId, span });
+      const matched = matchedSpanIds?.[trace.traceId];
+      const matchedSet = matched ? new Set(matched) : null;
+      for (const span of trace.spans ?? []) {
+        if (matchedSet && !matchedSet.has(span.spanId)) continue;
+        rows.push({ traceId: trace.traceId, span });
+      }
     }
     return rows;
-  }, [rawTraces]);
+  }, [rawTraces, matchedSpanIds]);
 
   // ========================================================================
   // 散点图 ECharts 配置
@@ -1088,6 +1103,7 @@ export default function TracesPage() {
         <SpanResultTable
           rows={spanRows}
           columns={visibleSpanColumns}
+          matchedOnly={Boolean(matchedSpanIds)}
           onColumnsChange={changeSpanColumns}
           onPick={(traceId) => {
             if (traceIDFromURL) patch({ [DRILLDOWN.traceID]: null });

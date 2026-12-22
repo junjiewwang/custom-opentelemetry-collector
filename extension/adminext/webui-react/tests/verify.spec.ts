@@ -1305,6 +1305,51 @@ test('Traces 三段式布局：App 选择、语句长条、默认查询与 Span 
   expect(new URLSearchParams(requests.at(-1)).get('app_id')).toBe('app-2');
 });
 
+/** Span 列表只列命中生效条件的 span；详情与 JSON 仍是完整 trace。 */
+test('Traces Span 列表按生效条件过滤，详情保留完整 trace', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const traceId = TRACE_FIXTURE.traceId;
+  let matched = true;
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        traces: [TRACE_FIXTURE], total: 1,
+        ...(matched ? { matchedSpanIds: { [traceId]: ['s1'] } } : {}),
+      }) });
+    }
+    if (u.pathname === '/api/v2/observability/traces/services') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: '{"data":[{"name":"svc-a"}]}' });
+    }
+    if (/^\/api\/v2\/observability\/traces\/[^/]+$/.test(u.pathname)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(TRACE_FIXTURE) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+
+  await page.goto('/ui/traces?service=svc-a&view=spans');
+  const rows = page.locator('[data-slot="span-result-row"]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('/v1/traces');
+  await expect(rows.first()).not.toContainText('receiver/agent_gateway');
+  await expect(page.getByText('命中 1 spans · 来自 1 traces · 点击行打开完整 Trace')).toBeVisible();
+
+  // 点命中行打开的仍是完整 trace（fixture 2 个 span 都在 minimap 里）
+  await rows.first().click();
+  await expect(page.getByRole('button', { name: 'Close trace detail' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-slot="trace-minimap-bar"]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Close trace detail' }).click();
+
+  // 旧后端/无命中集合的响应仍沿用完整平铺口径，且不会残留上一次的过滤结果
+  matched = false;
+  await page.locator('[data-slot="time-range-control"]').click();
+  await page.getByRole('button', { name: '近 24 小时' }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText('2 spans · 点击行打开所属 Trace')).toBeVisible();
+});
+
 /** 语句智能提示/校验、左栏滚动、facet 已选、App 来源与位置。 */
 test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
   await signIn(page);
