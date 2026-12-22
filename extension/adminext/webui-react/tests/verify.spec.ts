@@ -14871,3 +14871,62 @@ test('Trace 详情跨组件 trace 的 Timeline / Graph / Statistics 口径', asy
     }
   }
 });
+
+/**
+ * 第一百七十批：远端父 span 不在本后端时，列表与详情必须用同一套根定义，
+ * 不能让列表退化成 unknown :: unknown（真实探针复现见 docs 同批节）。
+ */
+test('Trace 列表与详情共用远端父 span 的根口径', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const tid = 'ddeeff0011223344ddeeff0011223344';
+  const now = Date.now() * 1_000_000;
+  const span = (id: string, parent: string, name: string, kind: string, svc: string, offset: number) => ({
+    traceId: tid, spanId: id, parentSpanId: parent, name, kind,
+    startTimeUnixNano: String(now + offset * 1_000_000),
+    endTimeUnixNano: String(now + (offset + 5) * 1_000_000),
+    serviceName: svc, status: { code: 'STATUS_CODE_UNSET' }, attributes: [],
+  });
+  // remote-parent 不在本 trace：所有 span 的 parentSpanId 非空。
+  const fixture = {
+    traceId: tid, durationNano: '20000000', spanCount: 3, serviceCount: 2,
+    spans: [
+      span('s1', 'remote-parent', 'GET /api/v2/observability/traces/services', 'SPAN_KIND_SERVER', 'controller', 0),
+      span('s2', 's1', 'POST /internal/v1/query', 'SPAN_KIND_CLIENT', 'controller', 1),
+      span('s3', 's2', 'elasticsearch.search', 'SPAN_KIND_CLIENT', 'query-api', 2),
+    ],
+  };
+  await page.route('**/api/v2/observability/traces**', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/api/v2/observability/traces') {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ traces: [fixture], total: 1 }) });
+    }
+    if (/^\/api\/v2\/observability\/traces\/[^/]+$/.test(u.pathname)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}' });
+  });
+  await page.route('**/api/v2/apps**', route => route.fulfill({ status: 200,
+    contentType: 'application/json', body: '{"apps":[{"id":"app-1","name":"alpha"}],"total":1}' }));
+  await page.route('**/api/v2/observability/admin/disk-usage/daily**', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{"points":[]}' }));
+
+  for (const [width, dark] of [[1440, false], [1440, true], [390, false]] as const) {
+    await page.setViewportSize({ width, height: 950 });
+    await page.addInitScript(d => localStorage.setItem('userTheme', d ? 'dark' : 'light'), dark);
+    await page.goto('/ui/traces?service=controller');
+    const row = page.locator('[data-slot="trace-list-row"]').first();
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText('controller');
+    await expect(row).toContainText('GET /api/v2/observability/traces/services');
+    await expect(row).not.toContainText('unknown');
+    await row.click();
+    const header = page.locator('[role="dialog"] h3').first();
+    await expect(header).toBeVisible({ timeout: 15_000 });
+    await expect(header).toContainText('controller');
+    await expect(header).toContainText('GET /api/v2/observability/traces/services');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
+    await expect.poll(async () => await page.evaluate(STATE_CONTRAST), { timeout: 5_000 }).toEqual([]);
+  }
+});

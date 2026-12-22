@@ -16880,3 +16880,79 @@ UI 护栏 36/36、`go test ./...` 45 包全绿、静态资源 34/34、
 - VM span 的 `url.path` 首版误填了完整 URL，改成路径
   `/api/v1/...` 并把完整 URL 放 `url.full`（OTel 语义口径），
   为此又做了一次严格重建/部署。
+
+## 第一百七十批：远端父 span 的根口径统一（严苛实施修复）
+
+### 起因
+
+用户贴出真实探针 trace `c781e2be…`（14 spans / 3 services）与列表
+截图：列表显示 `unknown :: unknown`，详情标题却是
+`controller / GET /api/v2/observability/traces/services`。根因是
+`/tmp/b177-verify.sh` 把同一个 `traceparent`（含虚拟父 span
+`67271af0…`）注入 4 个请求，父 span 从未入库，14 个 span 全带非空
+`parentSpanId`；后端 `buildTraceFromStoredSpans` 只在
+`ParentSpanID == ""` 时写 `rootServiceName`（`omitempty`），
+前端 `traceToListItem` 又用 `spans.find(s => !s.parentSpanId)`
+严格找根，双双回退成 `unknown`；而详情页 `buildSpanTree` 把
+「父不在本 trace 内」也当根，还有 `serviceStats[0]` 兜底。
+
+### 改动
+
+- `src/utils/trace.ts:traceToListItem` 与详情页共用根定义：
+  `parentSpanId` 为空**或父 span 不在 spanId 集合内**都算根，
+  取最早开始的根（纳秒十进制字符串精确比较，避开 float64 精度）。
+- `extension/observabilitystorageext/reader_adapter.go` 的
+  `buildTraceFromStoredSpans` 同样按该规则选最早根并填
+  `RootServiceName/RootSpanName`；新增 `earlierStartNano`（int64
+  解析 + 十进制字符串回退）。详情端点也走这个函数，因此 search
+  与 detail 的根口径一起对齐。
+- 新增 3 个 Go 单测（远端父、真根不被子进程覆盖、纳秒精度）与
+  1 个确定性 e2e 用例（浅/深/窄屏断言列表不含 `unknown`、列表与
+  详情同服务/操作）；新增真实浏览器护栏 `/tmp/b182-verify.mjs`。
+
+### 验证证据
+
+- 真实注入新 traceparent 后，detail 返回 7 spans / 3 services 且
+  `rootServiceName=controller`、`rootSpanName=GET /api/v2/observability/traces/services`；
+  搜索结果根口径一致；列表与详情标题一致，截图
+  `grafana-shots/b182-root-parity.png`。护栏 **23/23**（3 视口）。
+- 169 批全部护栏无回归：8/8、36/36、9/9、24/24、
+  `VERIFY_SUMMARY 40/40`、静态资源 34/34、
+  `go test ./...` 45 包全绿、`go build ./...`、`npm run build`
+  （HTML 变为 `c5ec516bf8293ff8`，因为前端逻辑确有改动）、
+  `npx tsc --noEmit`、`git diff --check`、关键字扫描 0 命中。
+
+### 如实记录的工具自查
+
+- 新增 e2e 首版 goto `/ui/traces` 没有触发查询，列表行不存在；
+  改成 `/ui/traces?service=controller`（与既有列表用例一致）后
+  定向 1 passed。
+- 真实护栏首轮 20/22：ES 索引逐条落地时搜索快照只有 6/7 个 span，
+  最早根暂时是 `controller POST /internal/v1/query`，并非产品错误。
+  护栏改为先轮询 search 的 `rootSpanName` 与 span 数都与 detail
+  一致再打开页面，复跑 23/23，断言未放宽。
+
+### 本批边界（如实记录）
+
+- 只统一「根」的判定与展示口径，不改 trace 数据、不伪造入口 span、
+  不动 Tempo/Prometheus/Loki 兼容端点与中性查询契约；
+  验收探针仍注入一个不入虚拟父 span，这是构造远端父场景的手段。
+
+### 负向验证与全量回归
+
+精确用 `git show HEAD:<path>` 退回 2 个产品文件（`src/utils/trace.ts`、
+`reader_adapter.go`），保留新单测/e2e/护栏；严格重建镜像并滚动
+6 个 Deployment 后：真实浏览器护栏 **16/23**（列表三个视口回到
+`unknown :: unknown`、search 根为空）、新增 Go 单测在扰动版直接
+编译失败（`undefined: earlierStartNano`）、定向 e2e 1 failed，
+扰动版 HTML `6d0fb78e08f07490`、正向 `c5ec516bf8293ff8`
+（前端确有改动，不伪造哈希差异）。恢复后同样严格重建部署：
+护栏 23/23、`go test ./...` 45 包全绿、`VERIFY_SUMMARY 40/40`、
+静态资源 34/34、定向 e2e 1 passed。
+干净全量 e2e **`317 passed (20.8m)`** 零回归。
+
+- 工具自查补记：恢复后护栏首跑 17/23，是 ES 索引只先落 6/7 个 span
+  时 list/detail 都把 controller CLIENT 当最早根（两者其实一致，
+  只是探针期望的是完整链根）。护栏改为等 detail 达到 7 spans 且
+  `rootSpanName` 为预期值再稳定 search 与页面，连跑 2 次 23/23，
+  断言未放宽。

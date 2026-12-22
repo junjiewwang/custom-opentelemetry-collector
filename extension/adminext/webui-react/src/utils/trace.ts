@@ -99,8 +99,19 @@ export function findKeyValue(kvs: KeyValue[] | undefined, key: string): string |
 export function traceToListItem(trace: OTelTrace): TraceListItem {
   const { spans } = trace;
 
-  // Find root span (no parentSpanId)
-  const rootSpan = spans.find(s => !s.parentSpanId);
+  // Root span = no parentSpanId, or a parent outside this trace (remote
+  // parent, e.g. an instrumented upstream client not stored here). This is
+  // the same rule as buildSpanTree; pick the earliest root so the list label
+  // matches the detail header instead of falling back to "unknown".
+  const spanIds = new Set(spans.map(s => s.spanId));
+  const earlierNano = (a: string, b: string) =>
+    a.length === b.length ? a < b : a.length < b.length;
+  const rootSpan = spans
+    .filter(s => !s.parentSpanId || !spanIds.has(s.parentSpanId))
+    .reduce<OTelSpan | undefined>(
+      (earliest, s) => !earliest || earlierNano(s.startTimeUnixNano, earliest.startTimeUnixNano) ? s : earliest,
+      undefined,
+    );
 
   // Determine start time from the earliest span
   let minStartNano = Infinity;

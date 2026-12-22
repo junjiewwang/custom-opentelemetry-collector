@@ -106,6 +106,21 @@ func (a *traceReaderAdapter) SearchTraces(ctx context.Context, query TraceQuery)
 	return &TraceSearchResult{Traces: traces, Total: int64(len(seen))}, nil
 }
 
+// earlierStartNano compares decimal nanosecond timestamps exactly: these
+// values exceed float64 precision, so parsing must stay in int64 (or fall
+// back to decimal string ordering for malformed values).
+func earlierStartNano(a, b string) bool {
+	an, aerr := strconv.ParseInt(a, 10, 64)
+	bn, berr := strconv.ParseInt(b, 10, 64)
+	if aerr == nil && berr == nil {
+		return an < bn
+	}
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
+}
+
 // buildTraceFromStoredSpans builds a public Trace from StoredSpan slice.
 func buildTraceFromStoredSpans(spans []StoredSpan) *Trace {
 	if len(spans) == 0 {
@@ -122,16 +137,33 @@ func buildTraceFromStoredSpans(spans []StoredSpan) *Trace {
 		SpanCount: len(publicSpans),
 	}
 
-	// Compute derived fields
-	serviceSet := make(map[string]struct{})
+	// Root span = no parentSpanId, or a remote parent not stored in this trace
+	// (e.g. an instrumented upstream client). Same rule as the UI's
+	// buildSpanTree; pick the earliest root so the list label agrees with the
+	// detail header instead of falling back to "unknown".
+	serviceSet := make(map[string]struct{}, len(publicSpans))
+	spanIDs := make(map[string]struct{}, len(publicSpans))
 	for _, s := range publicSpans {
 		if s.ServiceName != "" {
 			serviceSet[s.ServiceName] = struct{}{}
 		}
-		if s.ParentSpanID == "" {
-			trace.RootServiceName = s.ServiceName
-			trace.RootSpanName = s.Name
+		spanIDs[s.SpanID] = struct{}{}
+	}
+	var root *Span
+	for i := range publicSpans {
+		s := &publicSpans[i]
+		if s.ParentSpanID != "" {
+			if _, ok := spanIDs[s.ParentSpanID]; ok {
+				continue
+			}
 		}
+		if root == nil || earlierStartNano(s.StartTimeUnixNano, root.StartTimeUnixNano) {
+			root = s
+		}
+	}
+	if root != nil {
+		trace.RootServiceName = root.ServiceName
+		trace.RootSpanName = root.Name
 	}
 	trace.ServiceCount = len(serviceSet)
 	trace.DurationNano = traceDuration(spans)

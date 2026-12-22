@@ -481,3 +481,18 @@ ES / VictoriaMetrics 查询包成黑盒：真实 trace 的属性只有 HTTP 语�
 `VERIFY_SUMMARY pass=37 fail=3`、UI 护栏 14/28、新增单测失败；
 恢复后 8/8、40/40、36/36、`go test ./...` 45 包全绿。
 干净全量 e2e `316 passed (20.6m)` 零回归，详见优化文档同批节。
+
+### 追加：远端父 span 的根口径统一（继续严苛）
+
+169 批的探针 trace 暴露列表 `unknown :: unknown` 与详情
+`controller / GET ...` 不一致：父 span 在本后端之外时，search/detail
+的 `buildTraceFromStoredSpans` 与前端 `traceToListItem` 都不认这种根。
+本批把后端与列表的根定义统一成详情页 `buildSpanTree` 的规则
+（父为空或父不在本 trace 内，取最早），新增纳秒精确比较、
+3 个 Go 单测、1 个确定性 e2e 与真实浏览器护栏 23/23；
+169 批全部链路护栏与 `VERIFY_SUMMARY 40/40` 无回归。
+
+负向验证：退回 2 个产品文件并严格重建部署后，列表回到
+`unknown :: unknown`（护栏 16/23）、新增 Go 单测编译失败、
+定向 e2e 1 failed；恢复后 23/23、`go test ./...` 45 包全绿、
+`VERIFY_SUMMARY 40/40`、干净全量 e2e `317 passed (20.8m)`。
