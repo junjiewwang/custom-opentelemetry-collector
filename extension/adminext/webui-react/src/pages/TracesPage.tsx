@@ -386,6 +386,9 @@ export default function TracesPage() {
   // ========================================================================
 
   const searchTraces = useCallback(async () => {
+    // 应用是检索口径的单点事实源：候选未收敛时绝不发不带 app_id 的全局查询。
+    // 否则首屏显示全局结果，应用加载后点 Run 又会切到应用作用域，结果凭空消失。
+    if (appsLoading) return;
     const seq = ++searchSeqRef.current;
     const statement = traceQL.trim();
     const advanced = { tags: tagsInput.trim(), minDuration: minDuration.trim(), maxDuration: maxDuration.trim() };
@@ -461,16 +464,15 @@ export default function TracesPage() {
     } finally {
       if (seq === searchSeqRef.current) setLoading(false);
     }
-  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, appId, patch]);
+  }, [selectedService, selectedOperation, tagsInput, timeParams.start, timeParams.end, minDuration, maxDuration, limit, traceQL, appId, appsLoading, patch]);
 
   // URL 初始化后自动搜索：依赖 searchTraces（它本身依赖全部筛选 state），
   // 因此 React 会在同批 state 更新完成后给出最新的函数，无需 setTimeout 猜测时序。
   useEffect(() => {
-    if (pendingAutoSearch) {
-      setPendingAutoSearch(false);
-      void searchTraces();
-    }
-  }, [pendingAutoSearch, searchTraces]);
+    if (!pendingAutoSearch || appsLoading) return;
+    setPendingAutoSearch(false);
+    void searchTraces();
+  }, [pendingAutoSearch, searchTraces, appsLoading]);
 
   // 页面进入即带默认查询条件：无深链时用服务列表的第一个服务自动查一次，
   // 不让用户面对空白结果区再手动点查询。

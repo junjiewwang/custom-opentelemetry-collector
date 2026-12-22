@@ -721,9 +721,19 @@ func parseTraceQuery(r *http.Request) (observabilitystorageext.TraceQuery, error
 		TimeRange:     parseTimeRange(r),
 	}
 
-	// Parse tags (format: key:value,key:value or key=value)
+	// Parse tags: the advanced Tags input sends a JSON object; the legacy
+	// key:value / key=value form stays valid for shared links and other callers.
 	if tagsStr := q.Get("tags"); tagsStr != "" {
-		query.Tags = parseTags(tagsStr)
+		trimmed := strings.TrimSpace(tagsStr)
+		if strings.HasPrefix(trimmed, "{") {
+			tags, ok := parseTagsJSON(trimmed)
+			if !ok {
+				return observabilitystorageext.TraceQuery{}, fmt.Errorf("invalid tags JSON")
+			}
+			query.Tags = tags
+		} else {
+			query.Tags = parseTags(tagsStr)
+		}
 	}
 
 	// Parse limit/offset with a shared guard: invalid values are rejected rather
@@ -948,8 +958,45 @@ func parseLogQuery(r *http.Request) (observabilitystorageext.LogQuery, error) {
 	return query, nil
 }
 
+// parseTagsJSON parses the admin UI's advanced Tags input ({"key":"value"}).
+// Scalar values are stringified so numeric/bool tag values behave like the
+// key:value form; objects/arrays are rejected instead of becoming junk keys.
+func parseTagsJSON(s string) (map[string]string, bool) {
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(s), &obj); err != nil {
+		return nil, false
+	}
+	tags := make(map[string]string, len(obj))
+	for k, v := range obj {
+		if k == "" {
+			continue
+		}
+		switch x := v.(type) {
+		case string:
+			tags[k] = x
+		case float64:
+			tags[k] = strconv.FormatFloat(x, 'f', -1, 64)
+		case bool:
+			tags[k] = strconv.FormatBool(x)
+		case nil:
+			continue
+		default:
+			return nil, false
+		}
+	}
+	return tags, true
+}
+
 // parseTags parses a tag string in format "key:value,key:value" or "key=value,key=value".
+// A leading JSON object is accepted too, so the shared label/attribute parsers
+// and the advanced Tags input use the same contract.
 func parseTags(s string) map[string]string {
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, "{") {
+		if tags, ok := parseTagsJSON(trimmed); ok {
+			return tags
+		}
+	}
 	tags := make(map[string]string)
 	for _, pair := range strings.Split(s, ",") {
 		pair = strings.TrimSpace(pair)

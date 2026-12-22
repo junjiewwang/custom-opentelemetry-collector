@@ -17061,3 +17061,94 @@ Step 2 `TermsQ(FieldTraceID, traceIDs)` 拉回这些 trace 的**全部 span**（
   护栏前等待 8s 让 Ingress 后端稳定。
 - 新增护栏/负向/恢复脚本均为 `/tmp/b171-*.mjs|sh` 临时验证件，
   不入库；新增 Go 单测与 Playwright 用例入库，可长期复跑。
+
+## 第一百七十二批：应用口径收敛 + Tags JSON 契约补齐（严苛复验发现的核心缺口）
+
+### 起因
+
+171 批交付后继续严苛复验，真实页面抓到两处**核心交互缺口**（不是细节打磨）：
+
+1. `/ui/traces?service=query-api` 首屏请求
+   `?service=query-api&limit=20&start=…&end=…` 不带 `app_id`（全局，20 traces），
+   应用候选加载完成后点 Run，请求变成
+   `?app_id=xUXCbjcSnSy5LZUJ&service=query-api&…`（应用作用域，0 traces），
+   结果区与工具栏凭空消失。根因是 `useAppFilter` 的 `appId` 在
+   Applications + disk-usage 两个异步请求后才落位，而 `searchTraces`
+   没有像候选值 effect 那样用 `appsLoading` 收口，首查抢跑成全局口径。
+   用户明确选择口径：**始终严格按 app_id**。
+2. 高级条件 Tags 标注 `(JSON)`、占位符 `{"http.status_code":"500"}`，
+   但 `parseTraceQuery` 只把 `tags` 交给 `parseTags`（`key:value` /
+   `key=value`）。直测 `tags={"http.request.method":"GET"}` → 0 条，
+   `tags=http.request.method:GET` → 20 条；真实页面输入 JSON 后 chip 与
+   请求都带上该值，结果仍 0。用户选择：**后端兼容 JSON**。
+
+### 改动
+
+- `src/pages/TracesPage.tsx`：`searchTraces` 在 `appsLoading` 时直接不发
+  请求，自动搜索 effect 同步等待应用收敛；`app_id` 从首查起就是唯一口径，
+  候选值 effect 原本已有同样的 `appsLoading` 门控，口径一致。
+- `extension/adminext/observability_handler_v2.go`：新增
+  `parseTagsJSON`（标量转字符串，对象/数组/非法 JSON 拒绝），
+  `parseTraceQuery` 对以 `{` 开头的 tags 走 JSON 契约并明确 400，
+  非 JSON 仍走 `key:value`；`parseTags` 也兼容 JSON 供其它解析器复用。
+- 新增 Go 单测 4 例（JSON/数值/布尔、legacy 两种写法、非法 JSON 400、
+  共享解析器）与确定性 e2e 1 例（首查与 Run 后请求都带 `app_id=app-1`）；
+  新增真实浏览器护栏 `/tmp/b172-verify.mjs` 与条件矩阵
+  `/tmp/b172-conditions.mjs`。
+
+### 验证证据
+
+- 条件矩阵 **27/27**：service+operation、TraceQL+kind、minDuration、
+  limit=100、tags(key:value) 五类组合的 `matchedSpanIds` 与满足条件的
+  返回 span **完全一致**，分组键都是本页 trace；`services` 与 Tempo
+  兼容端点无该新增字段。
+- 真实页面护栏 **38/38**（连跑 3 次，覆盖 app 候选顺序变化）：JSON tags
+  与 key:value 直测命中集合一致、数值标量可用、非法 JSON/嵌套对象 400、
+  Tempo 端点不变；3 视口首查与 Run/JSON Tags 重查都带同一 `app_id`，
+  首查结果数与同 app_id 直测一致，0 结果时如实显示空态、有结果时显示
+  命中 span 行，无 4xx/5xx、0 pageerror、无横向溢出。
+- 171 批护栏 **59/59**（页面改钉 `app_id=z1l8pFk0vpogGHVL`，即有自监控
+  数据的应用，避免受应用默认选择影响）、`go test ./...` 45 包全绿、
+  `go build ./...`、`npx tsc --noEmit`、`npm run build ✓ built`、
+  `git diff --check`、关键字扫描 0 命中、静态资源 34/34、
+  `VERIFY_SUMMARY 40/40`；正向 HTML `43a7bdadc67e7411`。
+
+### 如实记录的工具自查
+
+- 护栏首版 32/35：把「严格 app_id」误写成「必然 0 结果」并断言应用专属
+  空态文案；实际默认应用由 `/api/v2/apps` 顺序 + disk-usage 的 `byApp`
+  决定，`collector-self` 有数据时会返回 20 traces，空态是通用
+  `No Traces Found`。改成断言「同一 app_id 口径 + 结果数与同 app_id
+  直测一致」，并按首查结果动态验空态/命中行，连跑 3 次 38/38，
+  断言没有放宽（反而增加一致性对照）。
+- 171 批护栏在严格 app_id 后一度 23/26（默认应用可能无自监控数据），
+  属于护栏假设了全局查询；钉定有数据的应用后连跑 2 次 59/59。
+
+### 本批边界（如实记录）
+
+- 只收口「首查抢跑全局」的竞态并补齐 Tags 输入契约，不改应用选择规则、
+  不改 `indexPatternForRange` 的应用作用域、不改 trace 数据、
+  不动 Tempo/Prometheus/Loki 兼容端点与中性查询契约；默认应用无数据时
+  如实显示空态，不做静默全局兜底（按用户选择「始终严格按 app_id」）。
+
+### 负向验证与全量回归
+
+精确用 `git show HEAD:<path>` 退回 2 个产品文件
+（`observability_handler_v2.go`、`TracesPage.tsx`），保留新单测/e2e/护栏；
+严格重建镜像并滚动 6 个 Deployment 后：真实页面护栏 **27/38**
+（JSON tags 恒 0 条、非法 JSON 仍 200、首查仍无 `app_id` 且 Run 后翻转）、
+新增 Go 单测 **3 failed**、定向 e2e **1 failed**；作为对照的 171 批护栏
+仍 **59/59**（说明扰动只影响本批两处缺口）。扰动版 HTML
+`cf20cae1455fd464`、正向 `43a7bdadc67e7411`。恢复后同样严格重建部署：
+护栏 38/38、171 护栏 59/59、条件矩阵 27/27、`go test ./...` 45 包全绿、
+定向 e2e 1 passed、静态资源 34/34、`VERIFY_SUMMARY 40/40`、
+HTML 回到 `43a7bdadc67e7411`。干净全量 e2e
+**`319 passed (20.8m)`**（318 既有 + 1 新增）零回归。
+
+### 运维落实
+
+- 每次 `npm run build` / `make MINIKUBE=1 docker-build` 后，host 与 minikube
+  两个 docker daemon 均执行 `image prune -f` + `builder prune -f`；
+  镜像重建后滚动 6 个 Deployment 并逐个 `rollout status`，护栏前等 8s。
+- 新增护栏/负向/恢复脚本为 `/tmp/b172-*.mjs|sh` 临时验证件，不入库；
+  新增 Go 单测与 Playwright 用例入库可长期复跑。

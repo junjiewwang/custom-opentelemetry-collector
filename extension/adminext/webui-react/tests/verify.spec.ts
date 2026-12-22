@@ -1350,6 +1350,26 @@ test('Traces Span 列表按生效条件过滤，详情保留完整 trace', async
   await expect(page.getByText('2 spans · 点击行打开所属 Trace')).toBeVisible();
 });
 
+/** 应用候选收敛前不发全局查询，首查与后续重查口径一致。 */
+test('Traces 首查即带 app_id，应用加载不产生全局/应用口径翻转', async ({ page }) => {
+  await signIn(page);
+  const requests: string[] = [];
+  await mockTraces(page, requests, ['svc-a']);
+  await page.route('**/api/v2/apps**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: '{"apps":[{"id":"app-1","name":"collector-self"},{"id":"app-2","name":"test102"}],"total":2}',
+  }));
+  await page.goto('/ui/traces?service=svc-a');
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect(page).toHaveURL(/app_id=app-1/);
+  expect(requests.every(q => new URLSearchParams(q).get('app_id') === 'app-1')).toBe(true);
+
+  const before = requests.length;
+  await page.locator('[data-slot="traceql-run"]').click();
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(before);
+  expect(new URLSearchParams(requests.at(-1)).get('app_id')).toBe('app-1');
+});
+
 /** 语句智能提示/校验、左栏滚动、facet 已选、App 来源与位置。 */
 test('Traces 语句提示与左栏筛选形态', async ({ page }) => {
   await signIn(page);
