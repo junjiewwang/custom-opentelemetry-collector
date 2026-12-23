@@ -108,6 +108,39 @@ graph TB
 
 **一句话总结**：Java Agent 通过统一网关连进来，控制面管理它们的生死，数据存入 ES/PostgreSQL 并提供 Loki/Tempo/PromQL 兼容 API 供 Grafana 查询，Arthas Tunnel 让你能远程"把脉"，MCP 让 AI 也能亲自上手"问诊"。
 
+上图是**单进程 all-in-one** 视图：所有扩展装在 `cmd/customcol` 一个二进制里。自 2026-12 起仓库同时支持**组件化拆分**，两种形态共用一套代码、同一外部存储，all-in-one 入口 `collector.local` 保持不变。
+
+### 🧱 组件化部署形态（可选）
+
+```mermaid
+graph LR
+    Browser["浏览器 / Grafana"] -->|"split.local"| Console["console :8080<br/>静态 WebUI + 反向代理"]
+    Console -->|"API / WebSocket"| Controller["controller :8088 / :8686<br/>上层业务查询逻辑"]
+    Agent["OTLP / Java Agent"] -->|"split.local/v1/*"| Collector["collector :4318 / :4317<br/>业务写入逻辑"]
+    Collector -->|"otel-traces / otel-metrics / otel-logs"| Kafka[("Kafka :9092")]
+    Kafka -->|"消费组"| Writer["writer<br/>通用写入层"]
+    Writer --> ES[("Elasticsearch")]
+    Writer --> VM[("VictoriaMetrics")]
+    Controller -->|"中性查询契约 /internal/v1/*"| QueryAPI["query-api :8088 / :8090<br/>通用查询层"]
+    QueryAPI -->|"只读"| ES
+    QueryAPI -->|"只读"| VM
+    AllInOne["customcol（all-in-one）"] -.->|"collector.local 原链路不变"| ES
+```
+
+| 角色 | 定位 | 入口 / 端口 |
+|------|------|-------------|
+| `cmd/customcol` | all-in-one（原有形态） | `collector.local` → `:8088` / `:4318` / `:8686` |
+| `cmd/collector` | 业务写入逻辑：接收 OTLP/控制面，导出到 Kafka | `split.local/v1/` → `:4318` |
+| `cmd/writer` | 屏蔽底层存储的**通用写入层**：消费 Kafka 写入 ES/VM | Kafka 消费组 |
+| `cmd/query-api` | 屏蔽底层存储的**通用查询层**：存储路由 + 只读兼容 API | `:8088`、查询桥 `:8090` |
+| `cmd/controller` | 承载上层业务查询逻辑（含 MCP），经查询桥调用 query-api | `:8088` / `:8686` |
+| `cmd/console` | 静态 WebUI（复用 `adminext.NewWebUIHandler`）+ 反向代理 | `:8080` → `controller:8088` |
+
+- 六个二进制共享 `internal/components.New()` 这个唯一 factory 注册点，一次镜像构建全部产出；角色由 `deploy/components/*.yaml` 的 `command`/`args` 与 `config/template/components/` 渲染出的 ConfigMap 决定。
+- `internal/querybridge` 是 controller ↔ query-api 的中性查询 RPC（`/internal/v1/query`、`/capabilities`、`/routing`）；`/internal/v1/routing` 暴露真实存储后端，让通用查询层能看到查询的存储路由与存储查询 Span。
+- 组件间自监控通过 W3C `tracecontext` 串成同一条 trace（含存储路由 Span 与 ES/VM 查询 CLIENT Span）；Tempo/Prometheus/Loki 兼容端点与响应语义在两种形态下保持一致。
+- 设计与验收细节见 [四组件拆分设计](docs/2026-12-20/design-four-components.md) 与 [WebUI/API 契约优化记录](docs/2026-12-11/optimize-webui-and-api-contract.md)。
+
 ---
 
 ## 🧩 Extension 依赖关系 — 谁先启动，谁依赖谁
@@ -137,7 +170,7 @@ graph LR
 
 ---
 
-## 🔌 九大组件详解
+## 🔌 核心组件详解
 
 ### 1. 📦 Storage Extension — 存储界的"万能插座"
 
@@ -696,12 +729,25 @@ stateDiagram-v2
 ```
 custom-opentelemetry-collector/
 │
-├── 🚀 cmd/customcol/              # 启动入口
-│   ├── main.go                    #   OTel Collector 标准启动流程
-│   └── components.go              #   注册所有自定义 + 官方组件
+├── 🚀 cmd/                         # 启动入口（6 个独立二进制，同一镜像）
+│   ├── customcol/                  #   all-in-one（原有入口，collector.local）
+│   ├── collector/                  #   组件化：业务写入逻辑 → Kafka
+│   ├── writer/                     #   组件化：通用写入层 → ES/VM
+│   ├── query-api/                  #   组件化：通用查询层 + 存储路由
+│   ├── controller/                 #   组件化：上层业务查询逻辑 + MCP
+│   └── console/                    #   组件化：静态 WebUI + 反向代理
 │
-├── ⚙️ config/template/            # 配置模板
-│   └── config.yaml                #   完整的 Collector 配置示例 (600+ 行)
+├── 🧱 internal/
+│   ├── components/                 #   唯一 factory 注册点（所有角色共享）
+│   └── querybridge/                #   中性查询契约（controller ↔ query-api）
+│
+├── ⚙️ config/template/            # 配置模板（仅占位符，不含凭据）
+│   ├── config.yaml                 #   all-in-one 完整配置
+│   └── components/                 #   collector / writer / query-api / controller 角色模板
+│
+├── 🚢 deploy/components/           # 组件化 K8s 清单 + Kafka + Ingress + 验收脚本
+│   ├── apply.sh / render-configmaps.sh
+│   └── verify.sh                   #   可复现拓扑验收（40 项）
 │
 ├── 🧠 controlplane/               # 控制面领域层
 │   ├── model/                     #   统一领域模型
@@ -728,7 +774,8 @@ custom-opentelemetry-collector/
 │   │   └── notification/          #     分析通知
 │   ├── arthastunnelext/           #   🔧 Arthas WebSocket Tunnel
 │   ├── adminext/                  #   🖥️ Admin API + WebUI
-│   │   └── logql/                 #     LogQL Parser / Evaluator / Pipeline
+│   │   ├── logql/                 #     LogQL Parser / Evaluator / Pipeline
+│   │   └── webui-react/           #     React 19 + Vite + Tailwind 单页前端（编译产物被 go:embed）
 │   └── mcpext/                    #   🤖 MCP Server (AI 接口)
 │
 ├── 📥 receiver/
@@ -765,11 +812,16 @@ custom-opentelemetry-collector/
 |------|------|------|------|
 | `4317` | gRPC | OTLP + ControlPlane gRPC | ☕ Java Agent |
 | `4318` | HTTP/WS | OTLP + 控制面 REST + Arthas WS | ☕ Java Agent / 🔧 Arthas |
-| `8088` | HTTP/WS | Admin API + WebUI + Grafana API (Loki/Tempo/Prometheus) | 🧑‍💻 运维人员 / 📊 Grafana |
+| `8088` | HTTP/WS | Admin API + WebUI + Grafana 兼容 API；组件化下 controller / query-api 各自持有 | 🧑‍💻 运维人员 / 📊 Grafana |
 | `8686` | HTTP | MCP Server (Streamable HTTP, JSON-RPC 2.0) | 🤖 AI Agent |
+| `8080` | HTTP | console 静态 WebUI + 反向代理（组件化） | 🧑‍💻 运维人员 |
+| `8090` | HTTP | query-api 查询桥 `/internal/v1/*` | controller |
+| `9092` / `9093` | TCP | Kafka plaintext / KRaft controller（组件化） | collector ↔ writer |
 | `6831` | UDP | Jaeger Agent 兼容 | Legacy 客户端 |
 | `8888` | HTTP | Prometheus 自身 Metrics | 📊 监控系统 |
 | `55679` | HTTP | zPages 调试页面 | 🛠️ 开发者 |
+
+两个 Ingress 入口：`collector.local` 保持 all-in-one 原链路不变，`split.local` 指向组件化拓扑（`/v1/` → collector、`/mcp` 与 `/internal/` → controller、`/` 与 `/ui/` → console）。
 
 ---
 
@@ -778,43 +830,63 @@ custom-opentelemetry-collector/
 ### 构建
 
 ```bash
-# 编译（静态链接，适合容器部署）
+# 静态检查与构建（6 个二进制全部编译）
+go build ./... && go test ./...
+
+# 单编 all-in-one（静态链接，适合容器部署）
 CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/custom-otlp-collector ./cmd/customcol
 
-# 或使用 Makefile
-make build
+# 前端产物（被 adminext 以 go:embed 打进二进制）
+cd extension/adminext/webui-react && npm run build && npx tsc --noEmit
+
+# 一次构建含 6 个二进制的镜像（minikube 场景）
+eval $(minikube docker-env) && make MINIKUBE=1 docker-build
 ```
 
-### 运行
+### 运行（all-in-one）
 
 ```bash
-# 使用配置模板启动
-./bin/custom-otlp-collector --config config/template/config.yaml
+# config/template/config.yaml 是含占位符的模板，需先渲染成 gitignored 的
+# config/build/config.yaml（模板渲染器/部署脚本会做这一步），再启动：
+./bin/custom-otlp-collector --config config/build/config.yaml
 ```
 
 ### Docker Compose
 
 ```bash
-# 一键启动（含 Redis / Elasticsearch 等依赖）
+# 一键启动（含 Redis / Elasticsearch 等依赖；compose.yaml 由 svcgen 生成）
 docker compose up -d
 ```
 
 ### K8s 部署
 
 ```bash
-# 通过 Makefile 一键部署
+# all-in-one：Makefile 一键部署（含镜像构建与清单转换）
 make cicd-deploy
+
+# 组件化拓扑：ConfigMap → Kafka/topic Job → 6 个组件 → split.local Ingress
+bash deploy/components/apply.sh
+bash deploy/components/verify.sh   # 可复现拓扑验收（40 项）
+```
+
+### 验证
+
+```bash
+# 真实浏览器全量回归（当前 319 用例，无需 port-forward）
+VERIFY_BASE_URL=http://collector.local VERIFY_API_KEY=<运行时注入> npm run test:e2e
 ```
 
 ### Grafana 数据源配置
 
-在 Grafana 中添加三个数据源，全部指向 Collector Admin 端口 `http://<collector-host>:8088`：
+三个兼容 API 都挂在 `/api/v2` 下，Grafana 会自动补各数据源的固定后缀：
 
 | 数据源类型 | URL | 说明 |
 |-----------|-----|------|
-| Loki | `http://<collector-host>:8088/loki` | 日志查询 |
-| Tempo | `http://<collector-host>:8088` | Trace 查询 |
-| Prometheus | `http://<collector-host>:8088` | 指标查询 |
+| Loki | `http://<host>/api/v2/loki` | 日志查询（Grafana 追加 `/loki/api/v1/*`） |
+| Tempo | `http://<host>/api/v2/tempo` | Trace 查询（`/api/search`、`/api/v2/search`） |
+| Prometheus | `http://<host>/api/v2/prometheus` | 指标查询（`/api/v1/query(_range)`） |
+
+`<host>` 用 `collector.local`（all-in-one）或 `split.local`（组件化，经 console 反代）；两种形态的兼容端点响应语义一致。
 
 ---
 
@@ -829,13 +901,15 @@ make cicd-deploy
 | WebSocket | gorilla/websocket v1.5 |
 | 缓存/存储 | go-redis/v9 v9.17 |
 | 服务发现/配置 | nacos-sdk-go/v2 v2.3 |
-| 可观测存储 | Elasticsearch / PostgreSQL |
+| 可观测存储 | Elasticsearch（traces/logs/admin）/ VictoriaMetrics（metrics）/ PostgreSQL |
+| 组件化消息 | 官方 contrib `kafkaexporter` / `kafkareceiver` v0.120.0（KRaft Kafka） |
 | LogQL 解析 | 自研递归下降 Parser + participle/v2 |
 | InfluxQL 解析 | influxdata/influxql (用于 PromQL 兼容) |
 | AI 协议 | MCP (mark3labs/mcp-go v0.45) |
 | 对象存储 | 腾讯云 COS |
-| 前端 | Alpine.js + Tailwind CSS (嵌入式 SPA) |
-| 容器化 | Docker + Kubernetes |
+| 前端 | React 19 + TypeScript 5.7 + Vite 6 + Tailwind CSS 3 + ECharts 6（产物 `go:embed`） |
+| 前端验证 | Playwright（真实 Ingress 浏览器回归，含自定义护栏） |
+| 容器化 | Docker + Kubernetes（Ingress：minikube） |
 
 ---
 
@@ -873,15 +947,15 @@ MCP Extension 对 Arthas 输出做结构化解析，AI 能真正"理解"诊断�
 
 ### 6. 📊 All-in-One 可观测后端 — 告别多系统跳转
 
-一个 Collector 同时提供 Loki + Tempo + Prometheus 兼容 API，Grafana 三个数据源全部指向同一个 `:8088` 端口，Traces/Metrics/Logs 无缝关联。
+一个 Collector 同时提供 Loki + Tempo + Prometheus 兼容 API（挂在 `/api/v2` 下），Grafana 三个数据源指向同一入口；all-in-one 与组件化拓扑的响应语义一致，Traces/Metrics/Logs 无缝关联。
 
 ### 7. 🧩 自研查询引擎 — LogQL + TraceQL 全覆盖
 
 从零构建的 LogQL Parser（递归下降）和 TraceQL Parser，不依赖 Loki/Tempo 二进制，轻量级内嵌在 Collector 进程中。
 
-### 8. 🔄 ES 索引自动管理 — 不再半夜被 mapping 错误炸醒
+### 8. 🔄 写侧属性归一 + 映射冲突逐项修复 — 不再静默丢文档
 
-Template Reconciler 自动检测并修复索引模板漂移；Key Sanitization 自动处理 dotted key 导致的 mapping 冲突。
+`canonicalizeBulkDoc` 把 trace/log 未知属性统一转成字符串（registry 内的 numeric/bool 字段除外），并保持纳秒时间戳精度；遇到历史日索引里已锁死的动态映射（如 `attributes.error` 曾被建成 object），bulk 缓冲只对被 ES 拒绝的 item 剥离冲突字段后重发，span 本体与其余属性完整落盘（`repaired_items: 1 / dropped_items: 0`）。索引自动 Purge / 生命周期调度照常运行；**索引模板 Reconciler 仍在 Roadmap 中**，历史映射冲突本身会产生预期 warn 并自动修复，不是写入失败。
 
 此外，metric label 的 boolean/numeric 值在写入时统一转为 string，确保 ES `.keyword` 子字段始终存在、terms 聚合（即 Grafana 的 GroupBy 维度）不会因原生类型缺少子字段而静默丢失。
 
@@ -898,6 +972,9 @@ Template Reconciler 自动检测并修复索引模板漂移；Key Sanitization �
 - [x] ✅ TaskEngine — 统一任务调度引擎
 - [x] ✅ ES 索引生命周期 — 自动 Purge + 分布式调度
 - [x] ✅ ES Key Sanitization — Dotted key 防冲突
+- [x] ✅ 组件化拆分 — 6 个独立二进制 + Kafka + `split.local`，all-in-one 零回归
+- [x] ✅ 自监控全链路 W3C trace 串联 + query-api 存储路由/存储查询 Span
+- [x] ✅ WebUI 精细打磨 — Span 列表命中口径、严格 `app_id`、Tags JSON 契约（319 个 Playwright 用例）
 - [ ] 🚧 ES 索引模板 Reconciler — 自动检测 + 修复模板漂移
 - [ ] 🚧 Phase 3 — 性能剖析工具 + 异步任务进度通知 + MCP Resources/Prompts
 - [ ] 📋 Multi-tenancy 多租户架构
@@ -909,6 +986,8 @@ Template Reconciler 自动检测并修复索引模板漂移；Key Sanitization �
 
 | 文档 | 说明 |
 |------|------|
+| [四组件拆分设计](docs/2026-12-20/design-four-components.md) | 6 个二进制、Kafka、查询桥、Ingress 与完整验收记录 |
+| [WebUI 与 API 契约优化记录](docs/2026-12-11/optimize-webui-and-api-contract.md) | 逐批次页面打磨、口径修复、真实浏览器与负向验证证据（159~172 批） |
 | [Loki Metric Query 支持](docs/loki-metric-query-support.md) | LogQL Metric 查询完整实现记录 |
 | [LogQL OR 表达式设计](docs/2026-07-23/logql-or-expression-design.md) | OR-branching 解析与合并方案 |
 | [ES Attribute Key Sanitization 设计](docs/2026-07-23/es-attribute-key-sanitization-design.md) | Dotted key 导致的 mapping 冲突修复 |
