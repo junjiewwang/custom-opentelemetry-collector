@@ -17207,3 +17207,99 @@ HTML 回到 `43a7bdadc67e7411`。干净全量 e2e
 恢复后同样严格重建部署：五套护栏 36/36、20/20、38/38、59/59、27/27，
 静态资源 34/34、`VERIFY_SUMMARY 40/40`、`go test ./...` 45 包全绿、
 HTML 与工作树都回到提交 `d4ebe6b` 的正向状态。
+
+## 第一百七十五批：预期映射冲突日志降噪（日志分级 + 周期聚合）
+
+### 起因
+
+用户贴出 2026-12-24 14:03~14:20 的 writer 日志，问「是不是打太多了」。
+严苛量化：近 24h `otel-writer` 有 **2,659 组 × 3 行 = 7,977 行 warn**
+（中位间隔 30s，18~42s 抖动，约 332 行/小时），全部是
+`conflict_items=1 / attempted_items=1 / passes=1 / repaired_items=1 /
+dropped_items=0` 的**修复成功**记录；每批 `total_docs` 37~62、
+`error_count=1`，即约 2% 文档触发却贡献几乎全部 warn 量。根因是
+`bulk_buffer.go` 对每次冲突无条件打 3 条 Warn（`:207` 逐 item、
+`:216` 批次错误、`:227` 修复汇总），而日索引 `attributes.error` 的
+历史 object 映射与标量 `error` 生产者并存，冲突每 ~30s 必然复现
+（159 批根因与 168 批复验已记录）。Warn 级别被「成功修复」占用，
+会淹没真正需要人处理的信号。
+
+### 改动（仅日志行为，不改写入/查询语义）
+
+- `extension/observabilitystorageext/provider/elasticsearch/bulk_buffer.go`：
+  - 把 item 错误先收集到 `itemErrors`，等 `repairMappingConflicts`
+    完成后再判级；只有「全部错误都是 `mapper_parsing_exception`、
+    且 `attempted == len(conflictItems)`、`repaired == attempted`、
+    `dropped == 0`」才算 **expected**。
+  - expected 时三条日志降为 Debug；非映射错误、部分修复、
+    `dropped_items>0`、修复请求失败一律保持原 Warn 级别与字段。
+  - 新增 `noteExpectedConflicts`：以 5 分钟为窗口累计
+    `flushes / conflict_items / attempted / repaired / passes`，
+    每窗口打一条 `Bulk mapping conflicts (expected) summary` Warn
+    （含 `dropped_items: 0` 与 `window`），运维仍能观察冲突持续发生。
+- 新增 `bulk_buffer_log_level_test.go` 3 例（`zaptest/observer`）：
+  expected 三次 flush 无 Warn、Debug 三行齐、强制窗口到期后恰好
+  一条聚合 Warn 且计数为 4；非 mapping 错误保持 Warn；
+  `dropped_items>0` 保持 Warn 且无聚合。
+- 真实部署护栏 `/tmp/b175-verify.sh`（14 项）与负向/恢复脚本
+  `/tmp/b175-negative.sh`、`/tmp/b175-restore.sh`。
+
+### 验证证据
+
+- 改前 24h：7,977 行 warn；改后真实部署 20 分钟窗口内
+  `otel-writer` 仅 **1 行 Warn**，即
+  `Bulk mapping conflicts (expected) summary`
+  `flushes=11, conflict_items=11, attempted_items=11,
+  repaired_items=11, passes_total=11, dropped_items=0,
+  window≈330s`；其余 warn 为 0。按同一节拍外推约 288 行/天，
+  相对改前下降约 96%，且冲突与修复数量本身未变（聚合里可核对）。
+- 护栏 **14/14**：无逐 item/批次/修复 Warn、无 `dropped_items>0`、
+  无修复失败/panic、周期聚合 Warn 带冲突与修复计数且明示零丢弃；
+  Tempo echo 与两入口 trace search 200、`VERIFY_SUMMARY 40/40`、
+  静态资源 34/34。
+- `go test ./...` 45 包全绿（含新增 3 例）、`go build ./...`、
+  `npx tsc --noEmit`、`npm run build ✓ built`、`git diff --check`、
+  关键字扫描 0 命中；前端产物未改，HTML 与资源哈希不变。
+- 恢复后真实 Ingress 上全量 Playwright `npm run test:e2e`：
+  **319 passed (20.7m)**、退出码 0（前台 600s 超时后转后台取完整输出）。
+
+### 负向验证与全量回归
+
+精确用 `git show HEAD:<path>` 退回 `bulk_buffer.go`，保留新单测；
+严格重建镜像并滚动 6 个 Deployment 后：新单测在扰动版直接编译失败
+（`buf.summaryMu undefined` 等 4 处），部署后 4 分钟内旧 Warn 回来
+`item=6 / completed=6 / repaired=6`、聚合 Warn 0、`dropped_items>0` 为 0
+（证明降噪不是靠不再修复）。恢复后同样严格重建部署，护栏与静态检查全绿。
+
+### 如实记录的工具自查
+
+- `/tmp/b175-verify.sh` 首版把「不应出现」的计数断言写成 `ck 1`（应为
+  `ck 0`），且 grep 模式带多余反斜杠告警；修正并重跑后 14/14，
+  没有靠放宽断言掩盖问题。
+- 负向/恢复都要求严格重建镜像、滚动 6 个 Deployment、再等 5 分钟
+  聚合窗口，单次脚本超过前台 600s：`/tmp/b175-restore.sh` 转后台
+  （ID `botqgty0w`，退出码 0）后读取完整输出确认全绿；全量 e2e 同样
+  转后台，结果如实记在验证证据。
+- 未把 `scripts/verify/config.yaml`、`config/build/config.yaml` 等含凭据
+  文件内容写入文档或提交；`git diff --check` 与 `tapm-web` 关键字扫描
+  均 0 命中。
+
+### 运维落实
+
+- 负向/恢复脚本在每次 `make MINIKUBE=1 docker-build` 后，对 host 与
+  minikube 两个 docker daemon 各执行 `image prune -f` +
+  `builder prune -f`；日志不新增采集或告警依赖。
+- 生产 `service.telemetry.logs.level: info`，Debug 不会进 pod 日志；
+  需要逐批细节时临时开 Debug，而异常（部分修复、丢弃文档、修复请求
+  失败、非映射错误）仍然即时 Warn。
+- 告警应盯 `dropped_items>0`、`Bulk request failed`、
+  `Bulk mapping repair ...` 与聚合 Warn 里 `conflict_items` 的突增，
+  而不是只看 warn 行数；`window`/`flushes` 可用于判断速率。
+
+### 本批边界（如实记录）
+
+- 只改日志级别与聚合，不改 `canonicalizeBulkDoc`、`repairMappingConflicts`、
+  索引模板、写入/查询语义与 Tempo/Prometheus/Loki 兼容端点；
+  历史动态映射冲突仍每 ~30s 发生并逐项修复，只是不再刷 Warn。
+- 若要彻底消除冲突本身，仍需生产侧统一 `error`/`error.type` 属性名，
+  或做键名归一 + 模板/读侧口径迁移，属于需要单独定口径的大改。

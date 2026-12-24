@@ -28,6 +28,61 @@ type bulkBuffer struct {
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
+
+	// Expected mapping conflicts (all errors are mapper_parsing_exception and
+	// the item-level repair succeeded without dropping documents) are a known
+	// consequence of historical dynamic mappings. They happen every ~30s in
+	// production, so logging three Warn lines per flush buries real failures.
+	// Keep them at Debug and emit one aggregated Warn per summary interval.
+	summaryMu    sync.Mutex
+	summarySince time.Time
+	summaryStats expectedConflictStats
+}
+
+// expectedConflictSummaryInterval bounds how often an expected (repaired,
+// zero-loss) mapping conflict is surfaced at Warn level.
+const expectedConflictSummaryInterval = 5 * time.Minute
+
+type expectedConflictStats struct {
+	flushes       int
+	conflictItems int
+	attempted     int
+	repaired      int
+	passes        int
+}
+
+// noteExpectedConflicts accumulates successful zero-loss repairs and emits a
+// single structured Warn per interval. Anomalies are logged immediately by the
+// Flush error path, so no actionable signal is suppressed.
+func (b *bulkBuffer) noteExpectedConflicts(conflicts, attempted, repaired, passes int) {
+	b.summaryMu.Lock()
+	defer b.summaryMu.Unlock()
+	now := time.Now()
+	if b.summarySince.IsZero() {
+		b.summarySince = now
+	}
+	s := &b.summaryStats
+	s.flushes++
+	s.conflictItems += conflicts
+	s.attempted += attempted
+	s.repaired += repaired
+	s.passes += passes
+	window := now.Sub(b.summarySince)
+	if window < expectedConflictSummaryInterval {
+		return
+	}
+	b.logger.Warn("Bulk mapping conflicts (expected) summary",
+		zap.String("signal", b.signal),
+		zap.Int("flushes", s.flushes),
+		zap.Int("conflict_items", s.conflictItems),
+		zap.Int("attempted_items", s.attempted),
+		zap.Int("repaired_items", s.repaired),
+		zap.Int("passes_total", s.passes),
+		zap.Int("dropped_items", 0),
+		zap.Duration("window", window),
+	)
+	b.summaryStats = expectedConflictStats{}
+	b.summarySince = now
 }
 
 // newBulkBuffer creates a new bulk buffer.
@@ -190,7 +245,8 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 		}
 
 		if resp.Errors {
-			errorCount := 0
+			type itemError struct{ typ, reason string }
+			var itemErrors []itemError
 			conflictItems := make(map[int]string)
 			for i, item := range resp.Items {
 				// A bulk item is exactly one action, so at most one of these is
@@ -199,32 +255,44 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 				// field is nil).
 				for _, res := range []*BulkItemResponse{item.Index, item.Update, item.Create, item.Delete} {
 					if res != nil && res.Error != nil {
-						errorCount++
+						itemErrors = append(itemErrors, itemError{res.Error.Type, res.Error.Reason})
 						if res.Error.Type == "mapper_parsing_exception" {
 							conflictItems[i] = mapperConflictField(res.Error.Reason)
-						}
-						if errorCount <= 3 {
-							b.logger.Warn("Bulk item error",
-								zap.String("signal", b.signal),
-								zap.String("error_type", res.Error.Type),
-								zap.String("reason", res.Error.Reason),
-							)
 						}
 					}
 				}
 			}
-			b.logger.Warn("Bulk request completed with errors",
-				zap.String("signal", b.signal),
-				zap.Int("total_docs", count),
-				zap.Int("error_count", errorCount),
-			)
 			// A mapper_parsing_exception means an existing dynamic mapping
 			// disagrees with this document's shape (e.g. attributes.error was
 			// first mapped as an object). Retry just those items once with the
 			// conflicting field removed: the span/log itself and all its other
 			// attributes must not be silently dropped.
 			repaired, dropped, attempted, passes := b.repairMappingConflicts(ctx, data, conflictItems)
-			b.logger.Warn("Bulk mapping conflicts repaired",
+			// Only a fully repaired, zero-loss mapper conflict is "expected".
+			// Anything else (non-mapping errors, partial repair, dropped docs)
+			// keeps the original Warn-level visibility.
+			expected := len(conflictItems) > 0 && len(conflictItems) == len(itemErrors) &&
+				attempted == len(conflictItems) && repaired == attempted && dropped == 0
+			log := b.logger.Warn
+			if expected {
+				log = b.logger.Debug
+			}
+			for i, e := range itemErrors {
+				if i >= 3 {
+					break
+				}
+				log("Bulk item error",
+					zap.String("signal", b.signal),
+					zap.String("error_type", e.typ),
+					zap.String("reason", e.reason),
+				)
+			}
+			log("Bulk request completed with errors",
+				zap.String("signal", b.signal),
+				zap.Int("total_docs", count),
+				zap.Int("error_count", len(itemErrors)),
+			)
+			log("Bulk mapping conflicts repaired",
 				zap.String("signal", b.signal),
 				zap.Int("conflict_items", len(conflictItems)),
 				zap.Int("attempted_items", attempted),
@@ -232,6 +300,9 @@ func (b *bulkBuffer) Flush(ctx context.Context) error {
 				zap.Int("repaired_items", repaired),
 				zap.Int("dropped_items", dropped),
 			)
+			if expected {
+				b.noteExpectedConflicts(len(conflictItems), attempted, repaired, passes)
+			}
 		} else {
 			b.logger.Debug("Bulk request succeeded",
 				zap.String("signal", b.signal),
